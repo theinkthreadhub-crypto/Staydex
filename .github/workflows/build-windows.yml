@@ -31,9 +31,9 @@ jobs:
       - name: Prepare branded application sources
         shell: pwsh
         run: |
-          git clone https://github.com/Raktim94/orderrestro.git restaurant
+          git clone -c core.autocrlf=false https://github.com/Raktim94/orderrestro.git restaurant
           if ($LASTEXITCODE -ne 0) { throw 'Upstream checkout failed.' }
-          git -C restaurant checkout --detach d15d676
+          git -C restaurant -c core.autocrlf=false checkout --detach d15d676
           if ($LASTEXITCODE -ne 0) { throw 'Pinned source revision is unavailable.' }
           git -C restaurant apply --check ../restaurant.patch
           if ($LASTEXITCODE -ne 0) { throw 'Staydex patch does not match the pinned revision.' }
