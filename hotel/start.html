@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Staydex</title>
+<meta name="theme-color" content="#174e40">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<link rel="manifest" href="/launcher/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/launcher/icon-192.png">
+<script src="/launcher/launcher.js" defer></script>
+<style>
+:root{font-family:system-ui,sans-serif;color:#182422;background:#edf2ee}*{box-sizing:border-box}
+main{width:min(52rem,100% - 2rem);margin:10vh auto}h1{font-size:clamp(2.6rem,8vw,4.5rem);letter-spacing:-.07em;margin:0 0 1.5rem}section{display:grid;gap:1rem;grid-template-columns:repeat(auto-fit,minmax(min(100%,18rem),1fr))}article{background:#fff;border:1px solid #d7dfd9;border-radius:1rem;padding:1.5rem}h2{margin:0 0 .5rem;font-size:1.4rem}p{color:#43534e;line-height:1.5;margin:0 0 1.25rem}a{display:inline-block;color:white;background:#174e40;padding:.66rem .95rem;border-radius:.55rem;font-weight:650;text-decoration:none}a:focus-visible{outline:3px solid #151e1a;outline-offset:3px}.setup{background:transparent;color:#174e40;margin-left:.3rem}
+button{font:inherit;font-weight:650;color:#174e40;border:1px solid #a8b5ad;background:#fff;padding:.66rem .95rem;border-radius:.55rem;cursor:pointer}.install{margin-top:1rem}.install summary{cursor:pointer;font-weight:650}.install p{margin:.5rem 0 0}#connection{margin:1rem 0}
+</style>
+</head>
+<body>
+<main data-pos-port="__POS_PORT__" data-pos-origin="__POS_ORIGIN__">
+<h1>Staydex</h1>
+<section aria-label="Staydex apps">
+<article><h2>Restaurant POS</h2><p>Tables, QR ordering, kitchen tickets, bills and reports.</p><a id="restaurant">Open POS</a><a id="setup" class="setup">First-time setup</a></article>
+<article><h2>Hotel Front Desk</h2><p>Rooms, reservations, check-in, housekeeping and billing.</p><a href="/">Open Hotel</a></article>
+</section>
+<p id="connection" role="status"></p>
+<button id="install" type="button" hidden>Install Staydex</button>
+<details class="install">
+<summary>Add Staydex to your phone</summary>
+<p>iPhone: Open this page in Safari and choose Share → Add to Home Screen.</p>
+<p>Android: In Chrome, choose Install Staydex or Add to Home screen.</p>
+</details>
+</main>
+</body>
+</html>

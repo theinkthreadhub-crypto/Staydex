@@ -1,0 +1,427 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Staydex · Hotel management</title>
+<style>
+:root{font-family:Inter,system-ui,sans-serif;color:#222a23;background:#f6f7f2;--green:#244c38;--muted:#5d695f;--line:#e0e5dc}
+*{box-sizing:border-box}body{margin:0}header{background:#19382a;color:white} .bar,main{width:min(1120px,calc(100% - 40px));margin:auto}.bar{min-height:72px;display:flex;align-items:center;justify-content:space-between;gap:16px}.brand{font-family:Georgia,serif;font-size:28px;letter-spacing:-.5px}.property{color:#d2e0d3;font-size:14px}main{padding:40px 0 64px}.hero,.section-head{display:flex;align-items:center;justify-content:space-between;gap:16px}.hero h1{font:clamp(35px,6vw,54px)/1.05 Georgia,serif;margin:0;letter-spacing:-1.6px}.hero p{margin:10px 0 0;color:var(--muted)}button{cursor:pointer;font:inherit;border:1px solid var(--line);border-radius:8px;background:white;color:var(--green);padding:9px 13px;font-weight:650}.primary{background:var(--green);color:white;border-color:var(--green);white-space:nowrap}button:hover{filter:brightness(.95)}.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin:30px 0 36px}.stat,.room,.table-wrap,dialog{border:1px solid var(--line);background:white;border-radius:14px}.stat{padding:20px}.stat span,.room small{color:var(--muted)}.stat strong{display:block;font:36px Georgia,serif;margin-top:6px}.section-head{margin-bottom:14px;flex-wrap:wrap}.section-head h2{font:28px Georgia,serif;margin:0}.dates{display:flex;gap:12px;flex-wrap:wrap}.dates label{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--muted)}input,select{padding:9px;border:1px solid #cdd6cb;border-radius:7px;font:inherit;background:white;color:#222a23}.rooms{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-bottom:34px}.room{padding:16px}.room-top{display:flex;align-items:center;justify-content:space-between;gap:8px}.room strong{font-size:19px}.room p{margin:12px 0 6px}.pill{display:inline-block;border-radius:50px;background:#e7f0e5;color:#30563b;padding:5px 9px;font-size:12px;white-space:nowrap}.pill.busy{background:#f7eadd;color:#73471e}.table-wrap{overflow:auto}table{border-collapse:collapse;width:100%;white-space:nowrap;text-align:left}th,td{padding:13px 16px;border-bottom:1px solid var(--line);font-size:14px}th{color:var(--muted);background:#fafbf8}tr:last-child td{border:0}.actions{display:flex;gap:6px}.actions button{font-size:12px;padding:6px 8px}.empty{color:var(--muted)}dialog{padding:24px;width:min(420px,calc(100% - 32px));color:inherit}dialog::backdrop{background:#10271cbc}dialog h2{font:29px Georgia,serif;margin:0 0 18px}form{display:grid;gap:12px}form label{display:grid;gap:5px;font-size:14px}.message{color:#8d231c;margin:8px 0}.message:empty{display:none}.form-actions{display:flex;justify-content:flex-end;gap:8px}@media(max-width:660px){main{padding-top:25px}.hero{align-items:flex-start;flex-direction:column}.rooms{grid-template-columns:repeat(2,1fr)}.stats{gap:8px}.stat{padding:12px}.stat span{font-size:12px}.room{padding:12px}}
+
+[hidden]{display:none!important}.toolbar,.module-actions{display:flex;gap:8px;flex-wrap:wrap}.toolbar{margin:24px 0}.toolbar button[aria-pressed=true]{background:var(--green);color:white}.panel{padding:22px;border:1px solid var(--line);border-radius:14px;background:white}.panel h2{font:28px Georgia,serif;margin:0 0 16px}.entry{max-width:460px;margin:24px auto}.entry p{color:var(--muted)}.module-actions{margin:0 0 14px}.module-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}.module-grid label{display:grid;gap:5px}.module-grid select{max-width:100%}.panel .table-wrap{margin-top:12px}.text-link{color:var(--green)}.bar button{padding:5px 9px}.property{display:flex;align-items:center;gap:12px}
+</style>
+</head>
+<body>
+<header><div class="bar"><div class="brand">Staydex</div><div class="property"><span id="property"></span><button id="logout" hidden>Sign out</button></div></div></header>
+<main>
+<section id="entry" class="panel entry" hidden></section>
+<p id="notice" class="message" role="alert"></p>
+<div id="dashboard" hidden>
+<nav class="toolbar" aria-label="Hotel modules" id="modules"></nav>
+<section id="module" class="panel" hidden></section>
+<div id="front-desk">
+<div class="hero"><div><h1>Front desk</h1><p>Manage your rooms, reservations and guest stays.</p></div><button class="primary" id="new-booking">+ New reservation</button></div>
+<div class="stats">
+<div class="stat"><span>Total rooms</span><strong id="total">–</strong></div>
+<div class="stat"><span>Available for dates</span><strong id="available">–</strong></div>
+<div class="stat"><span>Checked-in guests</span><strong id="occupied">–</strong></div>
+</div>
+<section aria-labelledby="rooms-title">
+<div class="section-head"><h2 id="rooms-title">Room availability</h2><div class="dates"><label>From <input type="date" id="from"></label><label>To <input type="date" id="to"></label></div></div>
+<div class="rooms" id="rooms"></div>
+</section>
+<section aria-labelledby="reservations-title">
+<div class="section-head"><h2 id="reservations-title">Reservations</h2></div>
+<div class="table-wrap"><table><thead><tr><th>Guest</th><th>Room</th><th>Check-in</th><th>Check-out</th><th>Status</th><th>Actions</th></tr></thead><tbody id="reservations"></tbody></table></div>
+</section>
+</div></div>
+</main>
+<dialog id="booking-dialog">
+<h2>New reservation</h2>
+<form id="booking-form">
+<label>Guest name <input name="guest" required maxlength="120" autocomplete="off"></label>
+<label>Guest email or phone <input name="contact" maxlength="150"></label>
+<label>Room <select name="room" required></select></label>
+<label>Check-in <input name="arrival" type="date" required></label>
+<label>Check-out <input name="departure" type="date" required></label>
+<p id="form-error" class="message" role="alert"></p>
+<div class="form-actions"><button type="button" id="close-dialog">Close</button><button class="primary" type="submit">Save reservation</button></div>
+</form>
+</dialog>
+<script>
+const byId = id => document.getElementById(id);
+const from = byId('from');
+const to = byId('to');
+const dialog = byId('booking-dialog');
+const form = byId('booking-form');
+const money = new Intl.NumberFormat('en-IN', {style:'currency', currency:'INR', maximumFractionDigits:0});
+let state = {rooms:[], bookings:[]};
+
+function localDate(offset) {
+  const date = new Date();
+  date.setDate(date.getDate() + offset);
+  return [date.getFullYear(), date.getMonth()+1, date.getDate()].map(part => String(part).padStart(2,'0')).join('-');
+}
+
+function element(tag, text, style) {
+  const node = document.createElement(tag);
+  node.textContent = text;
+  if (style) node.className = style;
+  return node;
+}
+
+async function request(path, body) {
+  const response = await fetch(path, body ? {
+    method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)
+  } : undefined);
+  const data = await response.json();
+  if (!response.ok) throw Object.assign(new Error(data.error), {status:response.status});
+  return data;
+}
+
+function renderRooms() {
+  const valid = from.value && to.value && from.value < to.value;
+  let available = 0;
+  const cards = state.rooms.map(room => {
+    const blocked = !room.active || room.service === 'Maintenance';
+    const booked = state.bookings.some(booking => booking.room === room.id &&
+      booking.status !== 'Cancelled' && booking.arrival < to.value && booking.departure > from.value);
+    if (valid && !booked && !blocked) available++;
+    const card = element('article', '', 'room');
+    const top = element('div', '', 'room-top');
+    top.append(element('strong', room.id));
+    if (valid) top.append(element('span', blocked ? 'Unavailable' : booked ? 'Booked' : 'Available', booked || blocked ? 'pill busy' : 'pill'));
+    card.append(top, element('p', room.kind), element('small', money.format(room.rate) + ' / night'));
+    return card;
+  });
+  byId('rooms').replaceChildren(...cards);
+  byId('available').textContent = valid ? available : '–';
+  to.setCustomValidity(valid ? '' : 'Choose an end date after the start date.');
+}
+
+async function updateStatus(id, status, button) {
+  button.disabled = true;
+  byId('notice').textContent = '';
+  try {
+    await request('/api/status', {id, status});
+    await refresh();
+  } catch (error) {
+    byId('notice').textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function refresh() {
+  state = await request('/api/state');
+  byId('property').textContent = state.user.name;
+  byId('entry').hidden = true;
+  byId('dashboard').hidden = false;
+  byId('logout').hidden = false;
+  await renderModule();
+  byId('total').textContent = state.rooms.length;
+  byId('occupied').textContent = state.bookings.filter(item => item.status === 'Checked in').length;
+  renderRooms();
+  const rows = state.bookings.map(booking => {
+    const row = document.createElement('tr');
+    for (const value of [booking.guest, booking.room, booking.arrival, booking.departure]) {
+      row.append(element('td', value));
+    }
+    const status = document.createElement('td');
+    status.append(element('span', booking.status, 'pill'));
+    const actions = element('div', '', 'actions');
+    const transitions = {'Reserved':[['Check in','Checked in'],['Cancel','Cancelled']],
+      'Checked in':[['Check out','Checked out']]};
+    for (const [label, next] of transitions[booking.status] || []) {
+      const button = element('button', label);
+      button.addEventListener('click', () => updateStatus(booking.id, next, button));
+      actions.append(button);
+    }
+    const actionCell = document.createElement('td');
+    actionCell.append(actions);
+    row.append(status, actionCell);
+    return row;
+  });
+  if (!rows.length) {
+    const row = document.createElement('tr');
+    const cell = element('td', 'No reservations yet.', 'empty');
+    cell.colSpan = 6;
+    row.append(cell);
+    rows.push(row);
+  }
+  byId('reservations').replaceChildren(...rows);
+}
+
+from.value = localDate(0);
+to.value = localDate(1);
+from.addEventListener('change', renderRooms);
+to.addEventListener('change', renderRooms);
+byId('new-booking').addEventListener('click', () => {
+  form.reset();
+  byId('form-error').textContent = '';
+  form.elements.room.replaceChildren(...state.rooms.filter(room => room.active && room.service !== 'Maintenance').map(room => new Option(room.id + ' · ' + room.kind, room.id)));
+  form.elements.arrival.value = from.value;
+  form.elements.departure.value = to.value;
+  dialog.showModal();
+});
+byId('close-dialog').addEventListener('click', () => dialog.close());
+form.addEventListener('submit', async event => {
+  event.preventDefault();
+  const data = Object.fromEntries(new FormData(form));
+  data.room = Number(data.room);
+  event.submitter.disabled = true;
+  byId('form-error').textContent = '';
+  try {
+    await request('/api/bookings', data);
+    dialog.close();
+    await refresh();
+  } catch (error) {
+    byId(dialog.open ? 'form-error' : 'notice').textContent = error.message;
+  } finally {
+    event.submitter.disabled = false;
+  }
+});
+let selected = 'Front desk';
+const notice = byId('notice');
+const entry = byId('entry');
+const modulePanel = byId('module');
+const publicPath = location.pathname.startsWith('/book/') ? '/api/public/' + location.pathname.split('/')[2] : '';
+
+function field(label, name, type='text', value='') {
+  const wrapper = element('label', label);
+  const input = Object.assign(document.createElement('input'), {name,type,value,required:true});
+  wrapper.append(input);
+  return wrapper;
+}
+
+function selector(label, name, values, selectedValue) {
+  const wrapper = element('label', label);
+  const select = Object.assign(document.createElement('select'), {name,required:true});
+  select.append(...values.map(([value, text]) => new Option(text, value)));
+  if (selectedValue !== undefined) select.value = selectedValue;
+  wrapper.append(select);
+  return wrapper;
+}
+
+function action(label, handler) {
+  const button = element('button', label);
+  button.type = 'button';
+  button.onclick = async () => {
+    button.disabled = true;
+    notice.textContent = '';
+    try { await handler(); }
+    catch (error) { notice.textContent = error.message; }
+    finally { button.disabled = false; }
+  };
+  return button;
+}
+
+function editor(fields, label, submit) {
+  const form = document.createElement('form');
+  const button = element('button', label, 'primary');
+  button.type = 'submit';
+  form.append(...fields, button);
+  form.onsubmit = async event => {
+    event.preventDefault();
+    button.disabled = true;
+    notice.textContent = '';
+    try { await submit(Object.fromEntries(new FormData(form))); }
+    catch (error) { notice.textContent = error.message; }
+    finally { button.disabled = false; }
+  };
+  return form;
+}
+
+function table(headers, rows) {
+  const wrap = element('div', '', 'table-wrap');
+  const grid = document.createElement('table');
+  const head = grid.createTHead().insertRow();
+  head.append(...headers.map(label => element('th', label)));
+  const body = grid.createTBody();
+  for (const values of rows) {
+    const row = body.insertRow();
+    for (const value of values) {
+      const cell = row.insertCell();
+      cell.append(value instanceof Node ? value : String(value));
+    }
+  }
+  if (!rows.length) {
+    const cell = body.insertRow().insertCell();
+    cell.colSpan = headers.length;
+    cell.textContent = 'No records yet.';
+  }
+  wrap.append(grid);
+  return wrap;
+}
+
+function showAccount(register=false) {
+  entry.hidden = false;
+  byId('dashboard').hidden = true;
+  byId('logout').hidden = true;
+  byId('property').textContent = '';
+  const fields = [
+    field('Work email','email','email'),
+    field('Password','password','password'),
+  ];
+  fields[1].lastChild.minLength = 10;
+  fields[1].lastChild.autocomplete = register ? 'new-password' : 'current-password';
+  if (register) fields.unshift(field('Hotel name','name'),field('Booking URL name','slug'));
+  entry.replaceChildren(
+    element('h2', register ? 'Create your hotel account' : 'Sign in to Staydex'),
+    editor(fields, register ? 'Create account' : 'Sign in', async data => {
+      await request(register ? '/api/register' : '/api/login', data);
+      selected = 'Front desk';
+      await refresh();
+    }),
+    element('p', register ? 'Already have an account?' : 'Setting up a new property?'),
+    action(register ? 'Sign in' : 'Create hotel account', () => showAccount(!register))
+  );
+}
+
+async function guestBooking() {
+  dialog.remove();
+  entry.hidden = false;
+  const hotel = await request(publicPath);
+  byId('property').textContent = hotel.name;
+  entry.replaceChildren(element('h2', 'Book a room'));
+  if (!hotel.rooms.length) {
+    entry.append(element('p', 'There are no rooms currently listed.'));
+    return;
+  }
+  const roomOptions = hotel.rooms.map(room => [room.id, room.id + ' · ' + room.kind + ' · ' + money.format(room.rate) + '/night']);
+  entry.append(editor([
+    field('Guest name','guest'),field('Email or phone','contact'),
+    selector('Room','room',roomOptions),
+    field('Check-in','arrival','date',localDate(0)),field('Check-out','departure','date',localDate(1))
+  ], 'Reserve room', async data => {
+    const result = await request(publicPath, {...data,room:Number(data.room)});
+    entry.replaceChildren(element('h2','Reservation confirmed'), element('p','Your booking reference is #' + result.id + '. Payment is arranged with the hotel.'));
+  }));
+}
+
+async function save(path, data) {
+  await request(path,data);
+  await refresh();
+}
+
+function roomEditor(room={}) {
+  const number = field('Room number','id','number',room.id ?? '');
+  number.lastChild.readOnly = Boolean(room.id);
+  modulePanel.replaceChildren(element('h2', room.id ? 'Edit room' : 'Add room'), editor([
+    number,field('Room type','kind','text',room.kind ?? ''),field('Nightly rate (₹)','rate','number',room.rate ?? ''),
+    selector('Listing','active', [['1','Active'],['0','Inactive']], room.active ?? '1'),
+  ],'Save room',data => save('/api/rooms',{...data,id:Number(data.id),rate:Number(data.rate),active:data.active==='1'})),
+  action('Back to rooms',renderModule));
+}
+
+function totalFor(booking) {
+  return (Date.parse(booking.departure)-Date.parse(booking.arrival))/86400000 * booking.rate;
+}
+
+function paidFor(booking) {
+  return state.payments.filter(payment => payment.booking === booking.id).reduce((sum,payment) => sum+payment.amount,0);
+}
+
+function invoice(booking) {
+  const total = totalFor(booking);
+  const paid = paidFor(booking);
+  const popup = window.open('', '_blank', 'popup');
+  if (!popup) throw new Error('Allow pop-ups to print the invoice.');
+  popup.opener = null;
+  popup.document.title = 'Invoice #' + booking.id;
+  const details = [
+    state.user.name, 'Guest: ' + booking.guest,
+    'Room ' + booking.room + ' · ' + booking.arrival + ' to ' + booking.departure,
+    'Room total: ' + money.format(total), 'Paid: ' + money.format(paid),
+    'Balance: ' + money.format(total - paid)
+  ];
+  popup.document.body.append(element('h1','Invoice #' + booking.id), ...details.map(text => element('p',text)));
+  const print = element('button','Print or save PDF');
+  print.onclick = () => popup.print();
+  popup.document.body.append(print);
+}
+
+async function renderModule() {
+  const owner = state.user.role === 'owner';
+  const tabs = ['Front desk','Rooms','Housekeeping','Guests','Billing','Reports','Guest booking'];
+  if (owner) tabs.push('Staff');
+  byId('modules').replaceChildren(...tabs.map(label => {
+    const button = action(label, async () => { selected = label; await renderModule(); });
+    button.setAttribute('aria-pressed', String(selected === label));
+    return button;
+  }));
+  byId('front-desk').hidden = selected !== 'Front desk';
+  modulePanel.hidden = selected === 'Front desk';
+  modulePanel.replaceChildren(element('h2',selected));
+  if (selected === 'Rooms') {
+    if (owner) modulePanel.append(action('Add room',()=>roomEditor()));
+    modulePanel.append(table(['Room','Type','Rate','Listing',''],state.rooms.map(room => [
+      room.id,room.kind,money.format(room.rate),room.active ? 'Active' : 'Inactive',
+      owner ? action('Edit',()=>roomEditor(room)) : ''
+    ])));
+  } else if (selected === 'Housekeeping') {
+    modulePanel.append(table(['Room','Type','Condition'], state.rooms.map(room=>[
+      room.id,room.kind,editor([selector('Condition','service',['Clean','Dirty','Maintenance'].map(value=>[value,value]),room.service)],
+        'Update',data=>save('/api/housekeeping',{id:room.id,...data}))
+    ])));
+  } else if (selected === 'Guests') {
+    modulePanel.append(table(['Guest','Contact','Reservation','Arrival','Status'],state.bookings.map(booking=>[
+      booking.guest,booking.contact || '—','#'+booking.id,booking.arrival,booking.status
+    ])));
+  } else if (selected === 'Billing') {
+    const bookings=state.bookings.filter(booking=>booking.status!=='Cancelled');
+    modulePanel.append(table(['Booking','Guest','Total','Paid','Balance','Invoice'],bookings.map(booking=>[
+      '#'+booking.id, booking.guest,money.format(totalFor(booking)),money.format(paidFor(booking)),
+      money.format(totalFor(booking)-paidFor(booking)),action('Print invoice',()=>invoice(booking))
+    ])));
+    const unpaid=bookings.filter(booking=>totalFor(booking)>paidFor(booking));
+    if (unpaid.length) modulePanel.append(element('h3','Record payment'),editor([
+      selector('Reservation','id',unpaid.map(booking=>[booking.id,'#'+booking.id+' · '+booking.guest])),
+      field('Amount (₹)','amount','number'),
+      selector('Method','method',['Cash','Card','UPI','Bank transfer'].map(method=>[method,method]))
+    ],'Record payment',data=>save('/api/payments',{...data,id:Number(data.id),amount:Number(data.amount)})));
+    modulePanel.append(element('h3','Payment history'),table(['Reservation','Amount','Method','Recorded (UTC)'],
+      state.payments.map(payment=>['#'+payment.booking,money.format(payment.amount),payment.method,payment.recorded])));
+  } else if (selected === 'Reports') {
+    const active=state.bookings.filter(booking=>booking.status!=='Cancelled');
+    modulePanel.append(table(['Metric','Value'],[
+      ['Reservations',state.bookings.length],
+      ['Checked-in guests',active.filter(booking=>booking.status==='Checked in').length],
+      ['Room charges',money.format(active.reduce((sum,booking)=>sum+totalFor(booking),0))],
+      ['Payments recorded',money.format(state.payments.reduce((sum,payment)=>sum+payment.amount,0))],
+      ['Balance outstanding',money.format(active.reduce((sum,booking)=>sum+totalFor(booking)-paidFor(booking),0))]
+    ]));
+  } else if (selected === 'Guest booking') {
+    const link=element('a','Open guest booking page','text-link');
+    link.href='/book/'+state.user.slug;
+    link.target='_blank';
+    link.rel='noopener';
+    modulePanel.append(link);
+  } else if (selected === 'Staff') {
+    const rows=await request('/api/staff');
+    if (selected!=='Staff') return;
+    modulePanel.append(editor([field('Staff email','email','email'),field('Initial password','password','password')],
+      'Add staff account',data=>save('/api/staff',data)));
+    modulePanel.append(table(['Email','Role',''],rows.map(user=>[
+      user.email,user.role,user.role==='staff' ? action('Remove',()=> {
+        if (confirm('Remove access for '+user.email+'?')) return save('/api/staff/remove',{id:user.id});
+      }) : ''
+    ])));
+  }
+}
+
+byId('logout').onclick = async () => {
+  try {
+    await request('/api/logout',{});
+    state = {rooms:[],bookings:[]};
+    showAccount();
+  } catch (error) { notice.textContent=error.message; }
+};
+
+(publicPath ? guestBooking() : refresh()).catch(error => {
+  if (error.status===401 && !publicPath) showAccount();
+  else notice.textContent=error.message;
+});
+</script>
+</body>
+</html>

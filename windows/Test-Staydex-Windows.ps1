@@ -1,0 +1,53 @@
+#Requires -Version 7.0
+[CmdletBinding()]
+param([Parameter(Mandatory)] [string]$Installer)
+$ErrorActionPreference = 'Stop'
+if (!$IsWindows) { throw 'Run this smoke test in a clean Windows VM.' }
+$installer = (Resolve-Path -LiteralPath $Installer).Path
+$stage = Join-Path $env:TEMP ('staydex-test-' + [Guid]::NewGuid().ToString('N'))
+$install = Join-Path $stage 'app'
+$env:STAYDEX_WINDOWS_DATA = Join-Path $stage 'state'
+$process = $null
+
+try {
+    New-Item -ItemType Directory -Path $stage | Out-Null
+    $setup = Start-Process -FilePath $installer -Wait -PassThru -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/NOICONS', "/DIR=`"$install`"", "/LOG=`"$stage\setup.log`""
+    if ($setup.ExitCode -ne 0) { throw "Installer failed with exit code $($setup.ExitCode)." }
+    $script = Join-Path $install 'Start-Staydex.ps1'
+    $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    $process = Start-Process $ps -PassThru -ArgumentList '-NoProfile', '-ExecutionPolicy', 'RemoteSigned', '-File', "`"$script`"", '-Headless'
+    $deadline = (Get-Date).AddMinutes(7)
+    $ready = $false
+    do {
+        if ($process.HasExited) { throw "Staydex stopped during startup. See $stage." }
+        try {
+            $shell = Invoke-WebRequest -Uri 'http://127.0.0.1:17951/start' -TimeoutSec 3
+            $pos = Invoke-WebRequest -Uri 'http://127.0.0.1:17950/api/health' -TimeoutSec 3
+            $mobile = Invoke-RestMethod -Uri 'http://127.0.0.1:17951/launcher/manifest.webmanifest'
+            $ready = $shell.Content -match 'Staydex' -and $pos.StatusCode -eq 200 -and $mobile.start_url -eq '/start'
+        } catch {}
+        if (!$ready) { Start-Sleep -Seconds 2 }
+    } until ($ready -or (Get-Date) -ge $deadline)
+    if (!$ready) { throw "The desktop services did not become ready. See $stage." }
+
+    $token = (Get-Content -Raw -LiteralPath (Join-Path $env:STAYDEX_WINDOWS_DATA 'data\restaurant-setup-code.txt')).Trim()
+    $restaurant = @{
+        restaurantName='Windows Test Restaurant'; branchName='Main'; ownerName='Test Owner'
+        email='owner@example.test'; password='Windows-Local-Test-Password'; setupToken=$token
+    }
+    $hotel = @{
+        name='Windows Test Hotel'; slug='windows-test-hotel'; email='hotel@example.test'
+        password='Windows-Hotel-Test-Password'
+    }
+    Invoke-RestMethod 'http://127.0.0.1:17950/api/v1/auth/register' -Method Post -ContentType 'application/json' -Body ($restaurant | ConvertTo-Json) | Out-Null
+    Invoke-RestMethod 'http://127.0.0.1:17951/api/register' -Method Post -ContentType 'application/json' -Body ($hotel | ConvertTo-Json) | Out-Null
+    Write-Host 'Native Windows installation, launcher, POS owner and hotel account passed.'
+} finally {
+    if ($process -and !$process.HasExited) {
+        New-Item -ItemType File -Path (Join-Path $env:STAYDEX_WINDOWS_DATA 'stop.request') -Force | Out-Null
+        $process.WaitForExit(30000) | Out-Null
+    }
+    if ($install -and (Test-Path -LiteralPath (Join-Path $install 'unins000.exe'))) {
+        Start-Process (Join-Path $install 'unins000.exe') -Wait -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART'
+    }
+}

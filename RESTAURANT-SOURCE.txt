@@ -1,0 +1,11 @@
+Staydex restaurant base:
+https://github.com/Raktim94/orderrestro.git
+d15d67668b62cac5453f195924d8add48a3ad6cb
+
+Windows build host:
+git clone https://github.com/Raktim94/orderrestro.git
+git -C orderrestro checkout d15d67668b62cac5453f195924d8add48a3ad6cb
+git -C orderrestro apply C:/path/to/restaurant.patch
+pwsh -File C:/path/to/windows/Build-Staydex-Windows.ps1 -RepoRoot ./orderrestro
+
+See windows/README.md for requirements and test steps.

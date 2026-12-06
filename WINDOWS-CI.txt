@@ -1,0 +1,1 @@
+Extract this ZIP at the root of your own GitHub repository. The Windows workflow builds and smoke-tests the native EXE before publishing it as the Staydex-Windows-x64 Actions artifact. The artifact is an unsigned test build until signed with your publisher certificate.
