@@ -8,16 +8,18 @@ $stage = Join-Path $env:TEMP ('staydex-test-' + [Guid]::NewGuid().ToString('N'))
 $install = Join-Path $stage 'app'
 $env:STAYDEX_WINDOWS_DATA = Join-Path $stage 'state'
 $process = $null
+$ready = $false
 
 try {
     New-Item -ItemType Directory -Path $stage | Out-Null
     $setup = Start-Process -FilePath $installer -Wait -PassThru -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/NOICONS', "/DIR=`"$install`"", "/LOG=`"$stage\setup.log`""
     if ($setup.ExitCode -ne 0) { throw "Installer failed with exit code $($setup.ExitCode)." }
+    $desktopLauncher = Join-Path $install 'Staydex.exe'
+    if (!(Test-Path -LiteralPath $desktopLauncher -PathType Leaf)) { throw 'The graphical Staydex launcher is missing.' }
     $script = Join-Path $install 'Start-Staydex.ps1'
     $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
     $process = Start-Process $ps -PassThru -ArgumentList '-NoProfile', '-ExecutionPolicy', 'RemoteSigned', '-File', "`"$script`"", '-Headless'
     $deadline = (Get-Date).AddMinutes(7)
-    $ready = $false
     do {
         if ($process.HasExited) { throw "Staydex stopped during startup. See $stage." }
         try {
@@ -50,6 +52,8 @@ try {
     if ($status.signupOpen -or (Test-Path -LiteralPath $setupFile)) { throw 'Restaurant setup remained open after registration.' }
     $login = @{ email=$restaurant.email; password=$restaurant.password }
     Invoke-RestMethod 'http://127.0.0.1:17950/api/v1/auth/login' -Method Post -ContentType 'application/json' -Body ($login | ConvertTo-Json) | Out-Null
+    $stop = Start-Process $desktopLauncher -ArgumentList '-Stop' -PassThru -Wait
+    if ($stop.ExitCode -ne 0 -or !$process.WaitForExit(30000)) { throw 'The Windows launcher could not stop Staydex.' }
     Write-Host 'Native Windows installation, launcher, POS owner login and hotel account passed.'
 } finally {
     if ($process -and !$process.HasExited) {

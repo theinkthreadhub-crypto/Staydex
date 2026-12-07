@@ -44,7 +44,7 @@ try {
     }
     $productSource = Join-Path $payload 'source\staydex'
     New-Item -ItemType Directory -Path $productSource | Out-Null
-    foreach ($name in 'Build-Staydex-Windows.ps1','Staydex.iss','Start-Staydex.ps1','Test-Staydex-Windows.ps1','first-run.patch','README.md') {
+    foreach ($name in 'Build-Staydex-Windows.ps1','Staydex.iss','StaydexLauncher.cs','Start-Staydex.ps1','Test-Staydex-Windows.ps1','first-run.patch','README.md') {
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $productSource
     }
 
@@ -80,6 +80,9 @@ try {
     Copy-Item -LiteralPath (Join-Path $hotelSource 'launcher') -Destination $hotelStage -Recurse
     Copy-Item -LiteralPath $hotelStage -Destination $productSource -Recurse
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Start-Staydex.ps1') -Destination $payload
+    $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+    & $csc /nologo /target:winexe /platform:x64 /reference:System.Windows.Forms.dll "/out:$payload\Staydex.exe" (Join-Path $PSScriptRoot 'StaydexLauncher.cs')
+    if ($LASTEXITCODE -ne 0) { throw 'Could not compile the Staydex launcher.' }
     & (Join-Path $pythonStage 'python.exe') -c 'import sqlite3, ssl; print(sqlite3.sqlite_version)'
     if ($LASTEXITCODE -ne 0) { throw 'The bundled Python is missing a hotel dependency.' }
 

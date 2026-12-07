@@ -1,6 +1,6 @@
 #define ProductName "Staydex"
 #ifndef PackageVersion
-#define PackageVersion "1.0.0"
+#define PackageVersion "1.0.1"
 #endif
 #ifndef PayloadDir
 #define PayloadDir "payload"
@@ -29,9 +29,9 @@ WizardStyle=modern
 Source: "{#PayloadDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{group}\Staydex"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy RemoteSigned -WindowStyle Hidden -File ""{app}\Start-Staydex.ps1"""
-Name: "{group}\Staydex (restaurant Wi-Fi)"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy RemoteSigned -WindowStyle Hidden -File ""{app}\Start-Staydex.ps1"" -Lan"
-Name: "{group}\Stop Staydex"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy RemoteSigned -WindowStyle Hidden -File ""{app}\Start-Staydex.ps1"" -Stop"
+Name: "{group}\Staydex"; Filename: "{app}\Staydex.exe"
+Name: "{group}\Staydex (restaurant Wi-Fi)"; Filename: "{app}\Staydex.exe"; Parameters: "-Lan"
+Name: "{group}\Stop Staydex"; Filename: "{app}\Staydex.exe"; Parameters: "-Stop"
 
 [Run]
-Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy RemoteSigned -WindowStyle Hidden -File ""{app}\Start-Staydex.ps1"""; Description: "Open Staydex"; Flags: nowait postinstall skipifsilent runhidden
+Filename: "{app}\Staydex.exe"; Description: "Open Staydex"; Flags: nowait postinstall skipifsilent

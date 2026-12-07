@@ -59,3 +59,25 @@
      return {
        isSetup,
        signupOpen: !isSetup || publicSignup,
+--- a/apps/web/app/signup/regional-fields.tsx
++++ b/apps/web/app/signup/regional-fields.tsx
+@@ -28,14 +28,17 @@
+   }, [locale]);
+ 
+   useEffect(() => {
+-    const country = suggestRegion(navigator.languages?.length ? navigator.languages : [navigator.language]);
++    const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone ?? "";
++    const country = ["Asia/Kolkata", "Asia/Calcutta"].includes(timezone)
++      ? "IN"
++      : suggestRegion(navigator.languages?.length ? navigator.languages : [navigator.language]);
+     if (COUNTRY_CODES.includes(country) && !getFieldState("regionalSettings.country").isDirty) {
+       setValue("regionalSettings.country", country);
+       setValue("regionalSettings.currency", suggestCurrency(country));
+       setValue("regionalSettings.taxRegime", taxPreset(country));
+     }
+     if (!getFieldState("regionalSettings.timezone").isDirty) {
+-      setValue("regionalSettings.timezone", Intl.DateTimeFormat().resolvedOptions().timeZone ?? "");
++      setValue("regionalSettings.timezone", timezone);
+     }
+   }, [getFieldState, setValue]);
+ 
