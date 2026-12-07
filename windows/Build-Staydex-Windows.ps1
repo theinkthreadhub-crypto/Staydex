@@ -25,6 +25,10 @@ $cache = Join-Path $output 'download-cache'
 New-Item -ItemType Directory -Force -Path $payload, $cache | Out-Null
 
 try {
+    # The branded PNG metadata supplies the favicon. Turbopack rejects the
+    # legacy ICO generated from an RGB PNG on Windows.
+    $favicon = Join-Path $repo 'apps\web\app\favicon.ico'
+    if (Test-Path -LiteralPath $favicon) { Remove-Item -LiteralPath $favicon }
     $source = Join-Path $payload 'source\orderrestro'
     New-Item -ItemType Directory -Path $source | Out-Null
     $paths = & git -C $repo -c core.quotepath=false ls-files
