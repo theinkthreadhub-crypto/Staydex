@@ -1,5 +1,5 @@
 #Requires -Version 5.1
-param([switch]$Lan, [switch]$Stop, [switch]$SetupCode, [switch]$Headless)
+param([switch]$Lan, [switch]$Stop, [switch]$Headless)
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 Add-Type -AssemblyName System.Windows.Forms
@@ -15,13 +15,28 @@ function Show-Message([string]$message) {
     else { [void][System.Windows.Forms.MessageBox]::Show($message, 'Staydex') }
 }
 
-if ($SetupCode) {
-    if (Test-Path -LiteralPath $setupFile) {
-        Show-Message ("Restaurant setup code: " + (Get-Content -LiteralPath $setupFile -Raw).Trim())
-    } else {
-        Show-Message 'Start Staydex first. The code is available until the first restaurant owner account is created.'
+function Get-LaunchUrl {
+    $status = Invoke-RestMethod -Uri 'http://127.0.0.1:17950/api/v1/auth/setup-status' -TimeoutSec 3
+    if ($status.setupTokenRequired) {
+        $token = (Get-Content -LiteralPath $setupFile -Raw).Trim()
+        if ($token -cnotmatch '^[0-9a-f]{48}$') { throw 'Staydex could not prepare restaurant setup.' }
+        return "$launcher#setupToken=$token"
     }
-    exit
+    return $launcher
+}
+
+function Open-Staydex {
+    for ($attempt = 0; $attempt -lt 180; $attempt++) {
+        try {
+            Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:17951/health' -TimeoutSec 2 | Out-Null
+            $address = Get-LaunchUrl
+            Start-Process $address
+            return
+        } catch {
+            Start-Sleep -Seconds 1
+        }
+    }
+    throw 'Staydex could not open the local apps. Check Staydex startup logs.'
 }
 if ($Stop) {
     if (Test-Path -LiteralPath $root) { New-Item -Force -ItemType File -Path $shutdown | Out-Null }
@@ -33,7 +48,9 @@ $owned = $false
 try { $owned = $mutex.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { $owned = $true }
 if (!$owned) {
     $mutex.Dispose()
-    if (!$Headless) { Start-Process $launcher }
+    if (!$Headless) {
+        try { Open-Staydex } catch { Show-Message $_.Exception.Message }
+    }
     exit
 }
 
@@ -139,9 +156,11 @@ try {
     $frontDesk = Start-Process -FilePath $python -WorkingDirectory $hotel -ArgumentList '-B', 'app.py' -WindowStyle Hidden -RedirectStandardOutput (Join-Path $logs 'hotel.log') -RedirectStandardError (Join-Path $logs 'hotel-error.log') -PassThru
     $children += $frontDesk
 
-    Wait-Http 'http://127.0.0.1:17950/api/health' $pos
+    Wait-Http 'http://127.0.0.1:4001/api/health' $api
+    Wait-Http 'http://127.0.0.1:17950/api/v1/auth/setup-status' $pos
     Wait-Http 'http://127.0.0.1:17951/health' $frontDesk
-    if (!$Headless) { Start-Process $launcher }
+    $address = Get-LaunchUrl
+    if (!$Headless) { Start-Process $address }
     while (!(Test-Path -LiteralPath $shutdown)) {
         if ($children.Where({ $_.HasExited }).Count) { throw "A Staydex service stopped. See $logs." }
         Start-Sleep -Seconds 2

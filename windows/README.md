@@ -10,12 +10,12 @@ Use Windows x64 with PowerShell 7, Git, Node and pnpm (matching the restaurant r
 pwsh -File .\Build-Staydex-Windows.ps1 -RepoRoot C:\source\orderrestro
 ```
 
-The output is `dist\Staydex-Setup-Windows-x64.exe`. Add `-CertificateThumbprint YOUR_CERTIFICATE_THUMBPRINT` and have Windows SDK SignTool on PATH to sign it using your publisher's certificate. Test the signed installer in a clean Windows 10/11 x64 VM with WAN disconnected before customer release. This source package has yet to be compiled or tested on Windows.
+The output is `dist\Staydex-Setup-Windows-x64.exe`. Add `-CertificateThumbprint YOUR_CERTIFICATE_THUMBPRINT` and have Windows SDK SignTool on PATH to sign it using your publisher's certificate. Test the signed installer in a clean Windows 10/11 x64 VM with WAN disconnected before customer release. GitHub Actions builds the installer and runs a clean-install smoke test on Windows.
 
 ## User workflow
 
-- Run the installer and open **Staydex**. It starts the database and apps and opens `http://127.0.0.1:17951/start`.
-- Use **Restaurant setup code** in the Start menu the first time, then create the POS owner on its signup page. Hotel has its own account and room setup.
+- Run the installer and leave **Open Staydex** selected on the final screen. It starts the database and opens the Staydex launcher.
+- Choose **Set up restaurant** to create the POS owner or **Set up hotel** to create the hotel account. The Windows launcher passes the restaurant setup credential automatically on the local PC.
 - **Staydex (restaurant Wi-Fi)** starts the two browser apps on LAN interfaces. Use the PC's stable LAN IP and allow TCP ports 17950 and 17951 on the private network if Windows Firewall blocks them. POS API and PostgreSQL stay on loopback.
 - Use **Stop Staydex** before switching between local and LAN start modes or updating. Databases stay under `%LOCALAPPDATA%\Staydex\data`. Uninstalling the executable does not erase them.
 

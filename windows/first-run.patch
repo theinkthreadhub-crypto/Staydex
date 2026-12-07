@@ -1,0 +1,61 @@
+--- a/apps/web/app/signup/page.tsx
++++ b/apps/web/app/signup/page.tsx
+@@ -7,7 +7,7 @@
+ import dynamic from "next/dynamic";
+ import Link from "next/link";
+ import { useRouter } from "next/navigation";
+-import { useEffect } from "react";
++import { useEffect, useState } from "react";
+ import { useForm } from "react-hook-form";
+ import { StatusNote, useNoteToast } from "@/components/ui/status-note";
+ import { Logo } from "@/components/layout/logo";
+@@ -68,6 +68,7 @@
+   const { note, clear, toast } = useNoteToast();
+   const prefersReducedMotion = useReducedMotion();
+   const defaultBranch = t("signup.mainBranch");
++  const [desktopSetup, setDesktopSetup] = useState(false);
+   const form = useForm<RegisterDto>({
+     resolver: formResolver(registerSchema),
+     defaultValues: { branchName: defaultBranch, regionalSettings: { country: "", currency: "", timezone: "", taxRegime: "CUSTOM" } },
+@@ -76,12 +77,22 @@
+     register: field,
+     handleSubmit,
+     resetField,
++    setValue,
+     formState: { dirtyFields, errors },
+   } = form;
+ 
+   useEffect(() => {
+     if (!dirtyFields.branchName) resetField("branchName", { defaultValue: defaultBranch });
+   }, [defaultBranch, dirtyFields.branchName, resetField]);
++
++  useEffect(() => {
++    if (!setupTokenRequired || window.location.origin !== "http://127.0.0.1:17950") return;
++    const token = new URLSearchParams(window.location.hash.slice(1)).get("setupToken");
++    if (!token || !/^[0-9a-f]{48}$/.test(token)) return;
++    window.history.replaceState(null, "", window.location.pathname + window.location.search);
++    setValue("setupToken", token);
++    setDesktopSetup(true);
++  }, [setupTokenRequired, setValue]);
+ 
+   const onSubmit = (dto: RegisterDto) => {
+     register.mutate(dto, {
+@@ -189,7 +200,7 @@
+             )}
+           </div>
+ 
+-          {setupTokenRequired && (
++          {setupTokenRequired && !desktopSetup && (
+             <div className="flex flex-col gap-2">
+               <Label htmlFor="setupToken">{t("signup.setupToken")}</Label>
+               <PasswordInput id="setupToken" autoComplete="off" spellCheck={false} aria-describedby="setup-token-hint" {...field("setupToken")} />
+--- a/apps/backend/src/auth/auth.service.ts
++++ b/apps/backend/src/auth/auth.service.ts
+@@ -331,6 +331,7 @@
+   async signupState() {
+     const isSetup = await this.hasAnyRestaurant();
+     const publicSignup = process.env.ALLOW_PUBLIC_SIGNUP === 'true';
++    if (!isSetup && process.env.SETUP_TOKEN_FILE) this.setupToken.current();
+     return {
+       isSetup,
+       signupOpen: !isSetup || publicSignup,

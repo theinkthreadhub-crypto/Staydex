@@ -419,7 +419,9 @@ byId('logout').onclick = async () => {
 };
 
 (publicPath ? guestBooking() : refresh()).catch(error => {
-  if (error.status===401 && !publicPath) showAccount();
+  if (error.status===401 && !publicPath) {
+    showAccount(new URLSearchParams(location.search).get('setup') === 'hotel');
+  }
   else notice.textContent=error.message;
 });
 </script>

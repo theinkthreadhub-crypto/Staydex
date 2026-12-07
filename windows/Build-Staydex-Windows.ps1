@@ -25,6 +25,8 @@ $cache = Join-Path $output 'download-cache'
 New-Item -ItemType Directory -Force -Path $payload, $cache | Out-Null
 
 try {
+    & git -C $repo apply --ignore-space-change (Join-Path $PSScriptRoot 'first-run.patch')
+    if ($LASTEXITCODE -ne 0) { throw 'The Windows first-run changes could not be applied.' }
     # The branded PNG metadata supplies the favicon. Turbopack rejects the
     # legacy ICO generated from an RGB PNG on Windows.
     $favicon = Join-Path $repo 'apps\web\app\favicon.ico'
@@ -42,11 +44,17 @@ try {
     }
     $productSource = Join-Path $payload 'source\staydex'
     New-Item -ItemType Directory -Path $productSource | Out-Null
-    foreach ($name in 'Build-Staydex-Windows.ps1','Staydex.iss','Start-Staydex.ps1','Test-Staydex-Windows.ps1','README.md') {
+    foreach ($name in 'Build-Staydex-Windows.ps1','Staydex.iss','Start-Staydex.ps1','Test-Staydex-Windows.ps1','first-run.patch','README.md') {
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $productSource
     }
 
-    & $stageScript -StageDir $payload -RepoRoot $repo -DownloadCacheDir $cache
+    $previousBackendUrl = $env:BACKEND_URL
+    $env:BACKEND_URL = 'http://127.0.0.1:4001'
+    try {
+        & $stageScript -StageDir $payload -RepoRoot $repo -DownloadCacheDir $cache
+    } finally {
+        $env:BACKEND_URL = $previousBackendUrl
+    }
 
     $pythonVersion = '3.13.11'
     $pythonHash = '1EC066FB61BA5E8C73E29E048CD07C26850F74585E3A116005135B31B8004890'

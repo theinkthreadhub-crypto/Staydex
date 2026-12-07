@@ -21,6 +21,7 @@ OutputBaseFilename=Staydex-Setup-Windows-x64
 Compression=lzma2
 SolidCompression=yes
 AppMutex=StaydexLocalServer
+DisableProgramGroupPage=yes
 UninstallDisplayName=Staydex
 WizardStyle=modern
 
@@ -30,8 +31,7 @@ Source: "{#PayloadDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
 [Icons]
 Name: "{group}\Staydex"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy RemoteSigned -WindowStyle Hidden -File ""{app}\Start-Staydex.ps1"""
 Name: "{group}\Staydex (restaurant Wi-Fi)"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy RemoteSigned -WindowStyle Hidden -File ""{app}\Start-Staydex.ps1"" -Lan"
-Name: "{group}\Restaurant setup code"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy RemoteSigned -WindowStyle Hidden -File ""{app}\Start-Staydex.ps1"" -SetupCode"
 Name: "{group}\Stop Staydex"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy RemoteSigned -WindowStyle Hidden -File ""{app}\Start-Staydex.ps1"" -Stop"
 
 [Run]
-Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy RemoteSigned -WindowStyle Hidden -File ""{app}\Start-Staydex.ps1"""; Description: "Open Staydex"; Flags: nowait postinstall skipifsilent
+Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy RemoteSigned -WindowStyle Hidden -File ""{app}\Start-Staydex.ps1"""; Description: "Open Staydex"; Flags: nowait postinstall skipifsilent runhidden

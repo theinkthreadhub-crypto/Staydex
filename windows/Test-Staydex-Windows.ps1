@@ -22,15 +22,20 @@ try {
         if ($process.HasExited) { throw "Staydex stopped during startup. See $stage." }
         try {
             $shell = Invoke-WebRequest -Uri 'http://127.0.0.1:17951/start' -TimeoutSec 3
-            $pos = Invoke-WebRequest -Uri 'http://127.0.0.1:17950/api/health' -TimeoutSec 3
+            $pos = Invoke-RestMethod -Uri 'http://127.0.0.1:17950/api/v1/auth/setup-status' -TimeoutSec 3
             $mobile = Invoke-RestMethod -Uri 'http://127.0.0.1:17951/launcher/manifest.webmanifest'
-            $ready = $shell.Content -match 'Staydex' -and $pos.StatusCode -eq 200 -and $mobile.start_url -eq '/start'
+            $ready = $shell.Content -match 'Set up hotel' -and $pos.setupTokenRequired -and $mobile.start_url -eq '/start'
         } catch {}
         if (!$ready) { Start-Sleep -Seconds 2 }
     } until ($ready -or (Get-Date) -ge $deadline)
     if (!$ready) { throw "The desktop services did not become ready. See $stage." }
 
-    $token = (Get-Content -Raw -LiteralPath (Join-Path $env:STAYDEX_WINDOWS_DATA 'data\restaurant-setup-code.txt')).Trim()
+    $setupFile = Join-Path $env:STAYDEX_WINDOWS_DATA 'data\restaurant-setup-code.txt'
+    $expiredToken = (Get-Content -Raw -LiteralPath $setupFile).Trim()
+    (Get-Item -LiteralPath $setupFile).LastWriteTimeUtc = [DateTime]::UtcNow.AddDays(-2)
+    $null = Invoke-RestMethod 'http://127.0.0.1:17950/api/v1/auth/setup-status'
+    $token = (Get-Content -Raw -LiteralPath $setupFile).Trim()
+    if ($token -cnotmatch '^[0-9a-f]{48}$' -or $token -eq $expiredToken) { throw 'The desktop setup token did not refresh.' }
     $restaurant = @{
         restaurantName='Windows Test Restaurant'; branchName='Main'; ownerName='Test Owner'
         email='owner@example.test'; password='Windows-Local-Test-Password'; setupToken=$token
@@ -41,7 +46,11 @@ try {
     }
     Invoke-RestMethod 'http://127.0.0.1:17950/api/v1/auth/register' -Method Post -ContentType 'application/json' -Body ($restaurant | ConvertTo-Json) | Out-Null
     Invoke-RestMethod 'http://127.0.0.1:17951/api/register' -Method Post -ContentType 'application/json' -Body ($hotel | ConvertTo-Json) | Out-Null
-    Write-Host 'Native Windows installation, launcher, POS owner and hotel account passed.'
+    $status = Invoke-RestMethod 'http://127.0.0.1:17950/api/v1/auth/setup-status'
+    if ($status.signupOpen -or (Test-Path -LiteralPath $setupFile)) { throw 'Restaurant setup remained open after registration.' }
+    $login = @{ email=$restaurant.email; password=$restaurant.password }
+    Invoke-RestMethod 'http://127.0.0.1:17950/api/v1/auth/login' -Method Post -ContentType 'application/json' -Body ($login | ConvertTo-Json) | Out-Null
+    Write-Host 'Native Windows installation, launcher, POS owner login and hotel account passed.'
 } finally {
     if ($process -and !$process.HasExited) {
         New-Item -ItemType File -Path (Join-Path $env:STAYDEX_WINDOWS_DATA 'stop.request') -Force | Out-Null
