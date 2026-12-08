@@ -1,0 +1,29 @@
+[package]
+name = "setu"
+version = "0.1.0"
+description = "Setu — offline-first business software"
+authors = ["Aghanya Devanya Enterprises"]
+edition = "2021"
+
+[lib]
+name = "setu_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# SQLite software ke andar hi compile hota hai (bundled) — client ko kuch install nahi karna
+rusqlite = { version = "0.32", features = ["bundled", "backup"] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+uuid = { version = "1", features = ["v7"] }
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "abort"
+strip = true
