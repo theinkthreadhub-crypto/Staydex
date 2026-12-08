@@ -3,8 +3,8 @@ import tailwindcss from '@tailwindcss/vite'
 import { defineConfig } from 'vite'
 import { viteSingleFile } from 'vite-plugin-singlefile'
 
-// `npm run build`        → normal build (Tauri ke liye)
-// `npm run build:single` → ek hi index.html file (demo share karne ke liye)
+// `npm run build`        → normal build (for Tauri)
+// `npm run build:single` → one self-contained index.html (for sharing the demo)
 export default defineConfig(({ mode }) => ({
   base: './',
   plugins: [react(), tailwindcss(), ...(mode === 'single' ? [viteSingleFile()] : [])],

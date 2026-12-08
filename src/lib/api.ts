@@ -1,5 +1,5 @@
-/* Ek hi jagah se database baat-cheet.
- * Desktop (Tauri) mein: Rust + SQLite.  Browser demo mein: memory (sample data), taaki web demo bhi chale. */
+/* Single entry point to the database.
+ * Desktop (Tauri): Rust + SQLite.  Browser demo: in-memory sample data so the web demo still works. */
 import { invoke } from '@tauri-apps/api/core'
 import { catalog, type Item, type PaymentMode } from '../data/sample'
 
@@ -20,7 +20,7 @@ export type Settings = Record<string, string>
 
 export const isDesktop = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
 
-/* Bill ka hisaab — Rust (db.rs compute_totals) jaisa hi. Screen par dikhane ke liye; save Rust karta hai. */
+/* Bill totals — identical to Rust (db.rs compute_totals). Used for display only; Rust computes the saved values. */
 export function computeTotals(lines: { price: number; qty: number; gst: number }[], discountPaise: number) {
   const sub = lines.reduce((s, l) => s + l.price * l.qty, 0)
   const discount = Math.min(Math.max(discountPaise, 0), sub)
@@ -40,7 +40,7 @@ const mem = (() => {
   const items: Item[] = catalog.map((i) => ({ ...i }))
   const bills: (BillSummary & { day: string })[] = []
   const settings: Settings = { shop_name: 'Demo Kirana Store', owner_name: 'Sir', daily_goal: '6000000' }
-  // pichhle 6 din ki demo sale, taaki chart khaali na dikhe
+  // demo sales for the previous 6 days so the chart is not empty
   const pastSales = [3200000, 4100000, 3800000, 4600000, 2900000, 5200000]
   let seq = 0
   pastSales.forEach((amt, i) => {

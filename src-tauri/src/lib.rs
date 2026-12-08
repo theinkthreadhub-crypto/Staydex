@@ -5,13 +5,13 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use tauri::{Manager, State};
 
-/// Ek hi connection, Mutex ke peeche — SQLite ke liye sabse surakshit tareeka.
+/// One connection behind a Mutex — the safest pattern for SQLite.
 struct Db(Mutex<Connection>);
 
 type Res<T> = Result<T, String>;
 
 fn lock<'a>(db: &'a State<Db>) -> Res<std::sync::MutexGuard<'a, Connection>> {
-    db.0.lock().map_err(|_| "Database busy hai, dobara try karein".to_string())
+    db.0.lock().map_err(|_| "Database is busy, please try again".to_string())
 }
 
 #[tauri::command]
@@ -66,7 +66,7 @@ fn mark_all_synced(db: State<Db>) -> Res<i64> {
 pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
-            // Data yahan rehta hai: C:\Users\<naam>\AppData\Roaming\in.setu.business\
+            // Data lives in: C:\Users\<name>\AppData\Roaming\in.setu.business\
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;
             let db_path = dir.join("setu.db");
@@ -74,7 +74,7 @@ pub fn run() {
             db::seed_items(&mut conn)?;
             app.manage(Db(Mutex::new(conn)));
 
-            // Backup alag thread aur alag connection se — software turant khulta hai, billing nahi rukti
+            // Backup runs on its own thread and connection, so the app opens instantly and billing never waits
             let backup_dir = dir.join("backups");
             std::thread::spawn(move || {
                 let result = db::open(&db_path).and_then(|c| db::daily_backup(&c, &backup_dir));
@@ -95,5 +95,5 @@ pub fn run() {
             mark_all_synced
         ])
         .run(tauri::generate_context!())
-        .expect("Setu start nahi ho paya");
+        .expect("Setu failed to start");
 }

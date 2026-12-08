@@ -1,61 +1,60 @@
 # Setu — Business Suite (Desktop)
 
 Offline-first billing software for Windows. **Tauri 2 + Rust + SQLite + React/TypeScript/Tailwind.**
-Client ko sirf ek `Setu-Setup.exe` bhejni hai: software, database, font, icons sab usi ke andar.
+The client receives one `Setu-Setup.exe`; the app, database, fonts and icons are all inside it.
 
-## Installer kaise milta hai (aapko kuch install nahi karna)
+## Getting the installer
 
-Har `main` branch push par GitHub Actions Windows machine par installer banata hai:
+GitHub Actions builds the installers on Windows for every push to `main` or `setu-desktop`:
 
-1. GitHub repo → **Actions** → "Build Windows installer" → latest run
-2. Neeche **Artifacts** → `Setu-Windows-Installers` download karein
-3. Andar 2 files:
-   - `Setu-Setup-<version>.exe` (~12 MB) — WhatsApp par bhejne layak. WebView2 na ho to apne aap download karta hai.
-   - `Setu-Setup-<version>-Offline.exe` (~140 MB) — pen drive ke liye, bina internet ke bhi install.
+1. GitHub → **Actions** → "Build Windows installer" → latest run
+2. **Artifacts** → download `Setu-Windows-Installers`
+3. It contains:
+   - `Setu-Setup-<version>.exe` (~4 MB) — small enough for WhatsApp; downloads WebView2 only if missing.
+   - `Setu-Setup-<version>-Offline.exe` (~300 MB) — for PCs without internet; WebView2 included.
 
-Version tag (`git tag v0.1.0 && git push --tags`) par GitHub **Release** bhi banti hai — wahan se seedha download link.
+Pushing a version tag (`git tag v0.1.0 && git push --tags`) also creates a GitHub **Release** with download links.
 
-## Client ke PC par
-- Double-click → Install (admin password ki zaroorat nahi)
-- Desktop + Start menu icon
-- Pehli baar: dukaan ka naam, GSTIN, target
+## On the client's PC
+- Double-click → Install (no admin password needed)
+- Desktop and Start menu shortcuts
+- First run: business name, GSTIN, daily target
 - Data: `%APPDATA%\in.setu.business\setu.db`
-- Roz ka backup: `%APPDATA%\in.setu.business\backups\` (pichhle 7 din)
-- Uninstall: Control Panel se (data rehta hai, jab tak "delete app data" tick na karein)
+- Daily backup: `%APPDATA%\in.setu.business\backups\` (last 7 days)
+- Uninstall from Control Panel (data is kept unless "Delete app data" is ticked)
 - Windows 10 / 11 (64-bit)
 
 ## Developer commands
 ```bash
 npm install
-npm run dev        # sirf browser mein UI (sample data)
-npm run desktop    # asli desktop app, SQLite ke saath (Rust chahiye)
-npm run installer  # Windows par Setup.exe banata hai
-cd src-tauri && cargo test --lib     # bill hisaab + database tests
+npm run dev        # UI only, in the browser (sample data)
+npm run desktop    # real desktop app with SQLite (needs Rust)
+npm run installer  # builds Setup.exe on Windows
+cd src-tauri && cargo test --lib     # bill totals + database tests
 cargo run --release --example scale -- 10000000 /tmp/scale.db   # 1 crore bills load test
 ```
 
-## Folder
-| Path | Kya |
+## Folders
+| Path | Contents |
 |---|---|
 | `src/` | Frontend (React + TS + Tailwind) |
 | `src/index.css` | Design tokens — Setu Design System |
-| `src/lib/api.ts` | Frontend ↔ database (Tauri) — browser mein sample data |
+| `src/lib/api.ts` | Frontend ↔ database (Tauri); sample data in the browser |
 | `src-tauri/src/db.rs` | Database: schema, migrations, bill save, reports, backup |
-| `src-tauri/src/lib.rs` | Tauri commands + app start |
+| `src-tauri/src/lib.rs` | Tauri commands and app start-up |
 | `src-tauri/tauri.conf.json` | Installer settings |
-| `.github/workflows/build-windows.yml` | Installer banane wala CI |
+| `.github/workflows/build-windows.yml` | Installer CI |
 
-## Database niyam
-- Paisa hamesha **integer paise** (`54000` = ₹540.00)
-- Bill save = ek transaction (bill + lines + stock + udhaar) — aadha kabhi save nahi
-- Rate database se aata hai, screen se nahi
-- Har table mein `uid` (UUID v7), `updated_at`, `deleted_at` — cloud sync ke liye taiyaar
-- Migrations versioned (`PRAGMA user_version`) — update mein purana data surakshit
-- WAL mode + indexes — 1 crore bills par bhi tez
+## Database rules
+- Money is always **integer paise** (`54000` = ₹540.00)
+- Saving a bill is one transaction (bill + lines + stock + credit) — never half-saved
+- Rates come from the database, never from the screen
+- Every table has `uid` (UUID v7), `updated_at`, `deleted_at`, ready for cloud sync
+- Versioned migrations (`PRAGMA user_version`) keep old data safe across updates
+- WAL mode + covering indexes — fast even at 1 crore bills
 
-## Abhi baaki (next steps)
-- Asli cloud sync server (PostgreSQL) — abhi sync button demo hai
-- Bill print (thermal 58/80mm + A4)
-- Items / Customers / Reports screens
-- License key, auto-update (signing keys ke saath)
-- Code signing certificate (Windows "Unknown publisher" warning hatane ke liye)
+## Language
+All UI text, messages, code comments and documentation are in English.
+
+## Next (Phase 1)
+Users and roles, items CRUD, parties and ledger, purchases and returns, printing, GST reports, licence, compressed and cloud backup, code signing.

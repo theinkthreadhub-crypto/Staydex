@@ -5,7 +5,7 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
 }
 
-/** Paise (integer) ko ₹ format mein dikhata hai. Paisa hamesha integer paise mein store karein. */
+/** Formats integer paise as rupees. Always store money as integer paise. */
 export function inr(paise: number, decimals = 0) {
   return new Intl.NumberFormat('en-IN', {
     style: 'currency',

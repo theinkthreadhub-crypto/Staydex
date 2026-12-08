@@ -42,7 +42,7 @@ export function TopNav({ shopName, page, onNavigate, online, syncing, pending, o
             <button
               key={t.label}
               disabled={!t.id}
-              title={t.id ? undefined : 'Demo mein abhi nahi'}
+              title={t.id ? undefined : 'Coming soon'}
               onClick={() => t.id && onNavigate(t.id)}
               className={cn(
                 'h-8 shrink-0 whitespace-nowrap rounded-full px-4 text-[13px] font-semibold transition-all duration-200',
@@ -61,7 +61,7 @@ export function TopNav({ shopName, page, onNavigate, online, syncing, pending, o
           </button>
           <button
             onClick={onToggleOnline}
-            title={online ? 'Internet band karke dekhein' : 'Internet chalu karke dekhein'}
+            title={online ? 'Simulate going offline' : 'Simulate going online'}
             className={cn(
               'flex h-9 cursor-pointer items-center gap-2 whitespace-nowrap rounded-full px-3.5 text-[13px] font-semibold transition-colors',
               online ? 'bg-success-soft text-success' : 'bg-warning-soft text-warning',

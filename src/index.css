@@ -3,7 +3,7 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
-/* Design tokens — poore software ka ek hi source. Brand badalna ho to sirf yahan badlein. */
+/* Design tokens — the single source for the whole app. Change the brand here only. */
 :root {
   --background: #f5f5f7;
   --card: #ffffff;
@@ -20,7 +20,7 @@
   --warning-soft: #fff4e5;
   --danger: #d70015;
   --danger-soft: #ffebee;
-  /* Apple jaise vivid rang — icons, charts aur rings ke liye */
+  /* Apple-style vivid accents — for icons, charts and rings */
   --c-blue: #007aff;
   --c-green: #34c759;
   --c-orange: #ff9500;

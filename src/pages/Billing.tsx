@@ -44,7 +44,7 @@ export function Billing({ items, nextNo, online, focusSignal, onSaved, notify }:
     )
   }, [items, query, cat])
 
-  // Hisaab — sab paise (integer) mein, taaki rounding ki galti na ho
+  // Totals — all in integer paise to avoid rounding errors
   const totals = useMemo(
     () => computeTotals(lines.map((l) => ({ price: l.item.price, qty: l.qty, gst: l.item.gst })), Math.round((parseFloat(discountRs) || 0) * 100)),
     [lines, discountRs],
@@ -66,7 +66,7 @@ export function Billing({ items, nextNo, online, focusSignal, onSaved, notify }:
     setLines((ls) => ls.flatMap((l) => (l.item.id !== id ? [l] : l.qty + d <= 0 ? [] : [{ ...l, qty: l.qty + d }])))
 
   const save = async () => {
-    if (!lines.length) return notify('Pehle koi item jodiye')
+    if (!lines.length) return notify('Add an item first')
     if (saving) return
     setSaving(true)
     try {
@@ -82,7 +82,7 @@ export function Billing({ items, nextNo, online, focusSignal, onSaved, notify }:
       setCustomer('Walk-in Customer')
       await onSaved()
     } catch (err) {
-      notify(`Save nahi hua: ${String(err)}`)
+      notify(`Couldn't save: ${String(err)}`)
     } finally {
       setSaving(false)
       searchRef.current?.focus()
@@ -99,7 +99,7 @@ export function Billing({ items, nextNo, online, focusSignal, onSaved, notify }:
       if (e.key === 'F10') { e.preventDefault(); saveRef.current() }
       else if (e.key === 'F3') { e.preventDefault(); customerRef.current?.select() }
       else if (e.key === 'F6') { e.preventDefault(); discountRef.current?.select() }
-      else if (e.key === 'F8') { e.preventDefault(); notify('Bill hold par rakha gaya (demo)') }
+      else if (e.key === 'F8') { e.preventDefault(); notify('Bill put on hold (demo)') }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -122,7 +122,7 @@ export function Billing({ items, nextNo, online, focusSignal, onSaved, notify }:
             <h1 className="mt-1 text-[34px] leading-tight font-extrabold tracking-[-0.035em]">New Bill</h1>
           </div>
           <p className="ml-auto text-[13px] font-semibold text-muted-foreground">
-            {online ? 'Online — turant cloud par' : 'Offline — net aate hi sync hoga'}
+            {online ? 'Online — syncing instantly' : 'Offline — will sync automatically'}
           </p>
         </div>
 
@@ -134,12 +134,12 @@ export function Billing({ items, nextNo, online, focusSignal, onSaved, notify }:
             onChange={(e) => { setQuery(e.target.value); setHi(0) }}
             onKeyDown={onSearchKey}
             aria-label="Item search"
-            placeholder="Item ka naam, code ya barcode…"
+            placeholder="Item name, code or barcode…"
             className="h-14 w-full rounded-2xl bg-card pr-28 pl-14 text-base font-medium shadow-soft placeholder:text-muted-foreground focus:ring-4 focus:ring-primary/25 focus:outline-none"
             autoComplete="off"
           />
           <span className="absolute top-1/2 right-4 flex -translate-y-1/2 gap-1.5">
-            <Kbd>F2</Kbd><Kbd>↵ add</Kbd>
+            <Kbd>F2</Kbd><Kbd>Enter to add</Kbd>
           </span>
         </div>
 
@@ -180,7 +180,7 @@ export function Billing({ items, nextNo, online, focusSignal, onSaved, notify }:
                   <div className="mt-2 flex items-center">
                     <span className="num text-[15px] font-bold">{inr(it.price)}</span>
                     <span className={cn('ml-auto text-xs font-semibold', it.stock <= 6 ? 'text-danger' : 'text-muted-foreground')}>
-                      {it.stock <= 6 ? `Sirf ${it.stock} bache` : `${it.stock} in stock`}
+                      {it.stock <= 6 ? `Only ${it.stock} left` : `${it.stock} in stock`}
                     </span>
                   </div>
                 </div>
@@ -192,8 +192,8 @@ export function Billing({ items, nextNo, online, focusSignal, onSaved, notify }:
           })}
           {visible.length === 0 && (
             <div className="col-span-full rounded-3xl bg-card p-10 text-center shadow-soft">
-              <p className="text-base font-semibold">“{query}” nahi mila</p>
-              <p className="mt-1 text-sm text-muted-foreground">Spelling check karein ya naya item jodein</p>
+              <p className="text-base font-semibold">No item matches “{query}”</p>
+              <p className="mt-1 text-sm text-muted-foreground">Check the spelling or add a new item</p>
             </div>
           )}
         </div>
@@ -220,11 +220,11 @@ export function Billing({ items, nextNo, online, focusSignal, onSaved, notify }:
                   <p className="num text-xs text-muted-foreground">{inr(l.item.price, 2)} · GST {l.item.gst}%</p>
                 </div>
                 <div className="flex items-center gap-1 rounded-full bg-muted p-0.5">
-                  <button aria-label={`${l.item.name} kam karein`} onClick={() => changeQty(l.item.id, -1)} className="flex size-7 cursor-pointer items-center justify-center rounded-full hover:bg-card">
+                  <button aria-label={`Decrease ${l.item.name}`} onClick={() => changeQty(l.item.id, -1)} className="flex size-7 cursor-pointer items-center justify-center rounded-full hover:bg-card">
                     {l.qty === 1 ? <X className="size-3.5" /> : <Minus className="size-3.5" />}
                   </button>
                   <span className="num w-6 text-center text-sm font-bold">{l.qty}</span>
-                  <button aria-label={`${l.item.name} badhayein`} onClick={() => changeQty(l.item.id, 1)} className="flex size-7 cursor-pointer items-center justify-center rounded-full hover:bg-card">
+                  <button aria-label={`Increase ${l.item.name}`} onClick={() => changeQty(l.item.id, 1)} className="flex size-7 cursor-pointer items-center justify-center rounded-full hover:bg-card">
                     <Plus className="size-3.5" />
                   </button>
                 </div>
@@ -234,8 +234,8 @@ export function Billing({ items, nextNo, online, focusSignal, onSaved, notify }:
             {lines.length === 0 && (
               <li className="flex flex-col items-center gap-2 py-10 text-center">
                 <span className="flex size-14 items-center justify-center rounded-full bg-muted"><ShoppingBag className="size-6 text-muted-foreground" aria-hidden /></span>
-                <p className="text-sm font-semibold">Bill khaali hai</p>
-                <p className="text-xs text-muted-foreground">Item par click karein ya F2 dabaayein</p>
+                <p className="text-sm font-semibold">Bill is empty</p>
+                <p className="text-xs text-muted-foreground">Click an item or press F2</p>
               </li>
             )}
           </ul>
@@ -261,19 +261,19 @@ export function Billing({ items, nextNo, online, focusSignal, onSaved, notify }:
           <Segmented options={MODES} value={mode} onChange={setMode} className="mt-5" />
           {mode === 'UPI' && (
             <div className="mt-3 flex items-center gap-3 rounded-2xl bg-primary-soft p-3 text-[13px] font-medium text-primary-soft-foreground">
-              <QrCode className="size-8 shrink-0" aria-hidden /> Customer QR scan kare — {inr(totals.total)} apne aap bhar jaayega.
+              <QrCode className="size-8 shrink-0" aria-hidden /> Customer scans the QR — {inr(totals.total)} is filled in automatically.
             </div>
           )}
           {mode === 'Credit' && (
-            <div className="mt-3 rounded-2xl bg-warning-soft p-3 text-[13px] font-medium text-warning">Yeh rakam {customer || 'customer'} ke khaate mein udhaar chadhegi.</div>
+            <div className="mt-3 rounded-2xl bg-warning-soft p-3 text-[13px] font-medium text-warning">This amount will be added to {customer || 'the customer'}'s credit account.</div>
           )}
 
           <Button size="lg" onClick={save} disabled={saving} className="mt-5 w-full">
             Charge {inr(totals.total)} <Kbd className="bg-white/20 text-white">F10</Kbd>
           </Button>
           <div className="mt-2 grid grid-cols-2 gap-2">
-            <Button variant="secondary" onClick={() => notify('Bill hold par rakha gaya (demo)')}>Hold · F8</Button>
-            <Button variant="secondary" onClick={() => notify('WhatsApp par bill bhejne ka link taiyaar (demo)')}>WhatsApp</Button>
+            <Button variant="secondary" onClick={() => notify('Bill put on hold (demo)')}>Hold · F8</Button>
+            <Button variant="secondary" onClick={() => notify('WhatsApp bill link ready (demo)')}>WhatsApp</Button>
           </div>
         </Card>
       </aside>

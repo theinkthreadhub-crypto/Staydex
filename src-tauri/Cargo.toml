@@ -1,6 +1,6 @@
 [package]
 name = "setu"
-version = "0.1.0"
+version = "0.1.1"
 description = "Setu — offline-first business software"
 authors = ["Aghanya Devanya Enterprises"]
 edition = "2021"
@@ -16,7 +16,7 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "2", features = [] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-# SQLite software ke andar hi compile hota hai (bundled) — client ko kuch install nahi karna
+# SQLite is compiled into the app (bundled), so the client installs nothing extra
 rusqlite = { version = "0.32", features = ["bundled", "backup"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 uuid = { version = "1", features = ["v7"] }

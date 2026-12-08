@@ -51,7 +51,7 @@ export default function App() {
     return () => clearTimeout(t)
   }, [toast])
 
-  // Hybrid sync (demo): online hote hi pending bills cloud par. Asli sync server agle step mein.
+  // Hybrid sync (demo): when online, pending bills are marked synced. The real sync server comes in phase 2.
   const pending = stats?.pending_sync ?? 0
   useEffect(() => {
     if (!online || pending === 0) return
@@ -60,7 +60,7 @@ export default function App() {
       const n = await api.markAllSynced()
       await refresh()
       setSyncing(false)
-      notify(`${n} bills cloud par sync ho gaye`)
+      notify(`${n} bills synced to the cloud`)
     }, 1400)
     return () => clearTimeout(t)
   }, [online, pending, notify, refresh])
@@ -87,7 +87,7 @@ export default function App() {
     api.saveSettings({ theme: next ? 'dark' : 'light' }).catch(() => {})
   }
 
-  if (!settings) return null // database khul raha hai (kuch millisecond)
+  if (!settings) return null // database is opening (a few milliseconds)
 
   if (!settings.shop_name) {
     return (
@@ -95,7 +95,7 @@ export default function App() {
         onDone={async (values) => {
           await api.saveSettings(values)
           setSettings(await api.getSettings())
-          notify(`Swagat hai! ${values.shop_name} taiyaar hai`)
+          notify(`Welcome! ${values.shop_name} is ready`)
         }}
       />
     )

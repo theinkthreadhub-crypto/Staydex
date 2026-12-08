@@ -3,7 +3,7 @@ import type { ButtonHTMLAttributes, HTMLAttributes, InputHTMLAttributes, ReactNo
 import { forwardRef } from 'react'
 import { cn } from '../lib/utils'
 
-/* shadcn/ui pattern: har component ka code hamare paas, cva se variants. */
+/* shadcn/ui pattern: we own every component's code; variants via cva. */
 
 const buttonVariants = cva(
   'inline-flex items-center justify-center gap-2 font-semibold transition-all duration-150 active:scale-[.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:pointer-events-none disabled:opacity-50 cursor-pointer',
@@ -69,7 +69,7 @@ export function Kbd({ className, ...props }: HTMLAttributes<HTMLElement>) {
   return <kbd className={cn('rounded-md bg-muted px-1.5 py-px font-sans text-[11px] font-semibold text-muted-foreground', className)} {...props} />
 }
 
-/** Apple jaisa rangeen icon tile */
+/** Apple-style coloured icon tile */
 export function IconTile({ color, children, className }: { color: string; children: ReactNode; className?: string }) {
   return (
     <span className={cn('flex size-10 shrink-0 items-center justify-center rounded-xl text-white', className)} style={{ background: color }}>

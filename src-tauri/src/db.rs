@@ -1,5 +1,5 @@
-//! Database layer — SQLite, software ke andar.
-//! Niyam: paisa hamesha integer paise mein. Har table mein uid (UUID v7), updated_at, deleted_at — cloud sync ke liye.
+//! Database layer — SQLite bundled inside the app.
+//! Rules: money is always integer paise. Every table has uid (UUID v7), updated_at, deleted_at for cloud sync.
 
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use serde::{Deserialize, Serialize};
@@ -12,12 +12,12 @@ fn e<E: std::fmt::Display>(err: E) -> String {
     err.to_string()
 }
 
-/// Database kholta hai aur tez + surakshit settings lagata hai.
+/// Opens the database with fast and safe settings.
 pub fn open(path: &Path) -> Res<Connection> {
     let conn = Connection::open(path).map_err(e)?;
     conn.execute_batch(
-        "PRAGMA journal_mode = WAL;      -- save karte waqt bhi padhna chalta rahe
-         PRAGMA synchronous = NORMAL;    -- WAL ke saath surakshit aur tez
+        "PRAGMA journal_mode = WAL;      -- readers keep working while a bill is saved
+         PRAGMA synchronous = NORMAL;    -- safe and fast with WAL
          PRAGMA foreign_keys = ON;
          PRAGMA busy_timeout = 5000;
          PRAGMA temp_store = MEMORY;
@@ -28,7 +28,7 @@ pub fn open(path: &Path) -> Res<Connection> {
     Ok(conn)
 }
 
-/// Versioned migrations. Purana data kabhi nahi tootega: sirf naye steps aage judte hain.
+/// Versioned migrations. Existing data is never broken: new steps are only appended.
 const MIGRATIONS: &[&str] = &[
     // v1 — base schema
     "CREATE TABLE settings (
@@ -42,7 +42,7 @@ const MIGRATIONS: &[&str] = &[
         name       TEXT NOT NULL,
         hsn        TEXT NOT NULL DEFAULT '',
         cat        TEXT NOT NULL DEFAULT 'Grocery',
-        price      INTEGER NOT NULL CHECK (price >= 0),   -- paise, GST se pehle
+        price      INTEGER NOT NULL CHECK (price >= 0),   -- paise, before GST
         gst        INTEGER NOT NULL DEFAULT 0,            -- percent
         stock      INTEGER NOT NULL DEFAULT 0,
         updated_at TEXT NOT NULL,
@@ -59,7 +59,7 @@ const MIGRATIONS: &[&str] = &[
         gst        INTEGER NOT NULL DEFAULT 0,
         round_off  INTEGER NOT NULL DEFAULT 0,
         total      INTEGER NOT NULL,
-        day        TEXT NOT NULL,      -- YYYY-MM-DD (local), reports ke liye
+        day        TEXT NOT NULL,      -- YYYY-MM-DD (local), for reports
         created_at TEXT NOT NULL,      -- ISO time
         synced     INTEGER NOT NULL DEFAULT 0,
         updated_at TEXT NOT NULL,
@@ -75,14 +75,14 @@ const MIGRATIONS: &[&str] = &[
         gst     INTEGER NOT NULL,
         amount  INTEGER NOT NULL
      );
-     -- Udhaar ka chalta khaata: har customer ki ek line. 1 crore bills ho, dashboard turant khulta hai.
+     -- Running credit balance: one row per customer, so the dashboard stays instant even at 1 crore bills.
      CREATE TABLE credit_balances (
         customer   TEXT PRIMARY KEY,
         amount     INTEGER NOT NULL DEFAULT 0,
         updated_at TEXT NOT NULL
      );
-     -- 1 crore bills par bhi tez search ke liye indexes
-     -- (day, mode, total) = covering index: din/mahine ki report table chhue bina ban jaati hai
+     -- indexes keep search fast even at 1 crore bills
+     -- (day, mode, total) covering index: day/month reports never touch the table
      CREATE INDEX idx_bills_day      ON bills(day, mode, total) WHERE deleted_at IS NULL;
      CREATE INDEX idx_bills_customer ON bills(customer);
      CREATE INDEX idx_bills_unsynced ON bills(synced) WHERE synced = 0;
@@ -178,7 +178,7 @@ pub fn list_items(conn: &Connection) -> Res<Vec<Item>> {
     Ok(items)
 }
 
-/// Pehli baar chalane par shuruaati items (client baad mein apne items daalega).
+/// Starter items on first run (the client adds their own items later).
 pub fn seed_items(conn: &mut Connection) -> Res<()> {
     let count: i64 = conn.query_row("SELECT COUNT(*) FROM items", [], |r| r.get(0)).map_err(e)?;
     if count > 0 {
@@ -243,8 +243,8 @@ pub struct Totals {
     pub total: i64,
 }
 
-/// Bill ka hisaab. Discount GST se pehle lagta hai (taxable value ghatti hai). Total nearest rupee par.
-/// (price paise, qty, gst%) ki list leta hai.
+/// Bill totals. Discount applies before GST (it reduces taxable value). Total rounds to the nearest rupee.
+/// Takes a list of (price paise, qty, gst%).
 pub fn compute_totals(lines: &[(i64, i64, i64)], discount: i64) -> Totals {
     let subtotal: i64 = lines.iter().map(|(p, q, _)| p * q).sum();
     let discount = discount.clamp(0, subtotal);
@@ -280,21 +280,21 @@ pub fn peek_next_no(conn: &Connection) -> Res<String> {
     Ok(format!("INV-{:05}", n))
 }
 
-/// Ek bill ek hi transaction mein: bill + lines + stock. Beech mein bijli gayi to kuch bhi aadha save nahi hoga.
+/// One bill = one transaction: bill + lines + stock + credit. A power cut never leaves a half-saved bill.
 pub fn save_bill(conn: &mut Connection, input: NewBill) -> Res<BillSummary> {
     if input.lines.is_empty() {
-        return Err("Bill mein koi item nahi hai".into());
+        return Err("The bill has no items".into());
     }
     if !["Cash", "UPI", "Card", "Credit"].contains(&input.mode.as_str()) {
-        return Err("Galat payment mode".into());
+        return Err("Invalid payment mode".into());
     }
     let tx = conn.transaction().map_err(e)?;
 
-    // Item ki keemat database se lete hain, screen se nahi — taaki koi galat rate na ghus sake
+    // Prices come from the database, never from the screen, so a wrong rate cannot slip in
     let mut priced: Vec<(Item, i64)> = Vec::with_capacity(input.lines.len());
     for l in &input.lines {
         if l.qty <= 0 {
-            return Err("Quantity 1 ya zyada honi chahiye".into());
+            return Err("Quantity must be 1 or more".into());
         }
         let item = tx
             .query_row(
@@ -313,7 +313,7 @@ pub fn save_bill(conn: &mut Connection, input: NewBill) -> Res<BillSummary> {
                     })
                 },
             )
-            .map_err(|_| format!("Item {} nahi mila", l.item_id))?;
+            .map_err(|_| format!("Item {} not found", l.item_id))?;
         priced.push((item, l.qty));
     }
 
@@ -358,7 +358,7 @@ pub fn save_bill(conn: &mut Connection, input: NewBill) -> Res<BillSummary> {
     Ok(BillSummary { no, customer, mode: input.mode, total: t.total, created_at: now, synced: false })
 }
 
-/// Recent bills — hamesha pages mein (limit/offset), kabhi saare ek saath nahi.
+/// Recent bills — always paged (limit/offset), never all at once.
 pub fn list_bills(conn: &Connection, limit: i64, offset: i64) -> Res<Vec<BillSummary>> {
     let mut st = conn
         .prepare(
@@ -454,22 +454,22 @@ pub fn stats(conn: &Connection) -> Res<Stats> {
     Ok(Stats { today_sales, today_bills, yesterday_sales, credit_total, credit_customers, low_stock, pending_sync, week, mix })
 }
 
-/// Demo: cloud sync. Asli sync server banne par yahan API call aayegi.
+/// Demo: cloud sync. The real sync server call goes here in phase 2.
 pub fn mark_all_synced(conn: &Connection) -> Res<i64> {
     let n = conn.execute("UPDATE bills SET synced = 1 WHERE synced = 0", []).map_err(e)?;
     Ok(n as i64)
 }
 
-/// Kitne roz ke backup rakhne hain. Bade data (1 crore bills ≈ 4 GB) par disk na bhare, isliye 7.
+/// Number of daily backups kept. Limited so large data (1 crore bills ≈ 4 GB) does not fill the disk.
 pub const KEEP_BACKUPS: usize = 7;
 
-/// Roz ka backup — software chalte hue bhi (SQLite online backup API). Background thread mein chalta hai.
+/// Daily backup while the app runs (SQLite online backup API). Runs on a background thread.
 pub fn daily_backup(conn: &Connection, dir: &Path) -> Res<Option<String>> {
     std::fs::create_dir_all(dir).map_err(e)?;
     let name = format!("setu-{}.db", today());
     let target = dir.join(&name);
     if !target.exists() {
-        // pehle .part file mein, poora hone par hi asli naam — aadha backup kabhi nahi bachega
+        // write to a .part file first and rename when complete, so a half backup never remains
         let part = dir.join(format!("{name}.part"));
         let _ = std::fs::remove_file(&part);
         let mut dst = Connection::open(&part).map_err(e)?;
@@ -481,7 +481,7 @@ pub fn daily_backup(conn: &Connection, dir: &Path) -> Res<Option<String>> {
         drop(dst);
         std::fs::rename(&part, &target).map_err(e)?;
     }
-    // purane backups hatao
+    // remove old backups
     let mut files: Vec<_> = std::fs::read_dir(dir)
         .map_err(e)?
         .filter_map(|f| f.ok())
@@ -504,13 +504,13 @@ mod tests {
 
     #[test]
     fn totals_match_ui() {
-        // 2× Basmati (540, 5%) + Ghee (620, 12%) + 1× Surf (398, 18%) + 1× Basmati more → 3× basmati
+        // 3× Basmati (540, 5%) + Ghee (620, 12%) + Surf (398, 18%)
         let lines = [(54000, 3, 5), (62000, 1, 12), (39800, 1, 18)];
         let t = compute_totals(&lines, 5000);
         assert_eq!(t.subtotal, 263800);
         assert_eq!(t.discount, 5000);
         assert_eq!(t.gst, 22274);
-        assert_eq!(t.total, 281100); // ₹2,811 — demo screen jaisa hi
+        assert_eq!(t.total, 281100); // ₹2,811 — same as the demo screen
         assert_eq!(t.round_off, 26);
     }
 
@@ -530,7 +530,7 @@ mod tests {
         assert_eq!(b.customer, "Walk-in Customer");
         let after: i64 = conn.query_row("SELECT stock FROM items WHERE code='R101'", [], |r| r.get(0)).unwrap();
         assert_eq!(after, before - 2);
-        // galat item → kuch bhi save nahi
+        // unknown item → nothing is saved
         let err = save_bill(
             &mut conn,
             NewBill { customer: "X".into(), mode: "UPI".into(), discount: 0, lines: vec![NewLine { item_id: 99999, qty: 1 }] },
@@ -539,7 +539,7 @@ mod tests {
         let bills: i64 = conn.query_row("SELECT COUNT(*) FROM bills", [], |r| r.get(0)).unwrap();
         assert_eq!(bills, 1);
         assert_eq!(peek_next_no(&conn).unwrap(), "INV-00002");
-        // udhaar bill → credit_balances mein judta hai
+        // credit bill → added to credit_balances
         save_bill(&mut conn, NewBill { customer: "Sharma Traders".into(), mode: "Credit".into(), discount: 0, lines: vec![NewLine { item_id: id, qty: 1 }] }).unwrap();
         let st = stats(&conn).unwrap();
         assert_eq!(st.credit_total, 56700); // 540 + 5% GST = 567

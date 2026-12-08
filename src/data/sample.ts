@@ -1,4 +1,4 @@
-/* Types + browser-demo items. Desktop app mein items SQLite se aate hain. Saari rakam paise (integer) mein. */
+/* Types + browser-demo items. In the desktop app items come from SQLite. All amounts are integer paise. */
 
 export type Item = {
   id: number
@@ -14,7 +14,7 @@ export type Item = {
 export type Category = 'Grocery' | 'Dairy' | 'Home Care' | 'Snacks' | 'Personal'
 export const categories = ['All', 'Grocery', 'Dairy', 'Home Care', 'Snacks', 'Personal'] as const
 
-/** Har category ka apna rang (CSS variable) */
+/** Fixed colour per category (CSS variable) */
 export const catColor: Record<Category, string> = {
   Grocery: 'var(--c-orange)',
   Dairy: 'var(--c-blue)',

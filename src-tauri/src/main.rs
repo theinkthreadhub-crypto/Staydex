@@ -1,4 +1,4 @@
-// Release build mein Windows par extra console window nahi khulega
+// Release builds open no extra console window on Windows
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {

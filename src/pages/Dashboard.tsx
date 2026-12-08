@@ -36,8 +36,8 @@ export function Dashboard({ stats, bills, settings, onNewBill }: Props) {
   const kpis = [
     { label: 'Bills today', value: String(stats.today_bills), sub: `Avg ${inr(avg)}`, color: 'var(--c-blue)', icon: ReceiptText },
     { label: 'To receive', value: inr(stats.credit_total), sub: `${stats.credit_customers} customers`, color: 'var(--c-orange)', icon: Wallet },
-    { label: 'Low stock', value: String(stats.low_stock.length), sub: stats.low_stock.length ? stats.low_stock.map((n) => n.split(' ')[0]).join(', ') : 'Sab theek hai', color: 'var(--c-pink)', icon: AlertTriangle },
-    { label: 'This week', value: inr(weekTotal), sub: 'Pichhle 7 din', color: 'var(--c-green)', icon: ShoppingBag },
+    { label: 'Low stock', value: String(stats.low_stock.length), sub: stats.low_stock.length ? stats.low_stock.map((n) => n.split(' ')[0]).join(', ') : 'All items in stock', color: 'var(--c-pink)', icon: AlertTriangle },
+    { label: 'This week', value: inr(weekTotal), sub: 'Last 7 days', color: 'var(--c-green)', icon: ShoppingBag },
   ]
 
   return (
@@ -88,7 +88,7 @@ export function Dashboard({ stats, bills, settings, onNewBill }: Props) {
             <div className="flex flex-col gap-4">
               <Goal color="var(--c-pink)" label="Sales" value={`${inr(stats.today_sales)} / ${inr(goal)}`} />
               <Goal color="var(--c-green)" label="Bills" value={`${stats.today_bills} / 150`} />
-              <Goal color="var(--c-teal)" label="Paid (not udhaar)" value={`${Math.round(paidShare * 100)}%`} />
+              <Goal color="var(--c-teal)" label="Paid (not credit)" value={`${Math.round(paidShare * 100)}%`} />
             </div>
           </div>
         </Card>
@@ -117,8 +117,8 @@ export function Dashboard({ stats, bills, settings, onNewBill }: Props) {
           </div>
           {bills.length === 0 && (
             <div className="px-4 py-10 text-center">
-              <p className="text-[15px] font-semibold">Abhi koi bill nahi</p>
-              <p className="mt-1 text-sm text-muted-foreground">F2 dabaakar pehla bill banaiye</p>
+              <p className="text-[15px] font-semibold">No bills yet</p>
+              <p className="mt-1 text-sm text-muted-foreground">Press F2 to create your first bill</p>
             </div>
           )}
           <ul>
@@ -134,7 +134,7 @@ export function Dashboard({ stats, bills, settings, onNewBill }: Props) {
                 {!b.synced && <Badge tone="neutral" className="hidden sm:inline-flex">Not synced</Badge>}
                 <div className="text-right">
                   <p className="num text-[15px] font-bold">{inr(b.total)}</p>
-                  <p className={cn('text-xs font-semibold', b.mode === 'Credit' ? 'text-warning' : 'text-success')}>{b.mode === 'Credit' ? 'Udhaar' : 'Paid'}</p>
+                  <p className={cn('text-xs font-semibold', b.mode === 'Credit' ? 'text-warning' : 'text-success')}>{b.mode === 'Credit' ? 'Credit' : 'Paid'}</p>
                 </div>
               </li>
             ))}
@@ -142,15 +142,15 @@ export function Dashboard({ stats, bills, settings, onNewBill }: Props) {
         </Card>
 
         <Card className="flex min-w-0 flex-[1_1_320px] flex-col gap-5 p-7">
-          <h2 className="text-lg font-bold tracking-tight">Payment mix <span className="text-sm font-semibold text-muted-foreground">· 30 din</span></h2>
-          {mixTotal ? <Donut parts={parts} /> : <p className="text-sm text-muted-foreground">Bills aane par yahan dikhega</p>}
+          <h2 className="text-lg font-bold tracking-tight">Payment mix <span className="text-sm font-semibold text-muted-foreground">· 30 days</span></h2>
+          {mixTotal ? <Donut parts={parts} /> : <p className="text-sm text-muted-foreground">Appears after your first bills</p>}
         </Card>
       </section>
     </div>
   )
 }
 
-/* ---------- Charts (bina kisi library ke, halke aur tez) ---------- */
+/* ---------- Charts (no library: small and fast) ---------- */
 
 function AreaChart({ data }: { data: { day: string; amount: number }[] }) {
   const W = 600
