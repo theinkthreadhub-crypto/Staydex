@@ -259,12 +259,12 @@ export function Billing({ items, nextNo, online, focusSignal, onSaved, notify }:
           </div>
 
           <Segmented options={MODES} value={mode} onChange={setMode} className="mt-5" />
-          {mode === 'UPI' && (
+          {mode === 'UPI' && lines.length > 0 && (
             <div className="mt-3 flex items-center gap-3 rounded-2xl bg-primary-soft p-3 text-[13px] font-medium text-primary-soft-foreground">
               <QrCode className="size-8 shrink-0" aria-hidden /> Customer scans the QR — {inr(totals.total)} is filled in automatically.
             </div>
           )}
-          {mode === 'Credit' && (
+          {mode === 'Credit' && lines.length > 0 && (
             <div className="mt-3 rounded-2xl bg-warning-soft p-3 text-[13px] font-medium text-warning">This amount will be added to {customer || 'the customer'}'s credit account.</div>
           )}
 
