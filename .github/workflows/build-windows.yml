@@ -27,14 +27,27 @@ jobs:
         with:
           workspaces: src-tauri -> target
 
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.2.21
+
       - name: Install packages
         run: npm ci
+
+      - name: Build WhatsApp engine (Baileys, single exe)
+        working-directory: whatsapp-bridge
+        shell: pwsh
+        run: |
+          bun install
+          New-Item -ItemType Directory -Force ../src-tauri/binaries | Out-Null
+          bun build --compile --minify --target=bun-windows-x64 index.mjs --outfile ../src-tauri/binaries/wa-bridge-x86_64-pc-windows-msvc.exe
+          Get-ChildItem ../src-tauri/binaries | Format-Table Name, Length
 
       - name: Rust tests (bill totals + database)
         working-directory: src-tauri
         run: cargo test --lib --release
 
-      - name: Build installer (normal, ~12 MB)
+      - name: Build installer (normal)
         run: npx tauri build
 
       - name: Collect normal installer

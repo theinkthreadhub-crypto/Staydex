@@ -9,9 +9,12 @@ export type Item = {
   gst: number // percent
   stock: number
   cat: Category
+  kind?: 'goods' | 'menu' | 'service'
+  veg?: boolean
+  track_stock?: boolean
 }
 
-export type Category = 'Grocery' | 'Dairy' | 'Home Care' | 'Snacks' | 'Personal'
+export type Category = 'Grocery' | 'Dairy' | 'Home Care' | 'Snacks' | 'Personal' | 'Beverages' | 'Main Course' | 'Breads' | 'Rice' | 'Desserts'
 export const categories = ['All', 'Grocery', 'Dairy', 'Home Care', 'Snacks', 'Personal'] as const
 
 /** Fixed colour per category (CSS variable) */
@@ -21,6 +24,11 @@ export const catColor: Record<Category, string> = {
   'Home Care': 'var(--c-teal)',
   Snacks: 'var(--c-pink)',
   Personal: 'var(--c-purple)',
+  Beverages: 'var(--c-teal)',
+  'Main Course': 'var(--c-orange)',
+  Breads: 'var(--c-indigo)',
+  Rice: 'var(--c-green)',
+  Desserts: 'var(--c-purple)',
 }
 
 export type PaymentMode = 'Cash' | 'UPI' | 'Card' | 'Credit'

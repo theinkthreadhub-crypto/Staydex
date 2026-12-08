@@ -15,7 +15,7 @@ export type Stats = {
   week: { day: string; amount: number }[]
   mix: Partial<Record<PaymentMode, number>>
 }
-export type NewBill = { customer: string; mode: PaymentMode; discount: number; lines: { item_id: number; qty: number }[] }
+export type NewBill = { customer: string; phone?: string; mode: PaymentMode; discount: number; lines: { item_id: number; qty: number }[] }
 export type Settings = Record<string, string>
 
 export const isDesktop = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
@@ -63,7 +63,7 @@ const delay = <T,>(v: T) => new Promise<T>((r) => setTimeout(() => r(v), 60))
 // ------------------------------------------------------------------ public API
 
 export const api = {
-  getSettings: (): Promise<Settings> => (isDesktop ? invoke('get_settings') : delay({ ...mem.settings })),
+  getSettings: (): Promise<Settings> => (isDesktop ? invoke('get_settings') : delay({ ...mem.settings, edition: 'retail' })),
 
   saveSettings: (values: Settings): Promise<void> => {
     if (isDesktop) return invoke('save_settings', { values })
@@ -120,3 +120,77 @@ export const api = {
     return delay(n)
   },
 }
+
+// ------------------------------------------------------------------ v0.2: users, HoReCa, reports, WhatsApp
+
+export type Role = 'owner' | 'manager' | 'cashier'
+export type User = { id: number; phone: string; name: string; role: Role }
+export type Edition = 'retail' | 'restaurant' | 'hotel'
+export type TableView = { id: number; name: string; area: string; seats: number; qr_token: string; order_id: number | null; guests: number; amount: number; unsent: number; opened_at: string | null; pending_qr: number }
+export type OrderLine = { id: number; item_id: number; name: string; qty: number; price: number; gst: number; note: string; source: 'pos' | 'qr'; kot_no: number | null }
+export type OrderView = { id: number; table: string | null; room: string | null; guests: number; customer: string; phone: string; opened_at: string; lines: OrderLine[] }
+export type Kot = { no: number; table: string; created_at: string; lines: [string, number, string][] }
+export type QrRequest = { id: number; table: string; name: string; phone: string; created_at: string; lines: [string, number, string, number][] }
+export type RoomView = { id: number; no: string; type: string; rate: number; gst: number; status: 'ready' | 'cleaning' | 'blocked' | 'occupied'; stay_id: number | null; guest: string | null; phone: string | null; check_in: string | null; nights: number | null; advance: number | null; service_total: number }
+export type ReportQuery = { level: 'bill' | 'line'; dim: string; from: string; to: string; mode?: string; source?: string }
+export type ReportRow = { key: string; bills: number; qty: number; sales: number; avg: number; discount: number; gst: number }
+export type DayBook = { from: string; to: string; bills: number; sales: number; taxable: number; gst: number; discount: number; by_mode: [string, number, number][]; by_source: [string, number, number][]; top_items: [string, number, number][]; first_bill: string | null; last_bill: string | null; kots: number; cancelled_items: number; cancelled_orders: number; qr_accepted: number; qr_rejected: number; check_ins: number; check_outs: number; open_tables: number; credit_outstanding: number }
+export type BillRow = { no: string; created_at: string; customer: string; phone: string; mode: PaymentMode; source: string; user: string; discount: number; gst: number; total: number }
+export type WaStatus = { available: boolean; running: boolean; state: 'off' | 'connecting' | 'qr' | 'open' | 'logged_out' | 'error'; qr: string | null; me: string | null; error: string | null }
+export type WaMsg = { id: number; to_number: string; body: string; kind: string; status: 'pending' | 'sent' | 'failed'; attempts: number; last_error: string; created_at: string }
+export type ItemInput = { id?: number; name: string; cat: string; price: number; gst: number; veg: boolean; kind: 'menu' | 'goods'; code?: string }
+
+const desktopOnly = <T,>(): Promise<T> => Promise.reject(new Error('Available in the Setu desktop app'))
+const call = <T,>(cmd: string, args?: Record<string, unknown>): Promise<T> => (isDesktop ? invoke<T>(cmd, args) : desktopOnly<T>())
+
+export const v2 = {
+  saveSettingsAny: (values: Settings): Promise<void> => api.saveSettings(values),
+  hasUsers: (): Promise<boolean> => (isDesktop ? invoke('has_users') : delay(true)),
+  login: (phone: string, pin: string): Promise<User> =>
+    isDesktop ? invoke('login', { phone, pin }) : delay({ id: 1, phone, name: 'Demo Owner', role: 'owner' as Role }),
+  logout: (): Promise<void> => (isDesktop ? invoke('logout') : delay(undefined)),
+  setupBusiness: (input: { edition: Edition; values: Settings; owner_name: string; owner_phone: string; pin: string }): Promise<User> => call('setup_business', { input }),
+  listUsers: (): Promise<User[]> => call('list_users'),
+  addUser: (phone: string, name: string, role: Role, pin: string): Promise<User> => call('add_user', { phone, name, role, pin }),
+  removeUser: (id: number): Promise<void> => call('remove_user', { id }),
+
+  saveItem: (item: ItemInput): Promise<Item> => call('save_item', { item }),
+  deleteItem: (id: number): Promise<void> => call('delete_item', { id }),
+
+  listTables: (): Promise<TableView[]> => call('list_tables'),
+  addTable: (name: string, area: string, seats: number): Promise<void> => call('add_table', { name, area, seats }),
+  openTable: (tableId: number, guests: number): Promise<OrderView> => call('open_table', { tableId, guests }),
+  getOrder: (orderId: number): Promise<OrderView> => call('get_order', { orderId }),
+  addOrderItem: (orderId: number, itemId: number, qty: number, note = ''): Promise<OrderView> => call('add_order_item', { orderId, itemId, qty, note }),
+  setLineQty: (lineId: number, qty: number): Promise<OrderView> => call('set_line_qty', { lineId, qty }),
+  setOrderCustomer: (orderId: number, customer: string, phone: string, guests: number): Promise<void> => call('set_order_customer', { orderId, customer, phone, guests }),
+  sendKot: (orderId: number): Promise<Kot | null> => call('send_kot', { orderId }),
+  billOrder: (input: { order_id: number; mode: PaymentMode; discount: number; customer: string; phone: string }): Promise<BillSummary> => call('bill_order', { input }),
+  cancelOrder: (orderId: number, reason: string): Promise<void> => call('cancel_order', { orderId, reason }),
+  listQrRequests: (): Promise<QrRequest[]> => call('list_qr_requests'),
+  acceptQr: (id: number): Promise<Kot | null> => call('accept_qr_request', { id }),
+  rejectQr: (id: number): Promise<void> => call('reject_qr_request', { id }),
+  lanInfo: (): Promise<{ ip: string | null; port: number; running: boolean }> => call('lan_info'),
+
+  listRooms: (): Promise<RoomView[]> => call('list_rooms'),
+  checkIn: (input: { room_id: number; guest: string; phone: string; id_proof: string; guests: number; nights: number; advance: number }): Promise<number> => call('check_in', { input }),
+  roomServiceOrder: (stayId: number): Promise<OrderView> => call('room_service_order', { stayId }),
+  checkOut: (input: { stay_id: number; nights: number; mode: PaymentMode; discount: number }): Promise<BillSummary> => call('check_out', { input }),
+  setRoomStatus: (roomId: number, status: 'ready' | 'cleaning' | 'blocked'): Promise<void> => call('set_room_status', { roomId, status }),
+
+  runReport: (query: ReportQuery): Promise<ReportRow[]> => call('run_report', { query }),
+  dayBook: (from: string, to: string): Promise<DayBook> => call('day_book', { from, to }),
+  sendDayBook: (from: string, to: string): Promise<string> => call('send_day_book', { from, to }),
+  billRegister: (from: string, to: string, search: string, limit = 100, offset = 0): Promise<BillRow[]> => call('bill_register', { from, to, search, limit, offset }),
+  exportCsv: (name: string, content: string): Promise<string> => call('export_csv', { name, content }),
+
+  waStatus: (): Promise<WaStatus> => call('wa_status'),
+  waStart: (): Promise<WaStatus> => call('wa_start'),
+  waStop: (): Promise<void> => call('wa_stop'),
+  waLogout: (): Promise<void> => call('wa_logout'),
+  waRecent: (limit = 50): Promise<WaMsg[]> => call('wa_recent', { limit }),
+  waRetry: (id: number): Promise<void> => call('wa_retry', { id }),
+  waTest: (to: string): Promise<void> => call('wa_test', { to }),
+}
+
+export const ymdLocal = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`

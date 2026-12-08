@@ -1,6 +1,6 @@
 [package]
 name = "setu"
-version = "0.1.1"
+version = "0.2.0"
 description = "Setu — offline-first business software"
 authors = ["Aghanya Devanya Enterprises"]
 edition = "2021"
@@ -19,7 +19,12 @@ serde_json = "1"
 # SQLite is compiled into the app (bundled), so the client installs nothing extra
 rusqlite = { version = "0.32", features = ["bundled", "backup"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
-uuid = { version = "1", features = ["v7"] }
+uuid = { version = "1", features = ["v4", "v7"] }
+argon2 = "0.5"
+rand_core = { version = "0.6", features = ["getrandom"] }
+axum = { version = "0.7", default-features = false, features = ["http1", "json", "tokio"] }
+tokio = { version = "1", features = ["net", "rt-multi-thread"] }
+local-ip-address = "0.6"
 
 [profile.release]
 codegen-units = 1

@@ -1,11 +1,14 @@
-import { Cloud, CloudOff, Moon, RefreshCw, Search, Sun } from 'lucide-react'
+import { Cloud, CloudOff, LogOut, Moon, RefreshCw, Search, Sun } from 'lucide-react'
 import { cn } from '../lib/utils'
 import { Kbd } from './ui'
 
-export type Page = 'dashboard' | 'billing'
+export type Page = 'dashboard' | 'billing' | 'tables' | 'rooms' | 'bills' | 'menu' | 'reports' | 'settings'
 
 type Props = {
   shopName: string
+  userName: string
+  role: string
+  tabs: { id: Page; label: string; badge?: number }[]
   page: Page
   onNavigate: (p: Page) => void
   online: boolean
@@ -15,17 +18,10 @@ type Props = {
   dark: boolean
   onToggleDark: () => void
   onSearch: () => void
+  onLogout: () => void
 }
 
-const tabs: { id: Page | null; label: string }[] = [
-  { id: 'dashboard', label: 'Overview' },
-  { id: 'billing', label: 'Billing' },
-  { id: null, label: 'Items' },
-  { id: null, label: 'Customers' },
-  { id: null, label: 'Reports' },
-]
-
-export function TopNav({ shopName, page, onNavigate, online, syncing, pending, onToggleOnline, dark, onToggleDark, onSearch }: Props) {
+export function TopNav({ shopName, userName, role, tabs, page, onNavigate, online, syncing, pending, onToggleOnline, dark, onToggleDark, onSearch, onLogout }: Props) {
   return (
     <header className="sticky top-0 z-30 border-b bg-glass backdrop-blur-xl backdrop-saturate-150">
       <div className="mx-auto flex max-w-[1400px] flex-wrap items-center gap-x-6 gap-y-3 px-6 py-3">
@@ -40,24 +36,22 @@ export function TopNav({ shopName, page, onNavigate, online, syncing, pending, o
         <nav aria-label="Main" className="flex max-w-full overflow-x-auto rounded-full bg-muted p-1">
           {tabs.map((t) => (
             <button
-              key={t.label}
-              disabled={!t.id}
-              title={t.id ? undefined : 'Coming soon'}
-              onClick={() => t.id && onNavigate(t.id)}
+              key={t.id}
+              onClick={() => onNavigate(t.id)}
               className={cn(
-                'h-8 shrink-0 whitespace-nowrap rounded-full px-4 text-[13px] font-semibold transition-all duration-200',
-                t.id === page ? 'bg-card text-foreground shadow-[0_1px_3px_rgba(0,0,0,.12)]' : 'text-muted-foreground',
-                t.id ? 'cursor-pointer hover:text-foreground' : 'cursor-not-allowed opacity-50',
+                'relative flex h-8 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full px-4 text-[13px] font-semibold transition-all duration-200',
+                t.id === page ? 'bg-card text-foreground shadow-[0_1px_3px_rgba(0,0,0,.12)]' : 'text-muted-foreground hover:text-foreground',
               )}
             >
               {t.label}
+              {!!t.badge && <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-[var(--c-pink)] px-1.5 text-[11px] font-bold text-white">{t.badge}</span>}
             </button>
           ))}
         </nav>
 
         <div className="ml-auto flex items-center gap-2">
           <button onClick={onSearch} className="flex h-9 cursor-pointer items-center gap-2 rounded-full bg-muted px-3.5 text-[13px] text-muted-foreground hover:text-foreground">
-            <Search className="size-4" aria-hidden /> <span className="hidden sm:inline">Search</span> <Kbd className="hidden bg-card whitespace-nowrap sm:inline">Ctrl K</Kbd>
+            <Search className="size-4" aria-hidden /> <span className="hidden sm:inline">Search</span> <Kbd className="hidden whitespace-nowrap bg-card sm:inline">Ctrl K</Kbd>
           </button>
           <button
             onClick={onToggleOnline}
@@ -73,13 +67,17 @@ export function TopNav({ shopName, page, onNavigate, online, syncing, pending, o
           <button onClick={onToggleDark} aria-label={dark ? 'Light mode' : 'Dark mode'} className="flex size-9 cursor-pointer items-center justify-center rounded-full bg-muted text-muted-foreground hover:text-foreground">
             {dark ? <Sun className="size-4" /> : <Moon className="size-4" />}
           </button>
-          <div className="flex size-9 items-center justify-center rounded-full bg-gradient-to-br from-[#ff9500] to-[#ff2d55] text-[13px] font-bold text-white" aria-label="Profile">{initials(shopName)}</div>
+          <div className="flex items-center gap-2 rounded-full bg-muted py-1 pr-1 pl-3">
+            <div className="hidden flex-col text-right leading-tight sm:flex">
+              <span className="text-[12px] font-bold">{userName}</span>
+              <span className="text-[11px] font-semibold capitalize text-muted-foreground">{role}</span>
+            </div>
+            <button onClick={onLogout} aria-label="Lock and sign out" title="Lock and sign out" className="flex size-7 cursor-pointer items-center justify-center rounded-full bg-card text-muted-foreground hover:text-foreground">
+              <LogOut className="size-3.5" />
+            </button>
+          </div>
         </div>
       </div>
     </header>
   )
-}
-
-function initials(name: string) {
-  return name.split(/\s+/).filter(Boolean).map((w) => w[0]).slice(0, 2).join('').toUpperCase()
 }

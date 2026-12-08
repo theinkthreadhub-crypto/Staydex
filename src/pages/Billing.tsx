@@ -1,7 +1,7 @@
 import { Minus, Plus, QrCode, Search, ShoppingBag, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { Button, Card, Input, Kbd, Segmented } from '../components/ui'
-import { catColor, categories, type Category, type Item, type PaymentMode } from '../data/sample'
+import { catColor, type Category, type Item, type PaymentMode } from '../data/sample'
 import { api, computeTotals } from '../lib/api'
 import { cn, inr } from '../lib/utils'
 
@@ -24,7 +24,9 @@ export function Billing({ items, nextNo, online, focusSignal, onSaved, notify }:
   const [lines, setLines] = useState<Line[]>([])
   const [saving, setSaving] = useState(false)
   const [query, setQuery] = useState('')
-  const [cat, setCat] = useState<(typeof categories)[number]>('All')
+  const [cat, setCat] = useState('All')
+  const [phone, setPhone] = useState('')
+  const categories = useMemo(() => ['All', ...Array.from(new Set(items.map((i) => i.cat)))], [items])
   const [hi, setHi] = useState(0)
   const [customer, setCustomer] = useState('Walk-in Customer')
   const [discountRs, setDiscountRs] = useState('')
@@ -72,14 +74,16 @@ export function Billing({ items, nextNo, online, focusSignal, onSaved, notify }:
     try {
       const bill = await api.saveBill({
         customer,
+        phone,
         mode,
         discount: totals.discount,
         lines: lines.map((l) => ({ item_id: l.item.id, qty: l.qty })),
       })
-      notify(`${bill.no} saved · ${inr(bill.total)}`)
+      notify(`${bill.no} saved · ${inr(bill.total)}${phone.length === 10 ? ' · WhatsApp queued' : ''}`)
       setLines([])
       setDiscountRs('')
       setCustomer('Walk-in Customer')
+      setPhone('')
       await onSaved()
     } catch (err) {
       notify(`Couldn't save: ${String(err)}`)
@@ -108,7 +112,7 @@ export function Billing({ items, nextNo, online, focusSignal, onSaved, notify }:
   const onSearchKey = (e: ReactKeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'ArrowRight' || e.key === 'ArrowDown') { e.preventDefault(); setHi((h) => Math.min(h + 1, visible.length - 1)) }
     else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') { e.preventDefault(); setHi((h) => Math.max(h - 1, 0)) }
-    else if (e.key === 'Enter' && visible[hi]) { e.preventDefault(); add(visible[hi]) }
+    else if (e.key === 'Enter' && query.trim() && visible[hi]) { e.preventDefault(); add(visible[hi]) }
     else if (e.key === 'Escape') setQuery('')
   }
 
@@ -153,7 +157,7 @@ export function Billing({ items, nextNo, online, focusSignal, onSaved, notify }:
                 c === cat ? 'bg-foreground text-background' : 'bg-card text-muted-foreground shadow-soft hover:text-foreground',
               )}
             >
-              {c !== 'All' && <span className="size-2 rounded-full" style={{ background: catColor[c] }} />}
+              {c !== 'All' && <span className="size-2 rounded-full" style={{ background: colorOf(c) }} />}
               {c}
             </button>
           ))}
@@ -210,6 +214,10 @@ export function Billing({ items, nextNo, online, focusSignal, onSaved, notify }:
           <label className="mt-4 flex flex-col gap-1.5">
             <span className="text-xs font-semibold text-muted-foreground">Customer · F3</span>
             <Input ref={customerRef} value={customer} onChange={(e) => setCustomer(e.target.value)} className="font-semibold" />
+          </label>
+          <label className="mt-2 flex flex-col gap-1.5">
+            <span className="text-xs font-semibold text-muted-foreground">WhatsApp number for the bill (optional)</span>
+            <Input value={phone} inputMode="numeric" placeholder="10-digit mobile" onChange={(e) => setPhone(e.target.value.replace(/\D/g, '').slice(0, 10))} />
           </label>
 
           <ul className="mt-4 flex max-h-[300px] flex-col overflow-y-auto">

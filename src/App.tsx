@@ -1,14 +1,24 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Toast } from './components/Toast'
 import { TopNav, type Page } from './components/TopNav'
 import type { Item } from './data/sample'
-import { api, type BillSummary, type Settings, type Stats } from './lib/api'
+import { api, isDesktop, v2, type BillSummary, type Edition, type Settings as S, type Stats, type User } from './lib/api'
 import { Billing } from './pages/Billing'
 import { Dashboard } from './pages/Dashboard'
-import { Setup } from './pages/Setup'
+import { Login } from './pages/Login'
+import { Menu } from './pages/Menu'
+import { Reports } from './pages/Reports'
+import { Rooms } from './pages/Rooms'
+import { Settings } from './pages/Settings'
+import { Setup, type SetupValues } from './pages/Setup'
+import { Tables } from './pages/Tables'
+
+type Phase = 'loading' | 'setup' | 'login' | 'app'
 
 export default function App() {
-  const [settings, setSettings] = useState<Settings | null>(null)
+  const [phase, setPhase] = useState<Phase>('loading')
+  const [user, setUser] = useState<User | null>(null)
+  const [settings, setSettings] = useState<S>({})
   const [page, setPage] = useState<Page>('dashboard')
   const [stats, setStats] = useState<Stats | null>(null)
   const [bills, setBills] = useState<BillSummary[]>([])
@@ -19,8 +29,18 @@ export default function App() {
   const [dark, setDark] = useState(false)
   const [toast, setToast] = useState<string | null>(null)
   const [focusSearch, setFocusSearch] = useState(0)
+  const [qrCount, setQrCount] = useState(0)
 
-  const notify = useCallback((msg: string) => setToast(msg), [])
+  const edition = (settings.edition as Edition) || 'retail'
+  const horeca = edition !== 'retail'
+  const notify = useCallback((msg: string) => setToast(msg.replace(/^Error: /, '')), [])
+
+  const loadSettings = useCallback(async () => {
+    const s = await api.getSettings()
+    setSettings(s)
+    if (s.theme === 'dark') setDark(true)
+    return s
+  }, [])
 
   const refresh = useCallback(async () => {
     const [s, b, i, n] = await Promise.all([api.stats(), api.listBills(6, 0), api.listItems(), api.nextBillNo()])
@@ -30,16 +50,27 @@ export default function App() {
     setNextNo(n)
   }, [])
 
+  // start-up: setup on a new PC, otherwise the login screen
   useEffect(() => {
-    api.getSettings().then((s) => {
-      setSettings(s)
-      if (s.theme === 'dark') setDark(true)
-    }).catch((err) => notify(String(err)))
-  }, [notify])
+    ;(async () => {
+      try {
+        await loadSettings()
+        const has = await v2.hasUsers()
+        if (!has) return setPhase('setup')
+        if (!isDesktop) {
+          setUser(await v2.login('9999999999', '0000'))
+          return setPhase('app')
+        }
+        setPhase('login')
+      } catch (err) {
+        notify(String(err))
+      }
+    })()
+  }, [loadSettings, notify])
 
   useEffect(() => {
-    if (settings?.shop_name) refresh().catch((err) => notify(String(err)))
-  }, [settings?.shop_name, refresh, notify])
+    if (phase === 'app') refresh().catch((err) => notify(String(err)))
+  }, [phase, refresh, notify])
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', dark)
@@ -47,7 +78,7 @@ export default function App() {
 
   useEffect(() => {
     if (!toast) return
-    const t = setTimeout(() => setToast(null), 2600)
+    const t = setTimeout(() => setToast(null), 3200)
     return () => clearTimeout(t)
   }, [toast])
 
@@ -66,20 +97,42 @@ export default function App() {
   }, [online, pending, notify, refresh])
 
   const openBilling = useCallback(() => {
-    setPage('billing')
+    setPage(horeca ? 'tables' : 'billing')
     setFocusSearch((n) => n + 1)
-  }, [])
+  }, [horeca])
 
   useEffect(() => {
+    if (phase !== 'app') return
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'F2' || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k')) {
         e.preventDefault()
-        openBilling()
+        setPage('billing')
+        setFocusSearch((n) => n + 1)
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [openBilling])
+  }, [phase])
+
+  // QR order badge on the Tables tab, even when another page is open
+  useEffect(() => {
+    if (phase !== 'app' || !horeca || !isDesktop) return
+    const poll = () => v2.listQrRequests().then((q) => setQrCount(q.length)).catch(() => {})
+    poll()
+    const t = setInterval(poll, 5000)
+    return () => clearInterval(t)
+  }, [phase, horeca])
+
+  const tabs = useMemo(() => {
+    const t: { id: Page; label: string; badge?: number }[] = [{ id: 'dashboard', label: 'Overview' }]
+    if (horeca) t.push({ id: 'tables', label: 'Tables', badge: qrCount })
+    if (edition === 'hotel') t.push({ id: 'rooms', label: 'Rooms' })
+    t.push({ id: 'billing', label: horeca ? 'Counter' : 'Billing' })
+    t.push({ id: 'menu', label: horeca ? 'Menu' : 'Items' })
+    t.push({ id: 'reports', label: 'Reports' })
+    t.push({ id: 'settings', label: 'Settings' })
+    return t
+  }, [horeca, edition, qrCount])
 
   const toggleDark = () => {
     const next = !dark
@@ -87,24 +140,48 @@ export default function App() {
     api.saveSettings({ theme: next ? 'dark' : 'light' }).catch(() => {})
   }
 
-  if (!settings) return null // database is opening (a few milliseconds)
-
-  if (!settings.shop_name) {
-    return (
-      <Setup
-        onDone={async (values) => {
-          await api.saveSettings(values)
-          setSettings(await api.getSettings())
-          notify(`Welcome! ${values.shop_name} is ready`)
-        }}
-      />
-    )
+  const onSetup = async (v: SetupValues) => {
+    const u = await v2.setupBusiness({
+      edition: v.edition,
+      owner_name: v.owner_name,
+      owner_phone: v.phone,
+      pin: v.pin,
+      values: { shop_name: v.shop_name.trim(), gstin: v.gstin.trim().toUpperCase(), daily_goal: String((Number(v.daily_goal) || 25000) * 100) },
+    })
+    try { localStorage.setItem('setu.lastPhone', v.phone) } catch { /* storage unavailable */ }
+    await loadSettings()
+    setUser(u)
+    setPage(v.edition === 'retail' ? 'dashboard' : 'tables')
+    setPhase('app')
+    notify(`Welcome! ${v.shop_name} is ready`)
   }
+
+  const onLogin = async (phone: string, pin: string) => {
+    const u = await v2.login(phone, pin)
+    setUser(u)
+    setPage('dashboard')
+    setPhase('app')
+  }
+
+  const logout = async () => {
+    await v2.logout()
+    setUser(null)
+    setPhase('login')
+  }
+
+  if (phase === 'loading') return <Toast message={toast} />
+  if (phase === 'setup') return (<><Setup onDone={onSetup} /><Toast message={toast} /></>)
+  if (phase === 'login') return (<><Login shopName={settings.shop_name ?? 'Setu'} onLogin={onLogin} /><Toast message={toast} /></>)
+
+  const sellable = items.filter((i) => (horeca ? i.kind === 'menu' : i.kind !== 'menu'))
 
   return (
     <div className="min-h-screen">
       <TopNav
-        shopName={settings.shop_name}
+        shopName={settings.shop_name ?? ''}
+        userName={user?.name ?? ''}
+        role={user?.role ?? ''}
+        tabs={tabs}
         page={page}
         onNavigate={setPage}
         online={online}
@@ -114,20 +191,16 @@ export default function App() {
         dark={dark}
         onToggleDark={toggleDark}
         onSearch={openBilling}
+        onLogout={logout}
       />
       <main className="mx-auto max-w-[1400px] px-6 pt-8 pb-16">
-        {page === 'dashboard' ? (
-          <Dashboard stats={stats} bills={bills} settings={settings} onNewBill={openBilling} />
-        ) : (
-          <Billing
-            items={items}
-            nextNo={nextNo}
-            online={online}
-            focusSignal={focusSearch}
-            onSaved={refresh}
-            notify={notify}
-          />
-        )}
+        {page === 'dashboard' && <Dashboard stats={stats} bills={bills} settings={{ ...settings, owner_name: user?.name ?? settings.owner_name }} onNewBill={openBilling} />}
+        {page === 'billing' && <Billing items={sellable} nextNo={nextNo} online={online} focusSignal={focusSearch} onSaved={refresh} notify={notify} />}
+        {page === 'tables' && <Tables items={items} notify={notify} onChanged={refresh} onQrCount={setQrCount} />}
+        {page === 'rooms' && <Rooms items={items} notify={notify} onChanged={refresh} />}
+        {page === 'menu' && <Menu items={items} edition={edition} notify={notify} onChanged={refresh} />}
+        {page === 'reports' && <Reports edition={edition} role={user?.role ?? ''} notify={notify} />}
+        {page === 'settings' && <Settings settings={settings} edition={edition} role={user?.role ?? ''} notify={notify} onSaved={loadSettings} />}
       </main>
       <Toast message={toast} />
     </div>
