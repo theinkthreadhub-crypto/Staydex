@@ -38,7 +38,7 @@ jobs:
         working-directory: whatsapp-bridge
         shell: pwsh
         run: |
-          bun install
+          npm ci --no-audit --no-fund
           New-Item -ItemType Directory -Force ../src-tauri/binaries | Out-Null
           bun build --compile --minify --target=bun-windows-x64 index.mjs --outfile ../src-tauri/binaries/wa-bridge-x86_64-pc-windows-msvc.exe
           Get-ChildItem ../src-tauri/binaries | Format-Table Name, Length
