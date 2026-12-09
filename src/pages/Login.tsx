@@ -25,11 +25,11 @@ export function Login({ shopName, onLogin }: { shopName: string; onLogin: (phone
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center p-6">
+    <div className="flex min-h-[calc(100vh-48px)] items-center justify-center p-6">
       <Card className="animate-pop w-full max-w-[420px] p-8">
-        <img src="/horeca-icon.png" alt="HoReCa One" className="size-14 rounded-2xl shadow-[0_10px_24px_-10px_rgba(0,0,0,.5)]" />
-        <h1 className="mt-6 text-[30px] leading-tight font-extrabold tracking-[-0.035em]">Welcome back</h1>
-        <p className="mt-1 text-[15px] text-muted-foreground">{shopName}</p>
+        <div aria-hidden className="flex size-14 items-center justify-center rounded-2xl bg-gradient-to-br from-[#0a84ff] to-[#5e5ce6] text-2xl font-extrabold text-white">{(shopName.trim()[0] ?? 'H').toUpperCase()}</div>
+        <h1 className="mt-6 text-[30px] leading-tight font-extrabold tracking-[-0.035em]">{shopName}</h1>
+        <p className="mt-1 text-[15px] text-muted-foreground">Welcome back. Sign in to continue.</p>
         <form onSubmit={submit} className="mt-6 flex flex-col gap-4">
           <Field label="Mobile number">
             <Input autoFocus={!phone} value={phone} onChange={(e) => setPhone(e.target.value.replace(/\D/g, '').slice(0, 10))} inputMode="numeric" placeholder="9876543210" />

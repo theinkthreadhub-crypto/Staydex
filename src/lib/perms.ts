@@ -26,3 +26,27 @@ export function usePerms(): (perm: string) => boolean {
   useSyncExternalStore((f) => { subs.add(f); return () => subs.delete(f) }, () => info)
   return can
 }
+
+// ---------------------------------------------------------------- plan features (vendor feature key)
+
+let features: Set<string> | null = null
+
+/** Loads which features this client's plan includes. */
+export async function loadFeatures(): Promise<void> {
+  if (!isDesktop) return
+  try {
+    const i = await invokeRaw<{ features: [string, string, boolean][] }>('licence_info')
+    features = new Set(i.features.filter((f) => f[2]).map((f) => f[0]))
+  } catch {
+    features = null
+  }
+  subs.forEach((f) => f())
+}
+
+/** True when the plan includes the feature (all features before a key is applied). */
+export const has = (feature: string) => features === null || features.has(feature)
+
+export function useFeatures(): (feature: string) => boolean {
+  useSyncExternalStore((f) => { subs.add(f); return () => subs.delete(f) }, () => features)
+  return has
+}

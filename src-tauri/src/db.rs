@@ -355,6 +355,34 @@ const MIGRATIONS: &[&str] = &[
                COALESCE((SELECT group_concat(l.qty || ' x ' || l.name, ', ') FROM hrc_order_lines l WHERE l.kot_id = k.id), ''),
                (SELECT COALESCE(SUM(l.qty), 0) FROM hrc_order_lines l WHERE l.kot_id = k.id)
         FROM hrc_kots k JOIN hrc_orders o ON o.id = k.order_id LEFT JOIN hrc_tables t ON t.id = o.table_id;",
+    // v7 — inventory (materials, recipes, suppliers, purchase), online channel, tokens
+    "CREATE TABLE materials (
+        id INTEGER PRIMARY KEY, name TEXT NOT NULL, unit TEXT NOT NULL, stock REAL NOT NULL DEFAULT 0,
+        min_stock REAL NOT NULL DEFAULT 0, cost INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL, deleted_at TEXT
+     );
+     CREATE TABLE recipes (item_id INTEGER NOT NULL REFERENCES items(id), material_id INTEGER NOT NULL REFERENCES materials(id), qty REAL NOT NULL, PRIMARY KEY (item_id, material_id));
+     CREATE TABLE suppliers (
+        id INTEGER PRIMARY KEY, name TEXT NOT NULL, phone TEXT NOT NULL DEFAULT '', gstin TEXT NOT NULL DEFAULT '',
+        address TEXT NOT NULL DEFAULT '', due INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, deleted_at TEXT
+     );
+     CREATE TABLE purchases (
+        id INTEGER PRIMARY KEY, supplier_id INTEGER NOT NULL REFERENCES suppliers(id), invoice_no TEXT NOT NULL DEFAULT '', day TEXT NOT NULL,
+        subtotal INTEGER NOT NULL, gst INTEGER NOT NULL, total INTEGER NOT NULL, paid INTEGER NOT NULL DEFAULT 0, mode TEXT NOT NULL DEFAULT '',
+        note TEXT NOT NULL DEFAULT '', user TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, cancelled INTEGER NOT NULL DEFAULT 0
+     );
+     CREATE TABLE purchase_lines (
+        id INTEGER PRIMARY KEY, purchase_id INTEGER NOT NULL REFERENCES purchases(id), kind TEXT NOT NULL, ref_id INTEGER NOT NULL,
+        name TEXT NOT NULL, qty REAL NOT NULL, rate INTEGER NOT NULL, gst INTEGER NOT NULL, amount INTEGER NOT NULL
+     );
+     CREATE TABLE stock_moves (
+        id INTEGER PRIMARY KEY, material_id INTEGER, item_id INTEGER, qty REAL NOT NULL, kind TEXT NOT NULL,
+        ref TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '', user TEXT NOT NULL DEFAULT '', at TEXT NOT NULL
+     );
+     CREATE INDEX idx_stock_moves_at ON stock_moves(at);
+     CREATE INDEX idx_purchases_day ON purchases(day);
+     CREATE TABLE tokens (day TEXT NOT NULL, no INTEGER NOT NULL, bill_no TEXT NOT NULL, status TEXT NOT NULL, at TEXT NOT NULL, PRIMARY KEY (day, no));
+     ALTER TABLE bills ADD COLUMN channel TEXT NOT NULL DEFAULT '';
+     ALTER TABLE bills ADD COLUMN token INTEGER NOT NULL DEFAULT 0;",
 ];
 
 #[cfg(test)]
@@ -569,6 +597,9 @@ pub struct BillSummary {
     pub total: i64,
     pub created_at: String,
     pub synced: bool,
+    /// token number for the token TV (0 = none)
+    #[serde(default)]
+    pub token: i64,
 }
 
 #[derive(Deserialize, Debug)]
@@ -590,6 +621,9 @@ pub struct NewBill {
     /// send the bill to the customer's WhatsApp (when a number is given); default yes
     #[serde(default)]
     pub whatsapp: Option<bool>,
+    /// online order channel: "zomato" | "swiggy" (the platform owes the money until it settles)
+    #[serde(default)]
+    pub channel: Option<String>,
 }
 
 /// One part of a split payment (paise).
@@ -789,7 +823,7 @@ pub fn insert_bill(
     .map_err(e)?;
     let bill_id = tx.last_insert_rowid();
     write_bill_body(tx, bill_id, &customer, &phone, mode, &parts, lines, t.total, &now)?;
-    Ok((bill_id, BillSummary { no, customer, mode: if parts.is_empty() { mode.to_string() } else { "Split".into() }, total: t.total, created_at: now, synced: false }))
+    Ok((bill_id, BillSummary { no, customer, mode: if parts.is_empty() { mode.to_string() } else { "Split".into() }, total: t.total, created_at: now, synced: false, token: 0 }))
 }
 
 
@@ -814,6 +848,7 @@ fn write_bill_body(tx: &Connection, bill_id: i64, customer: &str, phone: &str, m
             tx.execute("UPDATE items SET stock = stock - ?1, updated_at = ?2 WHERE id = ?3", params![l.qty, now, l.item_id]).map_err(e)?;
         }
     }
+    crate::ops::consume(tx, bill_id, -1.0)?;
     let due = if parts.is_empty() { if mode == "Credit" { total } else { 0 } } else { parts.iter().filter(|p| p.mode == "Credit").map(|p| p.amount).sum() };
     if due > 0 && customer == "Walk-in Customer" {
         return Err("Enter the customer's name for a due (credit) bill".into());
@@ -846,6 +881,7 @@ fn undo_bill_body(tx: &Connection, bill_id: i64, delete_lines: bool) -> Res<()> 
         params![bill_id, now],
     )
     .map_err(e)?;
+    crate::ops::consume(tx, bill_id, 1.0)?;
     if delete_lines {
         tx.execute("DELETE FROM bill_payments WHERE bill_id=?1", params![bill_id]).map_err(e)?;
         tx.execute("DELETE FROM bill_lines WHERE bill_id=?1", params![bill_id]).map_err(e)?;
@@ -957,7 +993,7 @@ pub fn edit_bill(conn: &mut Connection, input: EditBill) -> Res<BillSummary> {
     audit(&tx, "bill_edited", &format!("{}: {}", input.no, input.reason.trim()))?;
     let created: String = tx.query_row("SELECT created_at FROM bills WHERE id=?1", params![id], |r| r.get(0)).map_err(e)?;
     tx.commit().map_err(e)?;
-    Ok(BillSummary { no: input.no, customer, mode: if parts.is_empty() { mode } else { "Split".into() }, total: t.total, created_at: created, synced: false })
+    Ok(BillSummary { no: input.no, customer, mode: if parts.is_empty() { mode } else { "Split".into() }, total: t.total, created_at: created, synced: false, token: 0 })
 }
 
 /// Edit / cancel history of one bill: (when, who, kind, reason, bill before the change).
@@ -1002,7 +1038,21 @@ pub fn save_bill(conn: &mut Connection, input: NewBill) -> Res<BillSummary> {
         let item = get_item(&tx, l.item_id)?;
         lines.push(PricedLine { item_id: item.id, name: item.name, qty: l.qty, price: item.price, gst: item.gst, track_stock: item.track_stock });
     }
-    let (_, bill) = insert_bill(&tx, &input.customer, input.phone.as_deref().unwrap_or(""), &input.mode, "counter", &lines, input.discount, &input.split)?;
+    let channel = input.channel.as_deref().filter(|c| !c.is_empty());
+    let (customer, mode) = match channel {
+        Some(c) => {
+            crate::licence::need(&tx, "online")?;
+            let name = match c { "zomato" => "Zomato", "swiggy" => "Swiggy", _ => return Err("Unknown online channel".into()) };
+            (name.to_string(), "Credit".to_string())
+        }
+        None => (input.customer.clone(), input.mode.clone()),
+    };
+    let split = if channel.is_some() { vec![] } else { input.split.clone() };
+    let (bill_id, mut bill) = insert_bill(&tx, &customer, input.phone.as_deref().unwrap_or(""), &mode, "counter", &lines, input.discount, &split)?;
+    if let Some(c) = channel {
+        tx.execute("UPDATE bills SET channel=?1 WHERE id=?2", params![c, bill_id]).map_err(e)?;
+    }
+    bill.token = crate::ops::assign_token(&tx, bill_id)?;
     tx.commit().map_err(e)?;
     Ok(bill)
 }
@@ -1024,6 +1074,7 @@ pub fn list_bills(conn: &Connection, limit: i64, offset: i64) -> Res<Vec<BillSum
                 total: r.get(3)?,
                 created_at: r.get(4)?,
                 synced: r.get::<_, i64>(5)? == 1,
+                token: 0,
             })
         })
         .map_err(e)?
@@ -1246,6 +1297,9 @@ pub fn current_user() -> String {
 
 /// Queues a WhatsApp message. The bridge sends it when WhatsApp is linked and online.
 pub fn wa_queue(conn: &Connection, to: &str, body: &str, kind: &str) -> Res<()> {
+    if !crate::licence::on(conn, "whatsapp") {
+        return Ok(()); // WhatsApp is not in this client's plan
+    }
     let to: String = to.chars().filter(|c| c.is_ascii_digit()).collect();
     if to.len() < 10 {
         return Err("Invalid WhatsApp number".into());
@@ -1327,12 +1381,12 @@ mod tests {
         let mut conn = open(&dir.join("live.db")).unwrap();
         seed_items(&mut conn).unwrap();
         let id: i64 = conn.query_row("SELECT id FROM items WHERE code='R101'", [], |r| r.get(0)).unwrap();
-        save_bill(&mut conn, NewBill { customer: "".into(), phone: None, mode: "Cash".into(), discount: 0, lines: vec![NewLine { item_id: id, qty: 1 }], whatsapp: None, split: vec![] }).unwrap();
+        save_bill(&mut conn, NewBill { customer: "".into(), phone: None, mode: "Cash".into(), discount: 0, lines: vec![NewLine { item_id: id, qty: 1 }], whatsapp: None, split: vec![], channel: None }).unwrap();
         let file = dir.join("copy").join("setu-test.db");
         backup_to(&conn, &file).unwrap();
         assert_eq!(list_backups(&dir.join("copy")).len(), 1);
         // more bills after the backup, then restore: back to one bill
-        save_bill(&mut conn, NewBill { customer: "".into(), phone: None, mode: "Cash".into(), discount: 0, lines: vec![NewLine { item_id: id, qty: 1 }], whatsapp: None, split: vec![] }).unwrap();
+        save_bill(&mut conn, NewBill { customer: "".into(), phone: None, mode: "Cash".into(), discount: 0, lines: vec![NewLine { item_id: id, qty: 1 }], whatsapp: None, split: vec![], channel: None }).unwrap();
         let safety = restore_from(&mut conn, &file, &dir.join("safety")).unwrap();
         let n: i64 = conn.query_row("SELECT COUNT(*) FROM bills", [], |r| r.get(0)).unwrap();
         assert_eq!(n, 1);
@@ -1365,7 +1419,7 @@ mod tests {
         let stock = |c: &Connection, i: i64| -> i64 { c.query_row("SELECT stock FROM items WHERE id=?1", [i], |r| r.get(0)).unwrap() };
         let due = |c: &Connection| -> i64 { c.query_row("SELECT COALESCE(SUM(amount),0) FROM credit_balances WHERE customer='Ravi'", [], |r| r.get(0)).unwrap() };
         let s0 = stock(&conn, id);
-        let b = save_bill(&mut conn, NewBill { customer: "Ravi".into(), phone: None, mode: "Credit".into(), discount: 0, lines: vec![NewLine { item_id: id, qty: 2 }], whatsapp: None, split: vec![] }).unwrap();
+        let b = save_bill(&mut conn, NewBill { customer: "Ravi".into(), phone: None, mode: "Credit".into(), discount: 0, lines: vec![NewLine { item_id: id, qty: 2 }], whatsapp: None, split: vec![], channel: None }).unwrap();
         assert_eq!(stock(&conn, id), s0 - 2);
         assert_eq!(due(&conn), b.total);
         // edit: 1 rice + 1 ghee, paid cash → due gone, stock back by 1
@@ -1392,7 +1446,7 @@ mod tests {
         let id: i64 = conn.query_row("SELECT id FROM items WHERE code='R101'", [], |r| r.get(0)).unwrap();
         let b = save_bill(
             &mut conn,
-            NewBill { customer: "".into(), phone: None, mode: "UPI".into(), discount: 0, lines: vec![NewLine { item_id: id, qty: 2 }], whatsapp: None, split: vec![] },
+            NewBill { customer: "".into(), phone: None, mode: "UPI".into(), discount: 0, lines: vec![NewLine { item_id: id, qty: 2 }], whatsapp: None, split: vec![], channel: None },
         )
         .unwrap();
         // default: a new series every financial year
@@ -1403,7 +1457,7 @@ mod tests {
         // unknown item → nothing is saved
         let err = save_bill(
             &mut conn,
-            NewBill { customer: "X".into(), phone: None, mode: "UPI".into(), discount: 0, lines: vec![NewLine { item_id: 99999, qty: 1 }], whatsapp: None, split: vec![] },
+            NewBill { customer: "X".into(), phone: None, mode: "UPI".into(), discount: 0, lines: vec![NewLine { item_id: 99999, qty: 1 }], whatsapp: None, split: vec![], channel: None },
         );
         assert!(err.is_err());
         let bills: i64 = conn.query_row("SELECT COUNT(*) FROM bills", [], |r| r.get(0)).unwrap();
@@ -1413,7 +1467,7 @@ mod tests {
         assert_eq!(fy_of("2027-04-01").1, "27-28");
         assert_eq!(ex_gst(10000, 5), 9524);
         // credit bill → added to credit_balances
-        save_bill(&mut conn, NewBill { customer: "Sharma Traders".into(), phone: None, mode: "Credit".into(), discount: 0, lines: vec![NewLine { item_id: id, qty: 1 }], whatsapp: None, split: vec![] }).unwrap();
+        save_bill(&mut conn, NewBill { customer: "Sharma Traders".into(), phone: None, mode: "Credit".into(), discount: 0, lines: vec![NewLine { item_id: id, qty: 1 }], whatsapp: None, split: vec![], channel: None }).unwrap();
         let st = stats(&conn).unwrap();
         assert_eq!(st.credit_total, 56700); // 540 + 5% GST = 567
         assert_eq!(st.credit_customers, 1);

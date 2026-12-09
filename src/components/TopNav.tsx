@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { cn } from '../lib/utils'
 import { Kbd } from './ui'
 
-export type Page = 'dashboard' | 'kitchen' | 'billing' | 'tables' | 'rooms' | 'bills' | 'menu' | 'reports' | 'settings' | 'bookings' | 'customers' | 'accounts' | 'staff'
+export type Page = 'dashboard' | 'kitchen' | 'billing' | 'tables' | 'rooms' | 'bills' | 'menu' | 'reports' | 'settings' | 'bookings' | 'customers' | 'accounts' | 'staff' | 'inventory' | 'outlets'
 export type Tab = { id: Page; label: string; badge?: number }
 
 type Props = {
@@ -29,11 +29,8 @@ export function TopNav({ shopName, userName, role, tabs, more, page, onNavigate,
     <header className="sticky top-0 z-30 border-b bg-glass backdrop-blur-xl backdrop-saturate-150">
       <div className="mx-auto flex max-w-[1400px] flex-wrap items-center gap-x-4 gap-y-3 px-6 py-3">
         <div className="flex items-center gap-2.5">
-          <img src="/horeca-icon.png" alt="" className="size-9 rounded-[11px] shadow-[0_6px_14px_-6px_rgba(0,0,0,.5)]" />
-          <div className="flex flex-col leading-tight">
-            <span className="text-[17px] font-bold tracking-tight">HoReCa One</span>
-            <span className="max-w-[160px] truncate text-[11px] font-semibold text-muted-foreground">{shopName}</span>
-          </div>
+          <div aria-hidden className="flex size-9 items-center justify-center rounded-[11px] bg-gradient-to-br from-[#0a84ff] to-[#5e5ce6] text-[17px] font-extrabold text-white shadow-[0_6px_14px_-6px_#0a84ff]">{(shopName.trim()[0] ?? 'H').toUpperCase()}</div>
+          <span className="max-w-[220px] truncate text-[17px] font-bold tracking-tight">{shopName || 'My Business'}</span>
         </div>
 
         <nav aria-label="Main" className="flex max-w-full overflow-x-auto rounded-full bg-muted p-1">

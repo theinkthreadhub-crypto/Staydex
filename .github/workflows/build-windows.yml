@@ -82,3 +82,16 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: out/*.exe
+
+      - name: Publish update for HoReCa One clients (tag horeca-v<version>)
+        if: github.ref == 'refs/heads/setu-desktop'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ver = (Get-Content src-tauri/tauri.conf.json | ConvertFrom-Json).version
+          $tag = "horeca-v$ver"
+          gh release view $tag 2>$null
+          if ($LASTEXITCODE -eq 0) { Write-Host "$tag already published"; exit 0 }
+          $notes = git log -1 --pretty=%B
+          gh release create $tag "out/HoReCa-One-Setup-$ver.exe" "out/HoReCa-One-Setup-$ver-Offline.exe" --target $env:GITHUB_SHA --title "HoReCa One v$ver" --notes "$notes"

@@ -391,7 +391,7 @@ mod tests {
         crate::auth::create_user(&c, "9876543210", "Owner", "owner", "1234").unwrap();
         let tea: i64 = c.query_row("SELECT id FROM items WHERE code='C01'", [], |r| r.get(0)).unwrap();
         for mode in ["Cash", "UPI", "UPI"] {
-            db::save_bill(&mut c, db::NewBill { customer: "".into(), phone: None, mode: mode.into(), discount: 0, lines: vec![db::NewLine { item_id: tea, qty: 5 }], whatsapp: None, split: vec![] }).unwrap();
+            db::save_bill(&mut c, db::NewBill { customer: "".into(), phone: None, mode: mode.into(), discount: 0, lines: vec![db::NewLine { item_id: tea, qty: 5 }], whatsapp: None, split: vec![], channel: None }).unwrap();
         }
         let today = db::today();
         let r = run(&c, &ReportQuery { level: "bill".into(), dim: "mode".into(), from: today.clone(), to: today.clone(), mode: None, source: None }).unwrap();

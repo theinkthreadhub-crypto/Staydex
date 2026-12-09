@@ -1,12 +1,12 @@
 import QRCode from 'qrcode'
-import { Building2, CalendarRange, FileSpreadsheet, HardDrive, MessageCircle, Plus, Printer, QrCode, RefreshCw, Trash2, Users as UsersIcon, Wifi } from 'lucide-react'
+import { BadgeCheck, Building2, CalendarRange, Download as DownloadIcon, FileSpreadsheet, HardDrive, MessageCircle, Plus, Printer, QrCode, RefreshCw, Trash2, Users as UsersIcon, Wifi } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import { Badge, Button, Card, Input } from '../components/ui'
 import { v2, v3, type Edition, type Role, type Settings as S, type TableView, type User, type WaMsg, type WaStatus } from '../lib/api'
 import { cn } from '../lib/utils'
 import { Field } from './Setup'
-import { Backup, BillNumbering, Import, Printing, Toggle } from './SettingsMore'
-import { loadPerms, type PermInfo } from '../lib/perms'
+import { Backup, BillNumbering, Import, PlanFeatures, Printing, Toggle, Updates } from './SettingsMore'
+import { loadPerms, useFeatures, type PermInfo } from '../lib/perms'
 
 const SECTIONS = [
   { id: 'Printing', icon: Printer, color: 'var(--c-indigo)' },
@@ -17,11 +17,14 @@ const SECTIONS = [
   { id: 'Users & roles', icon: UsersIcon, color: 'var(--c-orange)' },
   { id: 'Business', icon: Building2, color: 'var(--c-pink)' },
   { id: 'Bill number & year', icon: CalendarRange, color: 'var(--c-purple)' },
+  { id: 'Plan & features', icon: BadgeCheck, color: 'var(--c-teal)' },
+  { id: 'Updates', icon: DownloadIcon, color: 'var(--c-blue)' },
 ] as const
 type Section = (typeof SECTIONS)[number]['id']
 
 export function Settings({ settings, edition, role, notify, onSaved, onChanged }: { settings: S; edition: Edition; role: string; notify: (m: string) => void; onSaved: () => void; onChanged: () => void }) {
-  const sections = SECTIONS.filter((s) => s.id !== 'QR ordering' || edition !== 'retail')
+  const has = useFeatures()
+  const sections = SECTIONS.filter((s) => (s.id !== 'QR ordering' || (edition !== 'retail' && has('qr'))) && (s.id !== 'WhatsApp' || has('whatsapp')))
   const [sec, setSec] = useState<Section>('Printing')
   return (
     <div className="flex flex-col gap-5">
@@ -44,7 +47,9 @@ export function Settings({ settings, edition, role, notify, onSaved, onChanged }
           {sec === 'Bulk upload' && <Import edition={edition} role={role} notify={notify} onChanged={onChanged} />}
           {sec === 'QR ordering' && <QrOrdering notify={notify} />}
           {sec === 'Users & roles' && <Users role={role} notify={notify} />}
-          {sec === 'Business' && <Business settings={settings} role={role} notify={notify} onSaved={onSaved} />}
+          {sec === 'Business' && <Business settings={settings} edition={edition} role={role} notify={notify} onSaved={onSaved} />}
+          {sec === 'Plan & features' && <PlanFeatures role={role} notify={notify} />}
+          {sec === 'Updates' && <Updates role={role} notify={notify} />}
           {sec === 'Bill number & year' && <BillNumbering settings={settings} role={role} notify={notify} onSaved={onSaved} />}
         </div>
       </div>
@@ -312,11 +317,13 @@ function RolePermissions({ owner, notify }: { owner: boolean; notify: (m: string
   )
 }
 
-function Business({ settings, role, notify, onSaved }: { settings: S; role: string; notify: (m: string) => void; onSaved: () => void }) {
+function Business({ settings, edition, role, notify, onSaved }: { settings: S; edition: Edition; role: string; notify: (m: string) => void; onSaved: () => void }) {
+  const [type, setType] = useState<Edition>(edition)
   const [f, setF] = useState({ shop_name: settings.shop_name ?? '', gstin: settings.gstin ?? '', phone: settings.phone ?? '', address: settings.address ?? '', daily_goal: String(Math.round(Number(settings.daily_goal || 0) / 100) || '') })
   const can = role !== 'cashier'
   return (
-    <Card className="flex max-w-[560px] flex-col gap-3 p-6">
+    <div className="flex flex-wrap items-start gap-5">
+      <Card className="flex max-w-[560px] flex-col gap-3 p-6">
       <Field label="Business name"><Input disabled={!can} value={f.shop_name} onChange={(e) => setF({ ...f, shop_name: e.target.value })} /></Field>
       <Field label="Address (printed on bills)"><Input disabled={!can} value={f.address} onChange={(e) => setF({ ...f, address: e.target.value })} /></Field>
       <div className="grid grid-cols-2 gap-3">
@@ -325,6 +332,18 @@ function Business({ settings, role, notify, onSaved }: { settings: S; role: stri
       </div>
       <Field label="Daily sales target (₹)"><Input disabled={!can} value={f.daily_goal} inputMode="numeric" onChange={(e) => setF({ ...f, daily_goal: e.target.value.replace(/\D/g, '') })} /></Field>
       <Button disabled={!can || !f.shop_name.trim()} onClick={async () => { await v2.saveSettingsAny({ ...f, daily_goal: String((Number(f.daily_goal) || 0) * 100) }); notify('Business details saved'); onSaved() }}>Save</Button>
-    </Card>
+      </Card>
+      <Card className="flex max-w-[420px] flex-1 flex-col gap-3 p-6">
+        <h2 className="text-lg font-extrabold">Business type</h2>
+        <p className="text-xs text-muted-foreground">Changing type keeps all bills, menu and customers. Going to Hotel adds Rooms; Restaurant adds Tables and KOT.</p>
+        <div className="grid grid-cols-3 gap-2">
+          {(['retail', 'restaurant', 'hotel'] as Edition[]).map((t) => (
+            <button key={t} disabled={role !== 'owner'} onClick={() => setType(t)} className={cn('h-11 cursor-pointer rounded-xl text-sm font-semibold capitalize', type === t ? 'bg-foreground text-background' : 'bg-muted text-muted-foreground')}>{t === 'retail' ? 'Shop' : t}</button>
+          ))}
+        </div>
+        <Button disabled={role !== 'owner' || type === edition} onClick={async () => { try { await v3.setEdition(type); notify(`Business type changed to ${type}. Reloading…`); setTimeout(() => location.reload(), 900) } catch (err) { notify(String(err)) } }}>Change business type</Button>
+        {role !== 'owner' && <p className="text-xs text-muted-foreground">Only the owner can change this.</p>}
+      </Card>
+    </div>
   )
 }

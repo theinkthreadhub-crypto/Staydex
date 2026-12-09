@@ -2,13 +2,17 @@ import { useCallback, useEffect, useState } from 'react'
 import { Toast } from './components/Toast'
 import { TopNav, type Page, type Tab } from './components/TopNav'
 import type { Go, NavOpts } from './lib/nav'
-import { loadPerms, usePerms } from './lib/perms'
+import { has, loadFeatures, loadPerms, useFeatures, usePerms } from './lib/perms'
+import { Inventory } from './pages/Inventory'
+import { Outlets } from './pages/Outlets'
+import { TokenTv } from './pages/TokenTv'
 import type { Item } from './data/sample'
-import { api, isDesktop, v2, type BillSummary, type Edition, type Settings as S, type Stats, type User } from './lib/api'
+import { api, isDesktop, v2, v3, type BillSummary, type Edition, type Settings as S, type Stats, type User } from './lib/api'
 import { Accounts } from './pages/Accounts'
 import { Billing } from './pages/Billing'
 import { Bookings } from './pages/Bookings'
 import { Kitchen } from './pages/Kitchen'
+import { POWERED_BY } from './version'
 import { Customers } from './pages/Customers'
 import { Dashboard } from './pages/Dashboard'
 import { Login } from './pages/Login'
@@ -22,7 +26,7 @@ import { Tables } from './pages/Tables'
 
 type Phase = 'loading' | 'setup' | 'login' | 'app'
 
-export default function App() {
+function MainApp() {
   const [phase, setPhase] = useState<Phase>('loading')
   const [user, setUser] = useState<User | null>(null)
   const [settings, setSettings] = useState<S>({})
@@ -136,22 +140,31 @@ export default function App() {
 
   const role = user?.role ?? ''
   const can = usePerms()
-  useEffect(() => { if (phase === 'app') loadPerms() }, [phase, user])
+  useFeatures()
+  useEffect(() => { if (phase === 'app') { loadPerms(); loadFeatures() } }, [phase, user])
+  // owner: tell once per start when a new version is out
+  useEffect(() => {
+    if (phase !== 'app' || role !== 'owner' || !isDesktop) return
+    v3.checkUpdate().then((u) => { if (u.available) notify(`New version v${u.latest} is ready · Settings → Updates`) }).catch(() => {})
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [phase, role])
   const [tabs, more] = ((): [Tab[], Tab[]] => {
     const t: Tab[] = [{ id: 'dashboard', label: 'Overview' }]
     if (horeca) t.push({ id: 'tables', label: 'Tables', badge: qrCount })
     if (edition === 'hotel') t.push({ id: 'rooms', label: 'Rooms' })
     if (can('billing')) t.push({ id: 'billing', label: horeca ? 'Counter' : 'Billing' })
     if (horeca) t.push({ id: 'kitchen', label: 'KOT' })
-    if (horeca) { if (can('bookings')) t.push({ id: 'bookings', label: 'Bookings' }) }
+    if (horeca) { if (can('bookings') && has('bookings')) t.push({ id: 'bookings', label: 'Bookings' }) }
     else if (can('menu')) t.push({ id: 'menu', label: 'Items' })
     if (can('reports')) t.push({ id: 'reports', label: 'Reports' })
     if (can('settings') || role === 'owner') t.push({ id: 'settings', label: 'Settings' })
     const m: Tab[] = []
     if (horeca && can('menu')) m.push({ id: 'menu', label: 'Menu' })
+    if (can('menu') && has('inventory')) m.push({ id: 'inventory', label: 'Stock & purchase' })
     if (can('customers')) m.push({ id: 'customers', label: 'Customers' })
-    if (can('accounts')) m.push({ id: 'accounts', label: 'Income & expenses' })
-    if (can('staff')) m.push({ id: 'staff', label: 'Staff & salary' })
+    if (can('accounts') && has('accounts')) m.push({ id: 'accounts', label: 'Income & expenses' })
+    if (can('staff') && has('staff')) m.push({ id: 'staff', label: 'Staff & salary' })
+    if (can('reports') && has('outlets')) m.push({ id: 'outlets', label: 'Outlets' })
     return [t, m]
   })()
 
@@ -200,8 +213,8 @@ export default function App() {
   }
 
   if (phase === 'loading') return <Toast message={toast} />
-  if (phase === 'setup') return (<><Setup onDone={onSetup} /><Toast message={toast} /></>)
-  if (phase === 'login') return (<><Login shopName={settings.shop_name ?? 'HoReCa One'} onLogin={onLogin} /><Toast message={toast} /></>)
+  if (phase === 'setup') return (<><Setup onDone={onSetup} /><Footer /><Toast message={toast} /></>)
+  if (phase === 'login') return (<><Login shopName={settings.shop_name || 'Welcome'} onLogin={onLogin} /><Footer /><Toast message={toast} /></>)
 
   const sellable = items.filter((i) => (horeca ? i.kind === 'menu' : i.kind !== 'menu'))
 
@@ -231,6 +244,8 @@ export default function App() {
         {page === 'rooms' && <Rooms items={items} settings={settings} prefill={prefill} notify={notify} onChanged={() => { setPrefill(null); refresh() }} />}
         {page === 'bookings' && <Bookings edition={edition} notify={notify} onCheckIn={(p) => { setPrefill(p); setPage('rooms') }} onOpenTable={openTableFromBooking} />}
         {page === 'kitchen' && <Kitchen notify={notify} />}
+        {page === 'inventory' && <Inventory items={items} notify={notify} />}
+        {page === 'outlets' && <Outlets owner={role === 'owner'} notify={notify} />}
           {page === 'customers' && <Customers key={nav.key} initial={nav.opts} notify={notify} settings={settings} go={go} />}
         {page === 'accounts' && <Accounts key={nav.key} initial={nav.opts} role={role} notify={notify} />}
         {page === 'staff' && <Staff notify={notify} />}
@@ -238,7 +253,18 @@ export default function App() {
         {page === 'reports' && <Reports key={nav.key} initial={nav.opts} go={go} edition={edition} role={role} settings={settings} notify={notify} />}
         {page === 'settings' && <Settings settings={settings} edition={edition} role={role} notify={notify} onSaved={loadSettings} onChanged={refresh} />}
       </main>
+      <Footer />
       <Toast message={toast} />
     </div>
   )
+}
+
+/** Our only branding: small text at the bottom. The client's business name is on top. */
+function Footer() {
+  return <footer className="pb-6 text-center text-xs font-semibold text-muted-foreground">{POWERED_BY}</footer>
+}
+
+/** The token TV window shows only the token display; every other window is the full app. */
+export default function App() {
+  return typeof location !== 'undefined' && location.hash === '#tokens' ? <TokenTv /> : <MainApp />
 }

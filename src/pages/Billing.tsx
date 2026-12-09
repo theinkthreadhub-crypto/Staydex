@@ -3,12 +3,13 @@ import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent a
 import { FinishDialog } from '../components/FinishDialog'
 import { OrderPanel } from '../components/OrderPanel'
 import { CustomerHint, DiscountInput, discountPaise, newPay, noDiscount, payPayload, PayBox, useCustomerLookup, type Discount, type PayState } from '../components/PayBox'
-import { Button, Card, Input, Kbd } from '../components/ui'
+import { Button, Card, Input, Kbd, Segmented } from '../components/ui'
 import { catColor, type Category, type Item } from '../data/sample'
 import { computeTotals, isDesktop, v2, v3, type Customer, type OrderView, type Settings, type TableView } from '../lib/api'
 import { printBill } from '../lib/print'
 import { cn, inr } from '../lib/utils'
 import type { Go } from '../lib/nav'
+import { useFeatures } from '../lib/perms'
 import { PRESETS } from '../components/DateRange'
 
 const colorOf = (cat: string) => catColor[cat as Category] ?? 'var(--c-indigo)'
@@ -49,6 +50,8 @@ export function Billing({ items, nextNo, online, focusSignal, horeca, settings, 
   const [customer, setCustomer] = useState('')
   const [discount, setDiscount] = useState<Discount>(noDiscount)
   const [pay, setPay] = useState<PayState>(newPay('UPI'))
+  const [channel, setChannel] = useState<'Counter' | 'Zomato' | 'Swiggy'>('Counter')
+  const has = useFeatures()
   const [lastNo, setLastNo] = useState<string | null>(null)
   const [running, setRunning] = useState<TableView[]>([])
   const [open, setOpen] = useState<{ order: OrderView; title: string } | null>(null)
@@ -128,7 +131,7 @@ export function Billing({ items, nextNo, online, focusSignal, horeca, settings, 
     if (editing) return saveEdit()
     if (!lines.length) return notify('Add an item first')
     if (saving) return
-    const p = payPayload(pay, totals.total)
+    const p = channel === 'Counter' ? payPayload(pay, totals.total) : { mode: 'Credit' as const, split: [], error: '' }
     if (p.error) return notify(p.error)
     if (!finish) {
       setFinish({ wa: phone.length === 10 && remember('wa', true), kot: horeca && unsent.length > 0 && remember('kot', true), print: remember('print', settings.print_auto_bill === '1') })
@@ -140,8 +143,9 @@ export function Billing({ items, nextNo, online, focusSignal, horeca, settings, 
     setSaving(true)
     try {
       if (choice.kot && unsent.length) await sendKot(true)
-      const bill = await v3.saveBill({ customer, phone, whatsapp: choice.wa, mode: p.mode, split: p.split, discount: totals.discount, lines: lines.map((l) => ({ item_id: l.item.id, qty: l.qty })) })
-      notify(`${bill.no} saved · ${inr(bill.total)}${choice.wa && phone.length === 10 ? ' · bill sent on WhatsApp' : ''}`)
+      const bill = await v3.saveBill({ customer, phone, whatsapp: choice.wa, mode: p.mode, split: p.split, discount: totals.discount, channel: channel === 'Counter' ? '' : channel.toLowerCase(), lines: lines.map((l) => ({ item_id: l.item.id, qty: l.qty })) })
+      notify(`${bill.no} saved · ${inr(bill.total)}${bill.token ? ` · Token ${bill.token}` : ''}${channel !== 'Counter' ? ` · ${channel} order` : ''}${choice.wa && phone.length === 10 ? ' · bill sent on WhatsApp' : ''}`)
+      setChannel('Counter')
       setLastNo(bill.no)
       if (choice.print && isDesktop) print(bill.no)
       setSent({})
@@ -424,7 +428,15 @@ export function Billing({ items, nextNo, online, focusSignal, horeca, settings, 
               <span className="num ml-auto text-[44px] leading-none font-extrabold tracking-[-0.04em]">{inr(totals.total)}</span>
             </div>
 
-            <div className="mt-4"><PayBox value={pay} onChange={setPay} total={totals.total} customer={customer} /></div>
+            {has('online') && !editing && (
+              <div className="mt-4 flex items-center gap-2">
+                <span className="text-[13px] font-semibold text-muted-foreground">Order from</span>
+                <Segmented options={['Counter', 'Zomato', 'Swiggy'] as const} value={channel} onChange={setChannel} className="ml-auto" />
+              </div>
+            )}
+            {channel === 'Counter'
+              ? <div className="mt-4"><PayBox value={pay} onChange={setPay} total={totals.total} customer={customer} /></div>
+              : <p className="mt-3 rounded-xl bg-warning-soft px-3 py-2 text-sm text-warning">{channel} pays later. The bill goes to Dues under “{channel}”; press Receive there when the payout comes.</p>}
             {!pay.split && pay.mode === 'UPI' && lines.length > 0 && settings.upi_id && (
               <div className="mt-2 flex items-center gap-3 rounded-2xl bg-primary-soft p-3 text-[13px] font-medium text-primary-soft-foreground">
                 <QrCode className="size-7 shrink-0" aria-hidden /> UPI QR with {inr(totals.total)} prints on the bill.

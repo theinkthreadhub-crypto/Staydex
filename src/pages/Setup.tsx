@@ -39,10 +39,9 @@ export function Setup({ onDone }: { onDone: (v: SetupValues) => Promise<void> })
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center p-6">
+    <div className="flex min-h-[calc(100vh-48px)] items-center justify-center p-6">
       <Card className="animate-pop w-full max-w-[560px] p-8">
-        <img src="/horeca-icon.png" alt="HoReCa One" className="size-14 rounded-2xl shadow-[0_10px_24px_-10px_rgba(0,0,0,.5)]" />
-        <h1 className="mt-6 text-[32px] leading-tight font-extrabold tracking-[-0.035em]">Welcome to HoReCa One</h1>
+        <h1 className="text-[32px] leading-tight font-extrabold tracking-[-0.035em]">Welcome to HoReCa One</h1>
         <p className="mt-2 text-[15px] text-muted-foreground">Set up your business once. You can change details later in Settings.</p>
 
         <form onSubmit={submit} className="mt-7 flex flex-col gap-4">

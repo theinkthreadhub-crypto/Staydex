@@ -60,7 +60,7 @@ Style name to give an AI or a designer: **"Apple / iOS-inspired soft UI: bento c
 
 Accents: `--c-blue` #007aff · `--c-green` #34c759 · `--c-orange` #ff9500 · `--c-pink` #ff2d55 ·
 `--c-purple` #af52de · `--c-teal` #30b0c7 · `--c-indigo` #5856d6 (dark: #0a84ff #30d158 #ff9f0a #ff375f #bf5af2 #40c8e0 #5e5ce6).
-Logo: the HoReCa One icon (`public/horeca-icon.png`, orange and white mark on near-black), 36 px in the top bar, 56 px on Login/Setup, radius as the icon tile. Product name in the UI: **HoReCa One**.
+Branding: the **client’s business name** sits top-left (with its first letter in the gradient tile). Our brand appears only as small grey footer text on every screen: `HoReCa One · v<version>`. No HoReCa logo inside the app (the logo is only the desktop/taskbar icon).
 
 ### Type — Plus Jakarta Sans (variable), fallback system-ui, letter-spacing −0.011em, tabular numbers
 
@@ -130,8 +130,9 @@ entrance "pop" 260 ms fade + 6 px rise, cards stagger 40 ms · toast 220 ms · b
 ## 5. Module map (how every product is organised)
 
 Top tabs, in this order (hide what an edition or role does not have):
-**Overview · Tables · Rooms · Counter · KOT · Bookings · Reports · Settings · More ▾ (Menu, Customers,
-Income & expenses, Staff & salary)**.
+**Overview · Tables · Rooms · Counter · KOT · Bookings · Reports · Settings · More ▾ (Menu, Stock & purchase,
+Customers, Income & expenses, Staff & salary, Outlets)**. A tab is hidden when the client's plan (feature key) or the
+user's role does not include it.
 
 | Module | Must have |
 | --- | --- |
@@ -149,7 +150,10 @@ Income & expenses, Staff & salary)**.
 | Income & expenses | 4 stats, entries list, Expense \| Income form |
 | Staff & salary | Attendance, salary sheet, staff list, advance |
 | Menu | Table with Before GST / GST / Customer pays; form with GST included \| GST extra |
-| Settings | Printing · WhatsApp · Backup · Bulk upload · QR ordering · Users & roles (permission matrix) · Business · Bill number & year |
+| Stock & purchase | Stock (materials, wastage, correct) · Purchase (supplier bill → stock up, unpaid → supplier due) · Suppliers (pay) · Recipes (one plate uses …; every bill uses up stock) · Stock log |
+| Outlets | This outlet + other outlets read from their backup files; totals across outlets |
+| Token TV | Separate window: Preparing \| Ready, huge numbers, dark; tokens marked Ready/Served on the KOT page |
+| Settings | Printing · WhatsApp · Backup · Bulk upload · QR ordering · Users & roles (permission matrix) · Business (+ business type) · Bill number & year · Plan & features (install ID, feature key) · Updates |
 
 ---
 

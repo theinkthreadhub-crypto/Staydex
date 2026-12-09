@@ -3,6 +3,8 @@ pub mod biz;
 pub mod db;
 pub mod horeca;
 pub mod importer;
+pub mod licence;
+pub mod ops;
 pub mod lan;
 pub mod print;
 pub mod reports;
@@ -60,6 +62,11 @@ fn get_settings(db: State<Db>) -> Res<HashMap<String, String>> {
 #[tauri::command]
 fn save_settings(db: State<Db>, values: HashMap<String, String>) -> Res<()> {
     let mut c = lock(&db)?;
+    auth::can(&c, "settings")?;
+    // keys only special commands may change: plan, install id, business type, permissions, counters
+    if let Some(k) = values.keys().find(|k| ["feature_key", "feature_mask", "install_id", "edition", "outlet_links"].contains(&k.as_str()) || k.starts_with("perm_") || k.starts_with("bill_seq")) {
+        return Err(format!("{k} cannot be changed here"));
+    }
     db::save_settings(&mut c, values)
 }
 
@@ -454,6 +461,182 @@ fn set_role_perms(db: State<Db>, role: String, perms: Vec<String>) -> Res<()> {
     auth::set_perms(&c, &role, &perms)
 }
 
+
+// ---------------------------------------------------------------- plan, business type, inventory, tokens, outlets, updates
+
+#[tauri::command]
+fn licence_info(db: State<Db>) -> Res<licence::LicenceInfo> {
+    let c = lock(&db)?;
+    licence::info(&c)
+}
+
+#[tauri::command]
+fn apply_feature_key(db: State<Db>, key: String) -> Res<licence::LicenceInfo> {
+    require_owner()?;
+    let c = lock(&db)?;
+    licence::apply(&c, &key)
+}
+
+#[tauri::command]
+fn set_edition(db: State<Db>, edition: String) -> Res<()> {
+    require_owner()?;
+    let mut c = lock(&db)?;
+    ops::set_edition(&mut c, &edition)
+}
+
+#[tauri::command]
+fn list_materials(db: State<Db>) -> Res<Vec<ops::Material>> {
+    let c = lock(&db)?;
+    ops::list_materials(&c)
+}
+
+#[tauri::command]
+fn save_material(db: State<Db>, m: ops::Material) -> Res<ops::Material> {
+    let c = lock(&db)?;
+    auth::can(&c, "menu")?;
+    ops::save_material(&c, m)
+}
+
+#[tauri::command]
+fn delete_material(db: State<Db>, id: i64) -> Res<()> {
+    let c = lock(&db)?;
+    auth::can(&c, "menu")?;
+    ops::delete_material(&c, id)
+}
+
+#[tauri::command]
+fn adjust_stock(db: State<Db>, id: i64, qty: f64, kind: String, note: String) -> Res<()> {
+    let mut c = lock(&db)?;
+    auth::can(&c, "menu")?;
+    ops::adjust_stock(&mut c, id, qty, &kind, &note)
+}
+
+#[tauri::command]
+fn list_moves(db: State<Db>, from: String, to: String) -> Res<Vec<ops::Move>> {
+    let c = lock(&db)?;
+    ops::list_moves(&c, &from, &to)
+}
+
+#[tauri::command]
+fn get_recipe(db: State<Db>, item_id: i64) -> Res<Vec<ops::RecipeRow>> {
+    let c = lock(&db)?;
+    ops::get_recipe(&c, item_id)
+}
+
+#[tauri::command]
+fn recipe_items(db: State<Db>) -> Res<Vec<i64>> {
+    let c = lock(&db)?;
+    ops::recipe_items(&c)
+}
+
+#[tauri::command]
+fn save_recipe(db: State<Db>, item_id: i64, rows: Vec<ops::RecipeRow>) -> Res<()> {
+    let mut c = lock(&db)?;
+    auth::can(&c, "menu")?;
+    ops::save_recipe(&mut c, item_id, rows)
+}
+
+#[tauri::command]
+fn list_suppliers(db: State<Db>) -> Res<Vec<ops::Supplier>> {
+    let c = lock(&db)?;
+    ops::list_suppliers(&c)
+}
+
+#[tauri::command]
+fn save_supplier(db: State<Db>, s: ops::Supplier) -> Res<i64> {
+    let c = lock(&db)?;
+    auth::can(&c, "menu")?;
+    ops::save_supplier(&c, s)
+}
+
+#[tauri::command]
+fn pay_supplier(db: State<Db>, id: i64, amount: i64, mode: String, note: String) -> Res<()> {
+    let mut c = lock(&db)?;
+    ops::pay_supplier(&mut c, id, amount, &mode, &note)
+}
+
+#[tauri::command]
+fn save_purchase(db: State<Db>, p: ops::PurchaseInput) -> Res<i64> {
+    let mut c = lock(&db)?;
+    ops::save_purchase(&mut c, p)
+}
+
+#[tauri::command]
+fn list_purchases(db: State<Db>, from: String, to: String) -> Res<Vec<ops::PurchaseRow>> {
+    let c = lock(&db)?;
+    ops::list_purchases(&c, &from, &to)
+}
+
+#[tauri::command]
+fn cancel_purchase(db: State<Db>, id: i64) -> Res<()> {
+    let mut c = lock(&db)?;
+    ops::cancel_purchase(&mut c, id)
+}
+
+#[tauri::command]
+fn list_tokens(db: State<Db>) -> Res<Vec<ops::Token>> {
+    let c = lock(&db)?;
+    ops::list_tokens(&c)
+}
+
+#[tauri::command]
+fn set_token(db: State<Db>, no: i64, status: String) -> Res<()> {
+    let c = lock(&db)?;
+    ops::set_token(&c, no, &status)
+}
+
+/// Opens the token display in its own window (drag it to the TV screen and press F11).
+#[tauri::command]
+fn open_token_tv(app: tauri::AppHandle) -> Res<()> {
+    if let Some(w) = app.get_webview_window("tokens") {
+        let _ = w.set_focus();
+        return Ok(());
+    }
+    tauri::WebviewWindowBuilder::new(&app, "tokens", tauri::WebviewUrl::App("index.html#tokens".into()))
+        .title("Token display")
+        .inner_size(1280.0, 720.0)
+        .build()
+        .map_err(db::e)?;
+    Ok(())
+}
+
+#[tauri::command]
+fn outlet_links(db: State<Db>) -> Res<Vec<ops::OutletLink>> {
+    let c = lock(&db)?;
+    ops::outlet_links(&c)
+}
+
+#[tauri::command]
+fn set_outlet_links(db: State<Db>, links: Vec<ops::OutletLink>) -> Res<()> {
+    require_owner()?;
+    let c = lock(&db)?;
+    ops::set_outlet_links(&c, &links)
+}
+
+#[tauri::command]
+fn outlets(db: State<Db>, from: String, to: String) -> Res<Vec<ops::OutletSummary>> {
+    let c = lock(&db)?;
+    auth::can(&c, "reports")?;
+    ops::outlets(&c, &from, &to)
+}
+
+#[tauri::command]
+async fn check_update(app: tauri::AppHandle) -> Res<ops::UpdateInfo> {
+    let v = app.package_info().version.to_string();
+    tauri::async_runtime::spawn_blocking(move || ops::check_update(&v)).await.map_err(db::e)?
+}
+
+/// Downloads the new installer, starts it (it installs over this version, data stays) and closes the app.
+#[tauri::command]
+async fn install_update(app: tauri::AppHandle, url: String) -> Res<()> {
+    require_owner()?;
+    let dir = std::env::temp_dir().join("HoReCa One");
+    let path = tauri::async_runtime::spawn_blocking(move || ops::download_update(&url, &dir)).await.map_err(db::e)??;
+    std::process::Command::new(&path).args(["/P", "/R"]).spawn().map_err(db::e)?;
+    app.exit(0);
+    Ok(())
+}
+
 // ---------------------------------------------------------------- WhatsApp
 
 #[tauri::command]
@@ -464,6 +647,7 @@ fn wa_status(wa: State<Wa>) -> wa::WaStatus {
 #[tauri::command]
 fn wa_start(db: State<Db>, wa: State<Wa>) -> Res<wa::WaStatus> {
     let mut c = lock(&db)?;
+    licence::need(&c, "whatsapp")?;
     db::save_settings(&mut c, [("wa_enabled".to_string(), "1".to_string())].into())?;
     wa.0.start();
     Ok(wa.0.status())
@@ -968,7 +1152,7 @@ pub fn run() {
             list_tables, add_table, open_table, get_order, add_order_item, set_line_qty, set_order_customer, send_kot,
             bill_order, cancel_order, list_qr_requests, accept_qr_request, reject_qr_request, lan_info,
             list_rooms, check_in, room_service_order, check_out, set_room_status,
-            run_report, day_book, send_day_book, bill_register, export_csv, save_download, fy_sessions, cancel_bill, edit_bill, bill_history, list_kots, report_bills, permissions, set_role_perms,
+            run_report, day_book, send_day_book, bill_register, export_csv, save_download, fy_sessions, licence_info, apply_feature_key, set_edition, list_materials, save_material, delete_material, adjust_stock, list_moves, get_recipe, recipe_items, save_recipe, list_suppliers, save_supplier, pay_supplier, save_purchase, list_purchases, cancel_purchase, list_tokens, set_token, open_token_tv, outlet_links, set_outlet_links, outlets, check_update, install_update, cancel_bill, edit_bill, bill_history, list_kots, report_bills, permissions, set_role_perms,
             wa_status, wa_start, wa_stop, wa_logout, wa_recent, wa_retry, wa_test, wa_send_text,
             list_printers, print_bill, print_kot, print_order, latest_kot_no, counter_kot, print_test, print_preview, bill_detail,
             list_customers, find_customer, save_customer, customer_bills, list_dues, receive_due,

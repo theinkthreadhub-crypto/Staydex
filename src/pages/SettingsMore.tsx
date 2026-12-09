@@ -1,9 +1,11 @@
 import { Download, FileSpreadsheet, FolderOpen, HardDrive, History, Printer, RefreshCw, ScanSearch, Upload } from 'lucide-react'
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { Badge, Button, Card, Input, Segmented } from '../components/ui'
-import { api, pickFile, v2, v3, type BackupInfo, type Edition, type ImportResult, type Printer as PrinterT, type Settings as S } from '../lib/api'
+import { api, pickFile, v2, v3, type BackupInfo, type Edition, type ImportResult, type Printer as PrinterT, type LicenceInfo, type Settings as S, type UpdateInfo } from '../lib/api'
 import { cn } from '../lib/utils'
 import { Field } from './Setup'
+import { loadFeatures } from '../lib/perms'
+import { APP_VERSION } from '../version'
 
 export function Toggle({ checked, onChange, label, hint }: { checked: boolean; onChange: (v: boolean) => void; label: string; hint?: string }) {
   return (
@@ -51,11 +53,11 @@ function PrinterPick({ label, printers, value, onChange, allowSame }: { label: s
 }
 
 export function Printing({ settings, role, notify, onSaved }: { settings: S; role: string; notify: (m: string) => void; onSaved: () => void }) {
-  const keys = ['print_bill_printer', 'print_bill_width', 'print_bill_copies', 'print_bill_format', 'print_kot_printer', 'print_kot_width', 'print_kot_copies', 'print_kot_big', 'print_auto_bill', 'print_auto_kot', 'print_cut', 'print_drawer', 'print_gst_breakup', 'print_show_cashier', 'print_upi_qr', 'upi_id', 'print_header', 'print_footer'] as const
+  const keys = ['print_bill_printer', 'print_bill_width', 'print_bill_copies', 'print_bill_format', 'print_kot_printer', 'print_kot_width', 'print_kot_copies', 'print_kot_big', 'print_auto_bill', 'print_auto_kot', 'print_cut', 'print_drawer', 'print_gst_breakup', 'print_show_cashier', 'print_upi_qr', 'upi_id', 'print_header', 'print_footer', 'token_on'] as const
   type K = (typeof keys)[number]
   const defaults: Record<K, string> = {
     print_bill_printer: '', print_bill_width: '80', print_bill_copies: '1', print_bill_format: 'thermal', print_kot_printer: '', print_kot_width: '80', print_kot_copies: '1', print_kot_big: '1',
-    print_auto_bill: '0', print_auto_kot: '0', print_cut: '1', print_drawer: '0', print_gst_breakup: '1', print_show_cashier: '1', print_upi_qr: '0', upi_id: '', print_header: '', print_footer: 'Thank you! Please visit again.',
+    print_auto_bill: '0', print_auto_kot: '0', print_cut: '1', print_drawer: '0', print_gst_breakup: '1', print_show_cashier: '1', print_upi_qr: '0', upi_id: '', print_header: '', print_footer: 'Thank you! Please visit again.', token_on: '0',
   }
   const [f, setF] = useState<Record<K, string>>(() => Object.fromEntries(keys.map((k) => [k, settings[k] ?? defaults[k]])) as Record<K, string>)
   const [printers, setPrinters] = useState<PrinterT[]>([])
@@ -151,6 +153,7 @@ export function Printing({ settings, role, notify, onSaved }: { settings: S; rol
           <div className="grid gap-x-6 sm:grid-cols-2">
             <Toggle checked={on('print_auto_bill')} onChange={(v) => set('print_auto_bill', v ? '1' : '0')} label="Print bill automatically" hint="Right after the bill is saved" />
             <Toggle checked={on('print_auto_kot')} onChange={(v) => set('print_auto_kot', v ? '1' : '0')} label="Print KOT automatically" hint="When a KOT is sent or a QR order accepted" />
+            <Toggle checked={on('token_on')} onChange={(v) => set('token_on', v ? '1' : '0')} label="Token number on counter bills" hint="Printed big on the bill; shows on the token TV (KOT page)" />
             <Toggle checked={on('print_kot_big')} onChange={(v) => set('print_kot_big', v ? '1' : '0')} label="Large text on KOT" hint="Easier to read in the kitchen" />
             <Toggle checked={on('print_gst_breakup')} onChange={(v) => set('print_gst_breakup', v ? '1' : '0')} label="CGST / SGST break-up" hint="Rate-wise tax lines on the bill" />
             <Toggle checked={on('print_cut')} onChange={(v) => set('print_cut', v ? '1' : '0')} label="Cut paper after printing" hint="For printers with an auto-cutter" />
@@ -382,5 +385,80 @@ export function BillNumbering({ settings, role, notify, onSaved }: { settings: S
         ))}
       </Card>
     </div>
+  )
+}
+
+// ================================================================ plan & features, updates
+
+/** Which features this client's plan has. The vendor (HoReCa One) gives a feature key for this PC's install ID. */
+export function PlanFeatures({ role, notify }: { role: string; notify: (m: string) => void }) {
+  const [info, setInfo] = useState<LicenceInfo | null>(null)
+  const [key, setKey] = useState('')
+  useEffect(() => { v3.licenceInfo().then(setInfo).catch((e) => notify(String(e))) }, [notify])
+  const apply = async () => {
+    try {
+      const i = await v3.applyFeatureKey(key)
+      setInfo(i)
+      setKey('')
+      await loadFeatures()
+      notify('Feature key applied')
+    } catch (err) {
+      notify(String(err))
+    }
+  }
+  if (!info) return null
+  return (
+    <div className="flex flex-wrap items-start gap-5">
+      <Card className="flex min-w-0 flex-[1_1_380px] flex-col gap-2 p-6">
+        <h2 className="text-lg font-extrabold">Features in your plan</h2>
+        {info.features.map(([k, label, on]) => (
+          <div key={k} className="flex items-center gap-3 border-t py-2.5 text-sm first-of-type:border-0">
+            <span className="font-medium">{label}</span>
+            <Badge tone={on ? 'success' : 'neutral'} className="ml-auto">{on ? 'On' : 'Off'}</Badge>
+          </div>
+        ))}
+        {!info.key_applied && <p className="mt-1 text-xs text-muted-foreground">All features are on until a feature key is applied.</p>}
+      </Card>
+      <Card className="flex min-w-0 flex-[1_1_340px] flex-col gap-3 p-6">
+        <h2 className="text-lg font-extrabold">Feature key</h2>
+        <p className="text-sm">Install ID of this PC: <b className="num select-all">{info.install_id}</b></p>
+        <p className="text-xs text-muted-foreground">Send this Install ID to HoReCa One support. They send a feature key for this PC only.</p>
+        <Field label="Feature key"><Input value={key} onChange={(e) => setKey(e.target.value)} placeholder="SETU-…" /></Field>
+        <Button disabled={role !== 'owner' || key.trim().length < 20} onClick={apply}>Apply key</Button>
+        {role !== 'owner' && <p className="text-xs text-muted-foreground">Only the owner can apply a key.</p>}
+      </Card>
+    </div>
+  )
+}
+
+/** Checks for a new version and installs it over this one. Bills, menu and settings stay. */
+export function Updates({ role, notify }: { role: string; notify: (m: string) => void }) {
+  const [u, setU] = useState<UpdateInfo | null>(null)
+  const [busy, setBusy] = useState(false)
+  const check = async () => {
+    setBusy(true)
+    try { setU(await v3.checkUpdate()) } catch (err) { notify(String(err)) } finally { setBusy(false) }
+  }
+  useEffect(() => { check() }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  const install = async () => {
+    if (!u?.url) return
+    setBusy(true)
+    notify('Downloading the update… the app will close and restart by itself.')
+    try { await v3.installUpdate(u.url) } catch (err) { notify(String(err)); setBusy(false) }
+  }
+  return (
+    <Card className="flex max-w-[560px] flex-col gap-3 p-6">
+      <h2 className="text-lg font-extrabold">Software update</h2>
+      <p className="text-sm">This PC: <b>HoReCa One v{APP_VERSION}</b></p>
+      {u && (u.available
+        ? <p className="rounded-xl bg-primary-soft px-3 py-2 text-sm text-primary-soft-foreground">New version <b>v{u.latest}</b> is ready.</p>
+        : <p className="rounded-xl bg-success-soft px-3 py-2 text-sm text-success">You have the latest version.</p>)}
+      {u?.available && u.notes && <pre className="max-h-40 overflow-y-auto rounded-xl bg-muted p-3 text-xs whitespace-pre-wrap">{u.notes}</pre>}
+      <div className="flex gap-2">
+        <Button variant="secondary" disabled={busy} onClick={check}>Check again</Button>
+        {u?.available && <Button className="flex-1" disabled={busy || role !== 'owner'} onClick={install}>Install v{u.latest}</Button>}
+      </div>
+      <p className="text-xs text-muted-foreground">The new version installs over this one. Nothing to uninstall; bills, menu, customers and settings stay. Take a backup first if you like.</p>
+    </Card>
   )
 }

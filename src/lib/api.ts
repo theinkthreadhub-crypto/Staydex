@@ -3,7 +3,7 @@
 import { invoke } from '@tauri-apps/api/core'
 import { catalog, type Item, type PaymentMode } from '../data/sample'
 
-export type BillSummary = { no: string; customer: string; mode: PaymentMode; total: number; created_at: string; synced: boolean }
+export type BillSummary = { no: string; customer: string; mode: PaymentMode; total: number; created_at: string; synced: boolean; token?: number }
 export type Stats = {
   today_sales: number
   today_bills: number
@@ -221,7 +221,7 @@ export type BackupInfo = { default_dir: string; extra_dir: string; drives: strin
 export type DayBook3 = DayBook & { income: number; expense: number; income_by: [string, number, number][]; expense_by: [string, number, number][]; cash_in_hand: number; net: number; reservations: number }
 
 export const v3 = {
-  saveBill: (bill: NewBill & { split: Pay[]; whatsapp?: boolean }): Promise<BillSummary> => (isDesktop ? invoke('save_bill', { bill }) : api.saveBill(bill)),
+  saveBill: (bill: NewBill & { split: Pay[]; whatsapp?: boolean; channel?: string }): Promise<BillSummary> => (isDesktop ? invoke('save_bill', { bill }) : api.saveBill(bill)),
   billOrder: (input: { order_id: number; mode: PaymentMode; discount: number; customer: string; phone: string; split: Pay[]; whatsapp?: boolean }): Promise<BillSummary> => call('bill_order', { input }),
   checkOut: (input: { stay_id: number; nights: number; mode: PaymentMode; discount: number; split: Pay[] }): Promise<BillSummary> => call('check_out', { input }),
 
@@ -241,6 +241,31 @@ export const v3 = {
   reportBills: (q: { level: string; dim: string; from: string; to: string; mode?: string; source?: string }, key: string): Promise<BillRow[]> => call('report_bills', { q, key }),
   listKots: (from: string, to: string): Promise<[number, string, string, string, number, string][]> => call('list_kots', { from, to }),
   setRolePerms: (role: string, perms: string[]): Promise<void> => call('set_role_perms', { role, perms }),
+  licenceInfo: (): Promise<LicenceInfo> => call('licence_info'),
+  applyFeatureKey: (key: string): Promise<LicenceInfo> => call('apply_feature_key', { key }),
+  setEdition: (edition: Edition): Promise<void> => call('set_edition', { edition }),
+  listMaterials: (): Promise<Material[]> => call('list_materials'),
+  saveMaterial: (m: Material): Promise<Material> => call('save_material', { m }),
+  deleteMaterial: (id: number): Promise<void> => call('delete_material', { id }),
+  adjustStock: (id: number, qty: number, kind: 'wastage' | 'adjust', note: string): Promise<void> => call('adjust_stock', { id, qty, kind, note }),
+  listMoves: (from: string, to: string): Promise<StockMove[]> => call('list_moves', { from, to }),
+  getRecipe: (itemId: number): Promise<RecipeRow[]> => call('get_recipe', { itemId }),
+  recipeItems: (): Promise<number[]> => call('recipe_items'),
+  saveRecipe: (itemId: number, rows: RecipeRow[]): Promise<void> => call('save_recipe', { itemId, rows }),
+  listSuppliers: (): Promise<Supplier[]> => call('list_suppliers'),
+  saveSupplier: (s: Supplier): Promise<number> => call('save_supplier', { s }),
+  paySupplier: (id: number, amount: number, mode: string, note: string): Promise<void> => call('pay_supplier', { id, amount, mode, note }),
+  savePurchase: (p: PurchaseInput): Promise<number> => call('save_purchase', { p }),
+  listPurchases: (from: string, to: string): Promise<PurchaseRow[]> => call('list_purchases', { from, to }),
+  cancelPurchase: (id: number): Promise<void> => call('cancel_purchase', { id }),
+  listTokens: (): Promise<Token[]> => call('list_tokens'),
+  setToken: (no: number, status: 'preparing' | 'ready' | 'served'): Promise<void> => call('set_token', { no, status }),
+  openTokenTv: (): Promise<void> => call('open_token_tv'),
+  outletLinks: (): Promise<OutletLink[]> => call('outlet_links'),
+  setOutletLinks: (links: OutletLink[]): Promise<void> => call('set_outlet_links', { links }),
+  outlets: (from: string, to: string): Promise<OutletSummary[]> => call('outlets', { from, to }),
+  checkUpdate: (): Promise<UpdateInfo> => call('check_update'),
+  installUpdate: (url: string): Promise<void> => call('install_update', { url }),
 
   listCustomers: (search: string, limit = 100, offset = 0): Promise<Customer[]> => call('list_customers', { search, limit, offset }),
   findCustomer: (phone: string): Promise<Customer | null> => (isDesktop ? invoke('find_customer', { phone }) : delay(null)),
@@ -282,3 +307,15 @@ export async function pickFile(opts: { directory?: boolean; filters?: { name: st
   if (!isDesktop) throw new Error('Available in the Setu desktop app')
   return invoke<string | null>('pick_path', { directory: opts.directory ?? false, title: opts.title ?? 'Choose', filters: opts.filters ?? [] })
 }
+
+export type LicenceInfo = { install_id: string; features: [string, string, boolean][]; key_applied: boolean }
+export type Material = { id: number; name: string; unit: string; stock: number; min_stock: number; cost: number }
+export type StockMove = { at: string; name: string; unit: string; qty: number; kind: string; reference: string; note: string; user: string }
+export type RecipeRow = { material_id: number; qty: number; name?: string; unit?: string }
+export type Supplier = { id: number; name: string; phone: string; gstin: string; address: string; due: number; purchases: number }
+export type PurchaseInput = { supplier_id: number; invoice_no: string; day: string; lines: { kind: 'material' | 'item'; id: number; qty: number; rate: number; gst: number }[]; paid: number; mode: string; note: string }
+export type PurchaseRow = { id: number; day: string; supplier: string; invoice_no: string; items: string; gst: number; total: number; paid: number; cancelled: boolean }
+export type Token = { no: number; bill_no: string; status: 'preparing' | 'ready' | 'served'; at: string }
+export type OutletLink = { name: string; path: string }
+export type OutletSummary = { name: string; path: string; this_pc: boolean; bills: number; sales: number; gst: number; due: number; last_bill: string; error: string }
+export type UpdateInfo = { current: string; latest: string; available: boolean; url: string; notes: string }

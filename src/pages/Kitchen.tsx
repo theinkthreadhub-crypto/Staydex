@@ -1,8 +1,9 @@
-import { ChefHat, Printer, RefreshCw } from 'lucide-react'
+import { ChefHat, Monitor, Printer, RefreshCw } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import { PRESETS } from '../components/DateRange'
 import { Button, Card, Input } from '../components/ui'
-import { v3 } from '../lib/api'
+import { v3, type Token } from '../lib/api'
+import { useFeatures } from '../lib/perms'
 import { cn } from '../lib/utils'
 
 type Kot = [number, string, string, string, number, string]
@@ -12,9 +13,12 @@ export function Kitchen({ notify }: { notify: (m: string) => void }) {
   const [kots, setKots] = useState<Kot[]>([])
   const [q, setQ] = useState('')
   const [day, setDay] = useState<'Today' | 'Yesterday'>('Today')
+  const [tokens, setTokens] = useState<Token[]>([])
+  const has = useFeatures()
   const load = useCallback(() => {
     const r = PRESETS[day === 'Today' ? 0 : 1].get()
     v3.listKots(r.from, r.to).then(setKots).catch((e) => notify(String(e)))
+    v3.listTokens().then(setTokens).catch(() => {})
   }, [day, notify])
   useEffect(() => {
     load()
@@ -41,6 +45,21 @@ export function Kitchen({ notify }: { notify: (m: string) => void }) {
           <Button variant="secondary" size="icon" aria-label="Refresh" onClick={load}><RefreshCw className="size-4" /></Button>
         </div>
       </div>
+      {has('tokens') && (
+        <Card className="flex flex-wrap items-center gap-3 p-4">
+          <span className="text-[15px] font-extrabold">Tokens</span>
+          {!tokens.length && <span className="text-sm text-muted-foreground">No open tokens. Turn on tokens in Settings → Printing to give every counter bill a token.</span>}
+          {tokens.map((t) => (
+            <div key={t.no} className="flex items-center gap-1 rounded-full bg-muted py-1 pr-1 pl-3">
+              <b className={cn('num text-lg', t.status === 'ready' ? 'text-success' : 'text-warning')}>{t.no}</b>
+              {t.status === 'preparing'
+                ? <Button size="sm" className="h-8" onClick={() => v3.setToken(t.no, 'ready').then(load)}>Ready</Button>
+                : <Button size="sm" variant="secondary" className="h-8" onClick={() => v3.setToken(t.no, 'served').then(load)}>Served</Button>}
+            </div>
+          ))}
+          <Button variant="secondary" size="sm" className="ml-auto" onClick={() => v3.openTokenTv().catch((e) => notify(String(e)))}><Monitor className="size-4" aria-hidden /> Open token TV</Button>
+        </Card>
+      )}
       {!shown.length && (
         <Card className="flex flex-col items-center gap-2 p-12 text-center">
           <ChefHat className="size-10 text-muted-foreground" aria-hidden />
