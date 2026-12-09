@@ -345,9 +345,9 @@ fn send_day_book(db: State<Db>, from: String, to: String) -> Res<String> {
 }
 
 #[tauri::command]
-fn bill_register(db: State<Db>, from: String, to: String, search: String, limit: i64, offset: i64) -> Res<Vec<reports::BillListRow>> {
+fn bill_register(db: State<Db>, from: String, to: String, search: String, mode: Option<String>, source: Option<String>, limit: i64, offset: i64) -> Res<Vec<reports::BillListRow>> {
     let c = lock(&db)?;
-    reports::bill_register(&c, &from, &to, &search, limit, offset)
+    reports::bill_register(&c, &from, &to, &search, mode.as_deref().unwrap_or(""), source.as_deref().unwrap_or(""), limit, offset)
 }
 
 /// Saves a CSV report to Downloads\Setu and returns the full path. Excel opens CSV files directly.

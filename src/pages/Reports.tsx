@@ -1,18 +1,23 @@
-import { Download, FileText, MessageCircle, Printer, Search, Send } from 'lucide-react'
+import { ChevronRight, Download, FileText, MessageCircle, Printer, Search, Send } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { Badge, Button, Card, Input, Segmented } from '../components/ui'
+import { Clickable } from '../components/Clickable'
 import { v2, v3, type BillRow, type DayBook3, type Edition, type ReportRow, type Settings } from '../lib/api'
 import { printA4, printBill } from '../lib/print'
 import { hourName, REPORTS, weekdayName, type ReportDef } from '../lib/reportCatalog'
 import { cn, inr } from '../lib/utils'
 
 import { DateRange, PRESETS, type Range } from '../components/DateRange'
+import type { Go, NavOpts } from '../lib/nav'
 
 const TABS = ['Day Book', 'Reports', 'Bill register'] as const
 
-export function Reports({ edition, role, settings, notify }: { edition: Edition; role: string; settings: Settings; notify: (m: string) => void }) {
-  const [tab, setTab] = useState<(typeof TABS)[number]>('Day Book')
-  const [range, setRange] = useState<Range>(PRESETS[0].get())
+export function Reports({ edition, role, settings, notify, initial = {}, go }: { edition: Edition; role: string; settings: Settings; notify: (m: string) => void; initial?: NavOpts; go: Go }) {
+  const [tab, setTab] = useState<(typeof TABS)[number]>(TABS.find((t) => t === initial.tab) ?? 'Day Book')
+  const [range, setRange] = useState<Range>(initial.range ?? PRESETS[0].get())
+  const [filter, setFilter] = useState<NavOpts>(initial)
+  /** Jump inside Reports (another tab, same dates) or to another page. */
+  const open = (t: (typeof TABS)[number], f: NavOpts = {}) => { setFilter(f); setTab(t) }
   const catalog = useMemo(() => REPORTS.filter((r) => (edition === 'hotel' ? true : edition === 'restaurant' ? !r.hotelOnly : !r.hotelOnly && !r.horecaOnly)), [edition])
 
   return (
@@ -25,14 +30,16 @@ export function Reports({ edition, role, settings, notify }: { edition: Edition;
         <Segmented options={TABS} value={tab} onChange={setTab} className="ml-auto min-w-[360px]" />
       </header>
       <DateRange value={range} onChange={setRange} />
-      {tab === 'Day Book' && <DayBookView range={range} role={role} notify={notify} />}
-      {tab === 'Reports' && <ReportView range={range} catalog={catalog} role={role} notify={notify} />}
-      {tab === 'Bill register' && <BillRegister range={range} settings={settings} notify={notify} />}
+      {tab === 'Day Book' && <DayBookView range={range} role={role} notify={notify} open={open} go={(p, o) => go(p, { range, ...o })} />}
+      {tab === 'Reports' && <ReportView key={filter.report} range={range} catalog={catalog} role={role} notify={notify} initial={filter.report} />}
+      {tab === 'Bill register' && <BillRegister key={`${filter.search}|${filter.mode}|${filter.source}`} range={range} settings={settings} notify={notify} initial={filter} />}
     </div>
   )
 }
 
-function DayBookView({ range, role, notify }: { range: Range; role: string; notify: (m: string) => void }) {
+type Open = (t: (typeof TABS)[number], f?: NavOpts) => void
+
+function DayBookView({ range, role, notify, open, go }: { range: Range; role: string; notify: (m: string) => void; open: Open; go: Go }) {
   const [d, setD] = useState<DayBook3 | null>(null)
   useEffect(() => { v3.dayBook(range.from, range.to).then(setD).catch((e) => notify(String(e))) }, [range, notify])
   if (!d) return null
@@ -44,18 +51,23 @@ function DayBookView({ range, role, notify }: { range: Range; role: string; noti
       notify(String(err))
     }
   }
-  const stat = (label: string, value: string, sub?: string) => (
-    <Card className="p-5">
-      <p className="text-[13px] font-semibold text-muted-foreground">{label}</p>
+  const stat = (label: string, value: string, sub: string, onClick: () => void) => (
+    <Clickable onClick={onClick} className="p-5">
+      <p className="flex items-center text-[13px] font-semibold text-muted-foreground">{label}<ChevronRight className="ml-auto size-4 opacity-40" aria-hidden /></p>
       <p className="num mt-1 text-[26px] font-extrabold tracking-tight">{value}</p>
-      {sub && <p className="text-xs text-muted-foreground">{sub}</p>}
-    </Card>
+      <p className="text-xs text-muted-foreground">{sub}</p>
+    </Clickable>
   )
-  const list = (title: string, rows: [string, number, number][], fmt: (r: [string, number, number]) => [string, string]) => (
+  const list = (title: string, rows: [string, number, number][], fmt: (r: [string, number, number]) => [string, string], onTitle: () => void, onRow?: (key: string) => void) => (
     <Card className="p-5">
-      <h3 className="mb-3 text-[15px] font-bold">{title}</h3>
+      <button onClick={onTitle} className="mb-3 flex w-full cursor-pointer items-center text-left text-[15px] font-bold hover:text-primary">{title}<ChevronRight className="ml-auto size-4 opacity-40" aria-hidden /></button>
       {rows.length === 0 && <p className="text-sm text-muted-foreground">Nothing in this period</p>}
-      {rows.map((r) => { const [a, b] = fmt(r); return <div key={r[0]} className="flex border-t py-2 text-sm first:border-0"><span>{a}</span><b className="num ml-auto">{b}</b></div> })}
+      {rows.map((r) => {
+        const [a, b] = fmt(r)
+        return onRow
+          ? <button key={r[0]} onClick={() => onRow(r[0])} className="flex w-full cursor-pointer border-t py-2 text-left text-sm first:border-0 hover:text-primary"><span>{a}</span><b className="num ml-auto">{b}</b></button>
+          : <div key={r[0]} className="flex border-t py-2 text-sm first:border-0"><span>{a}</span><b className="num ml-auto">{b}</b></div>
+      })}
     </Card>
   )
   const where = (s: string) => ({ table: 'Dine-in', room: 'Rooms', counter: 'Counter' })[s] ?? s
@@ -66,21 +78,21 @@ function DayBookView({ range, role, notify }: { range: Range; role: string; noti
         {role !== 'cashier' && <Button className="ml-auto" onClick={send}><Send className="size-4" aria-hidden /> Send to owner on WhatsApp</Button>}
       </div>
       <div className="grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-4">
-        {stat('Sales', inr(d.sales), `${d.bills} bill${d.bills === 1 ? "" : "s"}`)}
-        {stat('Taxable value', inr(d.taxable), `Discount ${inr(d.discount)}`)}
-        {stat('GST', inr(d.gst), 'CGST + SGST')}
-        {stat('Due outstanding', inr(d.credit_outstanding), 'All customers')}
-        {stat('Other income', inr(d.income), 'Party booking, dues received…')}
-        {stat('Expenses', inr(d.expense), 'Incl. salary and advances')}
-        {stat('Cash in hand', inr(d.cash_in_hand), 'Cash sales + cash income − cash expenses')}
-        {stat('Net received', inr(d.net), 'Sales − due given + income − expenses')}
+        {stat('Sales', inr(d.sales), `${d.bills} bill${d.bills === 1 ? "" : "s"} · see all`, () => open('Bill register'))}
+        {stat('Taxable value', inr(d.taxable), `Discount ${inr(d.discount)}`, () => open('Reports', { report: 'Discounts by day' }))}
+        {stat('GST', inr(d.gst), 'CGST + SGST', () => open('Reports', { report: 'GST on items by GST rate' }))}
+        {stat('Due outstanding', inr(d.credit_outstanding), 'All customers · receive dues', () => go('customers', { tab: 'Dues' }))}
+        {stat('Other income', inr(d.income), 'Party booking, dues received…', () => go('accounts', { tab: 'income' }))}
+        {stat('Expenses', inr(d.expense), 'Incl. salary and advances', () => go('accounts', { tab: 'expense' }))}
+        {stat('Cash in hand', inr(d.cash_in_hand), 'Cash sales + cash income − cash expenses', () => open('Bill register', { mode: 'Cash' }))}
+        {stat('Net received', inr(d.net), 'Sales − due given + income − expenses', () => go('accounts'))}
       </div>
       <div className="grid grid-cols-[repeat(auto-fit,minmax(260px,1fr))] gap-4">
-        {list('Payments', d.by_mode, ([m, n, a]) => [`${m === 'Credit' ? 'Due (credit)' : m} · ${n} bill${n === 1 ? "" : "s"}`, inr(a)])}
-        {list('Other income', d.income_by, ([c, n, a]) => [`${c} · ${n}`, inr(a)])}
-        {list('Expenses', d.expense_by, ([c, n, a]) => [`${c} · ${n}`, inr(a)])}
-        {list('Where sold', d.by_source, ([s, n, a]) => [`${where(s)} · ${n} bill${n === 1 ? "" : "s"}`, inr(a)])}
-        {list('Top items', d.top_items, ([name, q, a]) => [`${q} × ${name}`, inr(a)])}
+        {list('Payments', d.by_mode, ([m, n, a]) => [`${m === 'Credit' ? 'Due (credit)' : m} · ${n} bill${n === 1 ? "" : "s"}`, inr(a)], () => open('Reports', { report: 'Sales by payment mode' }), (m) => open('Bill register', { mode: m }))}
+        {list('Other income', d.income_by, ([c, n, a]) => [`${c} · ${n}`, inr(a)], () => go('accounts', { tab: 'income' }), () => go('accounts', { tab: 'income' }))}
+        {list('Expenses', d.expense_by, ([c, n, a]) => [`${c} · ${n}`, inr(a)], () => go('accounts', { tab: 'expense' }), () => go('accounts', { tab: 'expense' }))}
+        {list('Where sold', d.by_source, ([s, n, a]) => [`${where(s)} · ${n} bill${n === 1 ? "" : "s"}`, inr(a)], () => open('Reports', { report: 'Sales by counter / table / room' }), (s) => open('Bill register', { source: s }))}
+        {list('Top items', d.top_items, ([name, q, a]) => [`${q} × ${name}`, inr(a)], () => open('Reports', { report: 'Item sales by item' }))}
         <Card className="p-5">
           <h3 className="mb-3 text-[15px] font-bold">Operations</h3>
           {[
@@ -89,9 +101,11 @@ function DayBookView({ range, role, notify }: { range: Range; role: string; noti
             ['QR orders accepted / rejected', `${d.qr_accepted} / ${d.qr_rejected}`],
             ['Cancelled items / orders', `${d.cancelled_items} / ${d.cancelled_orders}`],
             ['Check-ins / check-outs', `${d.check_ins} / ${d.check_outs}`],
-            ['Tables open now', String(d.open_tables)],
-            ['Bookings (tables & rooms)', String(d.reservations)],
-          ].map(([a, b]) => <div key={a} className="flex border-t py-2 text-sm first:border-0"><span>{a}</span><b className="num ml-auto">{b}</b></div>)}
+            ['Tables open now', String(d.open_tables), () => go('tables')],
+            ['Bookings (tables & rooms)', String(d.reservations), () => go('bookings')],
+          ].map(([a, b, f]) => f
+            ? <button key={a as string} onClick={f as () => void} className="flex w-full cursor-pointer border-t py-2 text-left text-sm hover:text-primary"><span>{a as string}</span><b className="num ml-auto">{b as string}</b></button>
+            : <div key={a as string} className="flex border-t py-2 text-sm first:border-0"><span>{a as string}</span><b className="num ml-auto">{b as string}</b></div>)}
           {(d.cancelled_items > 0 || d.cancelled_orders > 0) && <Badge tone="warning" className="mt-2">Check cancellations</Badge>}
         </Card>
       </div>
@@ -102,8 +116,8 @@ function DayBookView({ range, role, notify }: { range: Range; role: string; noti
 const measureLabel: Record<string, string> = { sales: 'Sales', bills: 'Bills', avg: 'Average bill', discount: 'Discount', gst: 'GST', qty: 'Quantity' }
 const money = new Set(['sales', 'avg', 'discount', 'gst'])
 
-function ReportView({ range, catalog, role, notify }: { range: Range; catalog: ReportDef[]; role: string; notify: (m: string) => void }) {
-  const [sel, setSel] = useState<ReportDef>(catalog[0])
+function ReportView({ range, catalog, role, notify, initial }: { range: Range; catalog: ReportDef[]; role: string; notify: (m: string) => void; initial?: string }) {
+  const [sel, setSel] = useState<ReportDef>(catalog.find((r) => r.name.toLowerCase() === initial?.toLowerCase()) ?? catalog[0])
   const [q, setQ] = useState('')
   const [rows, setRows] = useState<ReportRow[]>([])
   useEffect(() => {
@@ -182,21 +196,32 @@ function ReportView({ range, catalog, role, notify }: { range: Range; catalog: R
   )
 }
 
-function BillRegister({ range, settings, notify }: { range: Range; settings: Settings; notify: (m: string) => void }) {
+const MODE_F = ['', 'Cash', 'UPI', 'Card', 'Credit'] as const
+const SRC_F = ['', 'counter', 'table', 'room'] as const
+
+function BillRegister({ range, settings, notify, initial = {} }: { range: Range; settings: Settings; notify: (m: string) => void; initial?: NavOpts }) {
   const print = (no: string, a4: boolean) => (a4 ? printA4(no) : printBill(no, settings)).then(() => notify(`Printing ${no}`)).catch((e) => notify(String(e)))
-  const [search, setSearch] = useState('')
+  const [search, setSearch] = useState(initial.search ?? '')
+  const [mode, setMode] = useState(initial.mode ?? '')
+  const [source, setSource] = useState(initial.source ?? '')
   const [rows, setRows] = useState<BillRow[]>([])
   const [page, setPage] = useState(0)
-  useEffect(() => { setPage(0) }, [range, search])
+  useEffect(() => { setPage(0) }, [range, search, mode, source])
   useEffect(() => {
-    const t = setTimeout(() => v2.billRegister(range.from, range.to, search, 100, page * 100).then(setRows).catch((e) => notify(String(e))), 200)
+    const t = setTimeout(() => v2.billRegister(range.from, range.to, search, 100, page * 100, mode, source).then(setRows).catch((e) => notify(String(e))), 200)
     return () => clearTimeout(t)
-  }, [range, search, page, notify])
+  }, [range, search, mode, source, page, notify])
+  const chip = (on: boolean, label: string, f: () => void) => <button key={label} onClick={f} className={cn('h-8 cursor-pointer rounded-full px-3 text-xs font-semibold', on ? 'bg-foreground text-background' : 'bg-muted text-muted-foreground')}>{label}</button>
   const where = (s: string) => ({ table: 'Dine-in', room: 'Room', counter: 'Counter' })[s] ?? s
   return (
     <Card className="p-4">
       <div className="mb-3 flex flex-wrap gap-3">
         <Input aria-label="Search bills" placeholder="Search bill no., customer or mobile" value={search} onChange={(e) => setSearch(e.target.value)} className="max-w-[380px]" />
+        <div className="flex flex-wrap items-center gap-1.5">
+          {MODE_F.map((m) => chip(mode === m, m === '' ? 'All modes' : m === 'Credit' ? 'Due' : m, () => setMode(m)))}
+          <span className="mx-1 h-5 w-px bg-border" />
+          {SRC_F.map((s) => chip(source === s, s === '' ? 'All places' : where(s), () => setSource(s)))}
+        </div>
         <div className="ml-auto flex gap-2">
           <Button variant="secondary" disabled={page === 0} onClick={() => setPage((p) => p - 1)}>Previous</Button>
           <Button variant="secondary" disabled={rows.length < 100} onClick={() => setPage((p) => p + 1)}>Next</Button>

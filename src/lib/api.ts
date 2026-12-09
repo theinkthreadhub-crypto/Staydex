@@ -182,7 +182,7 @@ export const v2 = {
   runReport: (query: ReportQuery): Promise<ReportRow[]> => call('run_report', { query }),
   dayBook: (from: string, to: string): Promise<DayBook> => call('day_book', { from, to }),
   sendDayBook: (from: string, to: string): Promise<string> => call('send_day_book', { from, to }),
-  billRegister: (from: string, to: string, search: string, limit = 100, offset = 0): Promise<BillRow[]> => call('bill_register', { from, to, search, limit, offset }),
+  billRegister: (from: string, to: string, search: string, limit = 100, offset = 0, mode = '', source = ''): Promise<BillRow[]> => call('bill_register', { from, to, search, mode, source, limit, offset }),
   exportCsv: (name: string, content: string): Promise<string> => call('export_csv', { name, content }),
 
   waStatus: (): Promise<WaStatus> => call('wa_status'),

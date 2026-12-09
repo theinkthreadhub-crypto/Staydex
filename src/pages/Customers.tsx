@@ -4,14 +4,15 @@ import { Badge, Button, Card, Input, Segmented } from '../components/ui'
 import { v3, type CashMode, type Customer, type CustomerInput } from '../lib/api'
 import { cn, inr } from '../lib/utils'
 import { Field } from './Setup'
+import type { NavOpts } from '../lib/nav'
 
 const TABS = ['Customers', 'Dues'] as const
 const empty: CustomerInput = { phone: '', name: '', address: '', gstin: '', birthday: '', anniversary: '', notes: '' }
 const todayMD = () => { const d = new Date(); return `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }
 
 /** Customer records built automatically from bills (by mobile number), plus dues. */
-export function Customers({ notify }: { notify: (m: string) => void }) {
-  const [tab, setTab] = useState<(typeof TABS)[number]>('Customers')
+export function Customers({ notify, initial }: { notify: (m: string) => void; initial?: NavOpts }) {
+  const [tab, setTab] = useState<(typeof TABS)[number]>(initial?.tab === 'Dues' ? 'Dues' : 'Customers')
   return (
     <div className="flex flex-col gap-5">
       <header className="animate-pop flex flex-wrap items-end gap-4">

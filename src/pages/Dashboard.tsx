@@ -1,6 +1,9 @@
-import { AlertTriangle, ArrowDownRight, ArrowUpRight, Clock, Plus, ReceiptText, ShoppingBag, UtensilsCrossed, Wallet } from 'lucide-react'
+import { AlertTriangle, ArrowDownRight, ArrowUpRight, ChevronRight, Clock, Plus, ReceiptText, ShoppingBag, UtensilsCrossed, Wallet } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Badge, Button, Card, IconTile } from '../components/ui'
+import { Clickable } from '../components/Clickable'
+import { PRESETS } from '../components/DateRange'
+import type { Go } from '../lib/nav'
 import { isDesktop, v2, type BillSummary, type Settings, type Stats, type TableView } from '../lib/api'
 import { cn, inr } from '../lib/utils'
 
@@ -17,7 +20,7 @@ const dayLabel = (iso: string, i: number, n: number) =>
 
 const timeOf = (iso: string) => new Date(iso).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' }).toUpperCase()
 
-type Props = { stats: Stats | null; bills: BillSummary[]; settings: Settings; horeca: boolean; onNewBill: () => void; onOpenTable: (tableId: number) => void; onTables: () => void }
+type Props = { stats: Stats | null; bills: BillSummary[]; settings: Settings; horeca: boolean; onNewBill: () => void; onOpenTable: (tableId: number) => void; onTables: () => void; go: Go }
 
 const since = (iso: string | null) => {
   if (!iso) return ''
@@ -25,7 +28,7 @@ const since = (iso: string | null) => {
   return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${m % 60}m`
 }
 
-export function Dashboard({ stats, bills, settings, horeca, onNewBill, onOpenTable, onTables }: Props) {
+export function Dashboard({ stats, bills, settings, horeca, onNewBill, onOpenTable, onTables, go }: Props) {
   const [running, setRunning] = useState<TableView[]>([])
   useEffect(() => {
     if (!horeca || !isDesktop) return
@@ -48,11 +51,12 @@ export function Dashboard({ stats, bills, settings, horeca, onNewBill, onOpenTab
   }))
   const paidShare = mixTotal ? 1 - (stats.mix.Credit ?? 0) / mixTotal : 0
 
+  const R = { today: PRESETS[0].get(), week: PRESETS[2].get(), month: PRESETS[4].get() }
   const kpis = [
-    { label: 'Bills today', value: String(stats.today_bills), sub: `Avg ${inr(avg)}`, color: 'var(--c-blue)', icon: ReceiptText },
-    { label: 'To receive', value: inr(stats.credit_total), sub: `${stats.credit_customers} customers`, color: 'var(--c-orange)', icon: Wallet },
-    { label: 'Low stock', value: String(stats.low_stock.length), sub: stats.low_stock.length ? stats.low_stock.map((n) => n.split(' ')[0]).join(', ') : 'All items in stock', color: 'var(--c-pink)', icon: AlertTriangle },
-    { label: 'This week', value: inr(weekTotal), sub: 'Last 7 days', color: 'var(--c-green)', icon: ShoppingBag },
+    { label: 'Bills today', value: String(stats.today_bills), sub: `Avg ${inr(avg)}`, color: 'var(--c-blue)', icon: ReceiptText, open: () => go('reports', { tab: 'Bill register', range: R.today }) },
+    { label: 'To receive', value: inr(stats.credit_total), sub: `${stats.credit_customers} customers`, color: 'var(--c-orange)', icon: Wallet, open: () => go('customers', { tab: 'Dues' }) },
+    { label: 'Low stock', value: String(stats.low_stock.length), sub: stats.low_stock.length ? stats.low_stock.map((n) => n.split(' ')[0]).join(', ') : 'All items in stock', color: 'var(--c-pink)', icon: AlertTriangle, open: () => go('menu') },
+    { label: 'This week', value: inr(weekTotal), sub: 'Last 7 days', color: 'var(--c-green)', icon: ShoppingBag, open: () => go('reports', { range: R.week }) },
   ]
 
   return (
@@ -88,7 +92,7 @@ export function Dashboard({ stats, bills, settings, horeca, onNewBill, onOpenTab
       )}
 
       <section className="flex flex-wrap gap-6">
-        <Card className="animate-pop min-w-0 flex-[2_1_520px] p-7">
+        <Clickable title="Open today's Day Book" onClick={() => go('reports', { range: R.today })} className="animate-pop min-w-0 flex-[2_1_520px] p-7">
           <div className="flex flex-wrap items-start gap-4">
             <div>
               <p className="text-sm font-semibold text-muted-foreground">Today's sales</p>
@@ -106,9 +110,9 @@ export function Dashboard({ stats, bills, settings, horeca, onNewBill, onOpenTab
             </div>
           </div>
           <AreaChart data={week} />
-        </Card>
+        </Clickable>
 
-        <Card className="animate-pop flex min-w-0 flex-[1_1_320px] flex-col p-7 [animation-delay:60ms]">
+        <Clickable title="Open today's Day Book" onClick={() => go('reports', { range: R.today })} className="animate-pop flex min-w-0 flex-[1_1_320px] flex-col p-7 [animation-delay:60ms]">
           <p className="text-sm font-semibold text-muted-foreground">Daily goals</p>
           <div className="flex flex-1 flex-wrap items-center gap-6 pt-4">
             <Rings
@@ -124,12 +128,12 @@ export function Dashboard({ stats, bills, settings, horeca, onNewBill, onOpenTab
               <Goal color="var(--c-teal)" label="Paid (not credit)" value={`${Math.round(paidShare * 100)}%`} />
             </div>
           </div>
-        </Card>
+        </Clickable>
       </section>
 
       <section aria-label="Key numbers" className="grid grid-cols-[repeat(auto-fit,minmax(240px,1fr))] gap-6">
         {kpis.map((k, i) => (
-          <Card key={k.label} className="animate-pop flex items-start gap-4 p-6" style={{ animationDelay: `${100 + i * 40}ms` }}>
+          <Clickable key={k.label} onClick={k.open} className="animate-pop flex items-start gap-4 p-6" style={{ animationDelay: `${100 + i * 40}ms` }}>
             <IconTile color={k.color}>
               <k.icon className="size-5" aria-hidden />
             </IconTile>
@@ -138,7 +142,8 @@ export function Dashboard({ stats, bills, settings, horeca, onNewBill, onOpenTab
               <p className="num mt-0.5 text-2xl font-extrabold tracking-tight">{k.value}</p>
               <p className="mt-0.5 truncate text-xs text-muted-foreground">{k.sub}</p>
             </div>
-          </Card>
+            <ChevronRight className="ml-auto size-4 shrink-0 self-center text-muted-foreground opacity-50" aria-hidden />
+          </Clickable>
         ))}
       </section>
 
@@ -146,7 +151,7 @@ export function Dashboard({ stats, bills, settings, horeca, onNewBill, onOpenTab
         <Card className="min-w-0 flex-[2_1_520px] p-3">
           <div className="flex items-center px-4 pt-4 pb-2">
             <h2 className="text-lg font-bold tracking-tight">Recent bills</h2>
-            <span className="ml-auto text-[13px] font-semibold text-primary">{stats.today_bills} today</span>
+            <button onClick={() => go('reports', { tab: 'Bill register', range: R.today })} className="ml-auto cursor-pointer text-[13px] font-semibold text-primary hover:underline">{stats.today_bills} today · see all</button>
           </div>
           {bills.length === 0 && (
             <div className="px-4 py-10 text-center">
@@ -156,7 +161,7 @@ export function Dashboard({ stats, bills, settings, horeca, onNewBill, onOpenTab
           )}
           <ul>
             {bills.map((b, i) => (
-              <li key={b.no} className="flex items-center gap-4 rounded-2xl px-4 py-3 transition-colors hover:bg-muted">
+              <li key={b.no} onClick={() => go(b.mode === 'Credit' ? 'customers' : 'reports', b.mode === 'Credit' ? { tab: 'Dues' } : { tab: 'Bill register', range: R.month, search: b.no })} title={b.mode === 'Credit' ? 'Open dues' : 'Open in bill register (reprint)'} className="flex cursor-pointer items-center gap-4 rounded-2xl px-4 py-3 transition-colors hover:bg-muted">
                 <span className="flex size-10 shrink-0 items-center justify-center rounded-full text-sm font-bold text-white" style={{ background: avatarColors[(bills.length - i) % avatarColors.length] }}>
                   {b.customer.split(' ').map((w) => w[0]).slice(0, 2).join('')}
                 </span>
@@ -174,10 +179,10 @@ export function Dashboard({ stats, bills, settings, horeca, onNewBill, onOpenTab
           </ul>
         </Card>
 
-        <Card className="flex min-w-0 flex-[1_1_320px] flex-col gap-5 p-7">
+        <Clickable title="Open the last 30 days" onClick={() => go('reports', { range: R.month })} className="flex min-w-0 flex-[1_1_320px] flex-col gap-5 p-7">
           <h2 className="text-lg font-bold tracking-tight">Payment mix <span className="text-sm font-semibold text-muted-foreground">· 30 days</span></h2>
           {mixTotal ? <Donut parts={parts} /> : <p className="text-sm text-muted-foreground">Appears after your first bills</p>}
-        </Card>
+        </Clickable>
       </section>
     </div>
   )

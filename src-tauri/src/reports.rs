@@ -296,7 +296,8 @@ pub struct BillListRow {
 }
 
 /// Bill register with custom date range and optional search (bill no, customer or phone).
-pub fn bill_register(conn: &Connection, from: &str, to: &str, search: &str, limit: i64, offset: i64) -> Res<Vec<BillListRow>> {
+/// `mode` ('' = all) also matches the parts of split bills; `source` is counter / table / room ('' = all).
+pub fn bill_register(conn: &Connection, from: &str, to: &str, search: &str, mode: &str, source: &str, limit: i64, offset: i64) -> Res<Vec<BillListRow>> {
     if !valid_date(from) || !valid_date(to) || from > to {
         return Err("Choose a valid date range".into());
     }
@@ -307,11 +308,13 @@ pub fn bill_register(conn: &Connection, from: &str, to: &str, search: &str, limi
                     CASE WHEN split=1 THEN (SELECT group_concat(p.mode || ' ' || printf('%.2f', p.amount/100.0), ' + ') FROM bill_payments p WHERE p.bill_id=bills.id) ELSE mode END,
                     source, user, discount, gst, total FROM bills
              WHERE deleted_at IS NULL AND day BETWEEN ?1 AND ?2 AND (no LIKE ?3 OR customer LIKE ?3 OR phone LIKE ?3)
+               AND (?6 = '' OR mode = ?6 OR (split = 1 AND EXISTS (SELECT 1 FROM bill_payments p WHERE p.bill_id = bills.id AND p.mode = ?6)))
+               AND (?7 = '' OR source = ?7)
              ORDER BY id DESC LIMIT ?4 OFFSET ?5",
         )
         .map_err(e)?;
     let rows = st
-        .query_map(rusqlite::params![from, to, like, limit.clamp(1, 500), offset.max(0)], |r| {
+        .query_map(rusqlite::params![from, to, like, limit.clamp(1, 500), offset.max(0), mode, source], |r| {
             Ok(BillListRow {
                 no: r.get(0)?,
                 created_at: r.get(1)?,
@@ -361,7 +364,7 @@ mod tests {
         assert_eq!(to, "9876543210");
         let msg: String = c.query_row("SELECT body FROM wa_outbox WHERE kind='daybook'", [], |r| r.get(0)).unwrap();
         assert!(msg.contains("Sales ₹315"));
-        let reg = bill_register(&c, &today, &today, "INV-00002", 50, 0).unwrap();
+        let reg = bill_register(&c, &today, &today, "INV-00002", "", "", 50, 0).unwrap();
         assert_eq!(reg.len(), 1);
     }
 }

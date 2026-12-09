@@ -5,17 +5,18 @@ import { Badge, Button, Card, Input, Segmented } from '../components/ui'
 import { v2, v3, type CashEntry, type CashMode } from '../lib/api'
 import { cn, inr } from '../lib/utils'
 import { Field } from './Setup'
+import type { NavOpts } from '../lib/nav'
 
 export const INCOME_CATS = ['Hall / party booking', 'Catering order', 'Rent received', 'Scrap sale', 'Commission', 'Due received', 'Other income']
 export const EXPENSE_CATS = ['Vegetables', 'Milk & dairy', 'Grocery / raw material', 'Meat & fish', 'Gas cylinder', 'Electricity', 'Water', 'Rent', 'Salary', 'Staff advance', 'Staff food', 'Maintenance', 'Cleaning', 'Transport', 'Marketing', 'Other expense']
 
 /** Accounts: income other than bills (party booking, rent …) and daily expenses. Feeds the Day Book. */
-export function Accounts({ role, notify }: { role: string; notify: (m: string) => void }) {
-  const [range, setRange] = useState<Range>(PRESETS[0].get())
+export function Accounts({ role, notify, initial }: { role: string; notify: (m: string) => void; initial?: NavOpts }) {
+  const [range, setRange] = useState<Range>(initial?.range ?? PRESETS[0].get())
   const [rows, setRows] = useState<CashEntry[]>([])
   const [sales, setSales] = useState(0)
   const [net, setNet] = useState(0)
-  const [f, setF] = useState({ kind: 'expense' as 'income' | 'expense', category: 'Vegetables', amount: '', mode: 'Cash' as CashMode, note: '', day: today() })
+  const [f, setF] = useState({ kind: (initial?.tab === 'income' ? 'income' : 'expense') as 'income' | 'expense', category: initial?.tab === 'income' ? INCOME_CATS[0] : 'Vegetables', amount: '', mode: 'Cash' as CashMode, note: '', day: today() })
 
   const load = useCallback(async () => {
     try {
