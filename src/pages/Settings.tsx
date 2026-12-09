@@ -1,11 +1,11 @@
 import QRCode from 'qrcode'
-import { Building2, FileSpreadsheet, HardDrive, MessageCircle, Plus, Printer, QrCode, RefreshCw, Trash2, Users as UsersIcon, Wifi } from 'lucide-react'
+import { Building2, CalendarRange, FileSpreadsheet, HardDrive, MessageCircle, Plus, Printer, QrCode, RefreshCw, Trash2, Users as UsersIcon, Wifi } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import { Badge, Button, Card, Input, Segmented } from '../components/ui'
 import { v2, type Edition, type Role, type Settings as S, type TableView, type User, type WaMsg, type WaStatus } from '../lib/api'
 import { cn } from '../lib/utils'
 import { Field } from './Setup'
-import { Backup, Import, Printing, Toggle } from './SettingsMore'
+import { Backup, BillNumbering, Import, Printing, Toggle } from './SettingsMore'
 
 const SECTIONS = [
   { id: 'Printing', icon: Printer, color: 'var(--c-indigo)' },
@@ -15,6 +15,7 @@ const SECTIONS = [
   { id: 'QR ordering', icon: QrCode, color: 'var(--c-blue)' },
   { id: 'Users', icon: UsersIcon, color: 'var(--c-orange)' },
   { id: 'Business', icon: Building2, color: 'var(--c-pink)' },
+  { id: 'Bill number & year', icon: CalendarRange, color: 'var(--c-purple)' },
 ] as const
 type Section = (typeof SECTIONS)[number]['id']
 
@@ -43,6 +44,7 @@ export function Settings({ settings, edition, role, notify, onSaved, onChanged }
           {sec === 'QR ordering' && <QrOrdering notify={notify} />}
           {sec === 'Users' && <Users role={role} notify={notify} />}
           {sec === 'Business' && <Business settings={settings} role={role} notify={notify} onSaved={onSaved} />}
+          {sec === 'Bill number & year' && <BillNumbering settings={settings} role={role} notify={notify} onSaved={onSaved} />}
         </div>
       </div>
     </div>

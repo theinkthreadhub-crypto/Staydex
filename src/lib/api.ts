@@ -138,7 +138,7 @@ export type DayBook = { from: string; to: string; bills: number; sales: number; 
 export type BillRow = { no: string; created_at: string; customer: string; phone: string; mode: PaymentMode; source: string; user: string; discount: number; gst: number; total: number }
 export type WaStatus = { available: boolean; running: boolean; state: 'off' | 'connecting' | 'qr' | 'open' | 'logged_out' | 'error'; qr: string | null; me: string | null; error: string | null }
 export type WaMsg = { id: number; to_number: string; body: string; kind: string; status: 'pending' | 'sent' | 'failed'; attempts: number; last_error: string; created_at: string }
-export type ItemInput = { id?: number; name: string; cat: string; price: number; gst: number; veg: boolean; kind: 'menu' | 'goods'; code?: string }
+export type ItemInput = { id?: number; name: string; cat: string; price: number; gst: number; veg: boolean; kind: 'menu' | 'goods'; code?: string; gst_incl?: boolean }
 
 const desktopOnly = <T,>(): Promise<T> => Promise.reject(new Error('Available in the Setu desktop app'))
 const call = <T,>(cmd: string, args?: Record<string, unknown>): Promise<T> => (isDesktop ? invoke<T>(cmd, args) : desktopOnly<T>())
@@ -232,6 +232,8 @@ export const v3 = {
   counterKot: (lines: { item_id: number; qty: number }[], customer: string, print: boolean): Promise<number> => call('counter_kot', { lines, customer, print }),
   printPreview: (kind: 'bill' | 'kot'): Promise<string> => call('print_preview', { kind }),
   billDetail: (no: string): Promise<BillDetail> => call('bill_detail', { no }),
+  saveDownload: (name: string, bytes: Uint8Array, open = true): Promise<string> => call('save_download', { name, bytes: Array.from(bytes), open }),
+  fySessions: (): Promise<[string, string, string, number, number][]> => call('fy_sessions'),
 
   listCustomers: (search: string, limit = 100, offset = 0): Promise<Customer[]> => call('list_customers', { search, limit, offset }),
   findCustomer: (phone: string): Promise<Customer | null> => (isDesktop ? invoke('find_customer', { phone }) : delay(null)),

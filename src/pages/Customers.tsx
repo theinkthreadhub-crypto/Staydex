@@ -1,10 +1,11 @@
-import { Cake, IndianRupee, Plus, Search, UserRound } from 'lucide-react'
+import { Cake, FileDown, IndianRupee, Plus, Search, UserRound } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import { Badge, Button, Card, Input, Segmented } from '../components/ui'
 import { v3, type CashMode, type Customer, type CustomerInput } from '../lib/api'
 import { cn, inr } from '../lib/utils'
 import { Field } from './Setup'
 import type { NavOpts } from '../lib/nav'
+import { downloadPdf } from '../lib/print'
 
 const TABS = ['Customers', 'Dues'] as const
 const empty: CustomerInput = { phone: '', name: '', address: '', gstin: '', birthday: '', anniversary: '', notes: '' }
@@ -118,6 +119,7 @@ function CustomerList({ notify }: { notify: (m: string) => void }) {
                     <span className="font-semibold">{b.no}</span><span className="text-muted-foreground">{b.day}</span>
                     <Badge tone="neutral" className="ml-auto">{b.mode === 'Credit' ? 'Due' : b.mode}</Badge>
                     <span className="num w-20 text-right font-semibold">{inr(b.total)}</span>
+                    <Button variant="ghost" size="icon" aria-label={`Download PDF ${b.no}`} title="Download PDF" onClick={() => downloadPdf(b.no).then((p) => notify(`PDF saved: ${p}`)).catch((e) => notify(String(e)))}><FileDown className="size-4" /></Button>
                   </div>
                 ))}
               </div>

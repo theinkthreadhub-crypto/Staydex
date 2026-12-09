@@ -354,12 +354,48 @@ fn bill_register(db: State<Db>, from: String, to: String, search: String, mode: 
 #[tauri::command]
 fn export_csv(app: tauri::AppHandle, name: String, content: String) -> Res<String> {
     let safe: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == ' ' { c } else { '-' }).take(80).collect();
-    let dir = app.path().download_dir().map_err(db::e)?.join("Setu");
+    let dir = downloads(&app)?.join("Setu");
     std::fs::create_dir_all(&dir).map_err(db::e)?;
     let path = dir.join(format!("{}.csv", safe.trim()));
     // UTF-8 BOM so Excel shows ₹ correctly
     std::fs::write(&path, format!("\u{feff}{content}")).map_err(db::e)?;
     Ok(path.to_string_lossy().to_string())
+}
+
+/// Saves a file (bill PDF …) to Downloads\Setu, opens it when asked, and returns the full path.
+#[tauri::command]
+fn save_download(app: tauri::AppHandle, name: String, bytes: Vec<u8>, open: bool) -> Res<String> {
+    let safe: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == ' ' || c == '.' { c } else { '-' }).take(90).collect();
+    let dir = downloads(&app)?.join("Setu");
+    std::fs::create_dir_all(&dir).map_err(db::e)?;
+    let path = dir.join(safe.trim());
+    std::fs::write(&path, bytes).map_err(db::e)?;
+    if open {
+        open_file(&path);
+    }
+    Ok(path.to_string_lossy().to_string())
+}
+
+/// The Downloads folder; falls back to <home>\Downloads when Windows does not report one.
+fn downloads(app: &tauri::AppHandle) -> Res<std::path::PathBuf> {
+    app.path().download_dir().or_else(|_| app.path().home_dir().map(|h| h.join("Downloads"))).map_err(db::e)
+}
+
+fn open_file(path: &std::path::Path) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let _ = std::process::Command::new("cmd").args(["/C", "start", ""]).arg(path).creation_flags(0x0800_0000).spawn();
+    }
+    #[cfg(target_os = "linux")]
+    let _ = std::process::Command::new("xdg-open").arg(path).spawn();
+}
+
+/// Financial years with bills, newest first.
+#[tauri::command]
+fn fy_sessions(db: State<Db>) -> Res<Vec<(String, String, String, i64, i64)>> {
+    let c = lock(&db)?;
+    db::fy_sessions(&c)
 }
 
 // ---------------------------------------------------------------- WhatsApp
@@ -876,7 +912,7 @@ pub fn run() {
             list_tables, add_table, open_table, get_order, add_order_item, set_line_qty, set_order_customer, send_kot,
             bill_order, cancel_order, list_qr_requests, accept_qr_request, reject_qr_request, lan_info,
             list_rooms, check_in, room_service_order, check_out, set_room_status,
-            run_report, day_book, send_day_book, bill_register, export_csv,
+            run_report, day_book, send_day_book, bill_register, export_csv, save_download, fy_sessions,
             wa_status, wa_start, wa_stop, wa_logout, wa_recent, wa_retry, wa_test, wa_send_text,
             list_printers, print_bill, print_kot, print_order, latest_kot_no, counter_kot, print_test, print_preview, bill_detail,
             list_customers, find_customer, save_customer, customer_bills, list_dues, receive_due,

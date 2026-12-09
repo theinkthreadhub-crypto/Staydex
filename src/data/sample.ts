@@ -12,6 +12,7 @@ export type Item = {
   kind?: 'goods' | 'menu' | 'service'
   veg?: boolean
   track_stock?: boolean
+  gst_incl?: boolean
 }
 
 export type Category = 'Grocery' | 'Dairy' | 'Home Care' | 'Snacks' | 'Personal' | 'Beverages' | 'Main Course' | 'Breads' | 'Rice' | 'Desserts'

@@ -1,9 +1,9 @@
-import { ChevronRight, Download, FileText, MessageCircle, Printer, Search, Send } from 'lucide-react'
+import { ChevronRight, Download, FileDown, FileText, MessageCircle, Printer, Search, Send } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { Badge, Button, Card, Input, Segmented } from '../components/ui'
 import { Clickable } from '../components/Clickable'
 import { v2, v3, type BillRow, type DayBook3, type Edition, type ReportRow, type Settings } from '../lib/api'
-import { printA4, printBill } from '../lib/print'
+import { downloadPdf, printA4, printBill } from '../lib/print'
 import { hourName, REPORTS, weekdayName, type ReportDef } from '../lib/reportCatalog'
 import { cn, inr } from '../lib/utils'
 
@@ -243,7 +243,8 @@ function BillRegister({ range, settings, notify, initial = {} }: { range: Range;
                 <td className="px-3 text-right font-bold">{inr(b.total)}</td>
                 <td className="px-2 whitespace-nowrap">
                   <Button variant="ghost" size="icon" aria-label={`Print ${b.no}`} title="Print bill" onClick={() => print(b.no, false)}><Printer className="size-4" /></Button>
-                  <Button variant="ghost" size="icon" aria-label={`A4 invoice ${b.no}`} title="A4 invoice" onClick={() => print(b.no, true)}><FileText className="size-4" /></Button>
+                  <Button variant="ghost" size="icon" aria-label={`A4 invoice ${b.no}`} title="Print A4 invoice" onClick={() => print(b.no, true)}><FileText className="size-4" /></Button>
+                  <Button variant="ghost" size="icon" aria-label={`Download PDF ${b.no}`} title="Download PDF" onClick={() => downloadPdf(b.no).then((p) => notify(`PDF saved: ${p}`)).catch((e) => notify(String(e)))}><FileDown className="size-4" /></Button>
                 </td>
               </tr>
             ))}

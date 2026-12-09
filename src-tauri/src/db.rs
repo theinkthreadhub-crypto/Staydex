@@ -326,11 +326,15 @@ const MIGRATIONS: &[&str] = &[
      INSERT OR IGNORE INTO customers(uid, phone, name, created_at, updated_at)
         SELECT lower(hex(randomblob(16))), '~' || lower(trim(customer)), MAX(customer), MIN(created_at), MAX(created_at)
         FROM bills WHERE phone = '' AND customer NOT IN ('Walk-in Customer', '') AND source != 'import' GROUP BY lower(trim(customer));",
+    // v5 — remember whether an item's price was typed with GST included
+    "ALTER TABLE items ADD COLUMN gst_incl INTEGER NOT NULL DEFAULT 0;",
 ];
 
 #[cfg(test)]
 pub fn migrate_for_tests(conn: &Connection) {
     migrate(conn).unwrap();
+    // tests use the plain INV-00001 numbering
+    conn.execute("INSERT OR REPLACE INTO settings(key, value) VALUES ('bill_fy', '0')", []).unwrap();
 }
 
 fn migrate(conn: &Connection) -> Res<()> {
@@ -398,9 +402,11 @@ pub struct Item {
     pub kind: String,
     pub veg: bool,
     pub track_stock: bool,
+    /// The price was typed with GST included (it is stored without GST either way).
+    pub gst_incl: bool,
 }
 
-pub const ITEM_COLS: &str = "id, code, name, hsn, cat, price, gst, stock, kind, veg, track_stock";
+pub const ITEM_COLS: &str = "id, code, name, hsn, cat, price, gst, stock, kind, veg, track_stock, gst_incl";
 
 pub fn item_from_row(r: &rusqlite::Row) -> rusqlite::Result<Item> {
     Ok(Item {
@@ -415,6 +421,7 @@ pub fn item_from_row(r: &rusqlite::Row) -> rusqlite::Result<Item> {
         kind: r.get(8)?,
         veg: r.get::<_, i64>(9)? == 1,
         track_stock: r.get::<_, i64>(10)? == 1,
+        gst_incl: r.get::<_, i64>(11)? == 1,
     })
 }
 
@@ -442,6 +449,14 @@ pub struct ItemInput {
     pub veg: bool,
     pub kind: String,
     pub code: Option<String>,
+    /// `price` includes GST; it is converted to the price before GST.
+    #[serde(default)]
+    pub gst_incl: bool,
+}
+
+/// Price before GST from a price that includes GST (paise, rounded).
+pub fn ex_gst(price: i64, gst: i64) -> i64 {
+    ((price as f64) * 100.0 / (100 + gst) as f64).round() as i64
 }
 
 /// Add or edit an item (used by the Menu screen).
@@ -456,14 +471,16 @@ pub fn save_item(conn: &Connection, it: ItemInput) -> Res<Item> {
     if !crate::importer::GST_RATES.contains(&it.gst) {
         return Err("GST must be 0, 3, 5, 12, 18, 28 or 40".into());
     }
+    let price = if it.gst_incl { ex_gst(it.price, it.gst) } else { it.price };
+    let incl = it.gst_incl as i64;
     let kind = if it.kind == "menu" { "menu" } else { "goods" };
     let track = if kind == "menu" { 0 } else { 1 };
     let now = now_iso();
     match it.id {
         Some(id) => {
             conn.execute(
-                "UPDATE items SET name=?1, cat=?2, price=?3, gst=?4, veg=?5, updated_at=?6 WHERE id=?7 AND deleted_at IS NULL",
-                params![name, it.cat.trim(), it.price, it.gst, it.veg as i64, now, id],
+                "UPDATE items SET name=?1, cat=?2, price=?3, gst=?4, veg=?5, updated_at=?6, gst_incl=?8 WHERE id=?7 AND deleted_at IS NULL",
+                params![name, it.cat.trim(), price, it.gst, it.veg as i64, now, id, incl],
             )
             .map_err(e)?;
             get_item(conn, id)
@@ -471,8 +488,8 @@ pub fn save_item(conn: &Connection, it: ItemInput) -> Res<Item> {
         None => {
             let code = it.code.filter(|c| !c.trim().is_empty()).unwrap_or_else(|| format!("M{}", &uid()[24..32]));
             conn.execute(
-                "INSERT INTO items(uid, code, name, cat, price, gst, stock, kind, veg, track_stock, updated_at) VALUES (?1,?2,?3,?4,?5,?6,0,?7,?8,?9,?10)",
-                params![uid(), code.trim(), name, it.cat.trim(), it.price, it.gst, kind, it.veg as i64, track, now],
+                "INSERT INTO items(uid, code, name, cat, price, gst, stock, kind, veg, track_stock, updated_at, gst_incl) VALUES (?1,?2,?3,?4,?5,?6,0,?7,?8,?9,?10,?11)",
+                params![uid(), code.trim(), name, it.cat.trim(), price, it.gst, kind, it.veg as i64, track, now, incl],
             )
             .map_err(|err| if err.to_string().contains("UNIQUE") { "That code is already used".to_string() } else { err.to_string() })?;
             get_item(conn, conn.last_insert_rowid())
@@ -621,28 +638,84 @@ pub fn compute_totals(lines: &[(i64, i64, i64)], discount: i64) -> Totals {
     Totals { subtotal, discount, gst, round_off: total - raw, total }
 }
 
+/// Financial year (1 April – 31 March) of a YYYY-MM-DD day: (start year, "26-27").
+pub fn fy_of(day: &str) -> (i32, String) {
+    let y: i32 = day.get(0..4).and_then(|v| v.parse().ok()).unwrap_or(2026);
+    let m: u32 = day.get(5..7).and_then(|v| v.parse().ok()).unwrap_or(4);
+    let start = if m >= 4 { y } else { y - 1 };
+    (start, format!("{:02}-{:02}", start % 100, (start + 1) % 100))
+}
+
+fn setting(conn: &Connection, key: &str) -> Res<Option<String>> {
+    conn.query_row("SELECT value FROM settings WHERE key = ?1", params![key], |r| r.get(0)).optional().map_err(e)
+}
+
+/// Bill prefix from Settings (letters, digits and '-' only; "INV" when empty).
+pub fn bill_prefix(conn: &Connection) -> Res<String> {
+    let p: String = setting(conn, "bill_prefix")?.unwrap_or_default().chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').take(8).collect();
+    Ok(if p.is_empty() { "INV".into() } else { p.to_uppercase() })
+}
+
+/// Next bill number. With financial-year numbering (default) it is INV/26-27/00001 and starts again
+/// every 1 April; otherwise INV-00001 running for ever. `save` stores the new counter.
+fn bill_no(conn: &Connection, save: bool) -> Res<String> {
+    let prefix = bill_prefix(conn)?;
+    if setting(conn, "bill_fy")?.as_deref() == Some("0") {
+        let n = setting(conn, "bill_seq")?.and_then(|v| v.parse::<i64>().ok()).unwrap_or(0) + 1;
+        if save {
+            conn.execute("INSERT INTO settings(key, value) VALUES ('bill_seq', ?1) ON CONFLICT(key) DO UPDATE SET value = excluded.value", params![n.to_string()]).map_err(e)?;
+        }
+        return Ok(if prefix == "INV" { format!("INV-{n:05}") } else { format!("{prefix}-{n:05}") });
+    }
+    let (start, fy) = fy_of(&today());
+    let key = format!("bill_seq_fy_{start}");
+    let mut n = match setting(conn, &key)?.and_then(|v| v.parse::<i64>().ok()) {
+        Some(v) => v + 1,
+        // first bill of this numbering in the year: carry on from the bills already made this year
+        None => conn
+            .query_row(
+                "SELECT COUNT(*) FROM bills WHERE day BETWEEN ?1 AND ?2 AND source != 'import'",
+                params![format!("{start}-04-01"), format!("{}-03-31", start + 1)],
+                |r| r.get::<_, i64>(0),
+            )
+            .map_err(e)?
+            + 1,
+    };
+    let mut no = format!("{prefix}/{fy}/{n:05}");
+    while conn.query_row("SELECT 1 FROM bills WHERE no = ?1", params![no], |_| Ok(())).optional().map_err(e)?.is_some() {
+        n += 1;
+        no = format!("{prefix}/{fy}/{n:05}");
+    }
+    if save {
+        conn.execute("INSERT INTO settings(key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value", params![key, n.to_string()]).map_err(e)?;
+    }
+    Ok(no)
+}
+
 pub fn next_no(tx: &Transaction) -> Res<String> {
-    let last: Option<String> = tx
-        .query_row("SELECT value FROM settings WHERE key = 'bill_seq'", [], |r| r.get(0))
-        .optional()
-        .map_err(e)?;
-    let n = last.and_then(|v| v.parse::<i64>().ok()).unwrap_or(0) + 1;
-    tx.execute(
-        "INSERT INTO settings(key, value) VALUES ('bill_seq', ?1)
-         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-        params![n.to_string()],
-    )
-    .map_err(e)?;
-    Ok(format!("INV-{:05}", n))
+    bill_no(tx, true)
 }
 
 pub fn peek_next_no(conn: &Connection) -> Res<String> {
-    let last: Option<String> = conn
-        .query_row("SELECT value FROM settings WHERE key = 'bill_seq'", [], |r| r.get(0))
-        .optional()
+    bill_no(conn, false)
+}
+
+/// Bills and sales per financial year, newest first: (FY label, from, to, bills, sales).
+pub fn fy_sessions(conn: &Connection) -> Res<Vec<(String, String, String, i64, i64)>> {
+    let mut st = conn
+        .prepare("SELECT CASE WHEN CAST(substr(day,6,2) AS INTEGER) >= 4 THEN CAST(substr(day,1,4) AS INTEGER) ELSE CAST(substr(day,1,4) AS INTEGER) - 1 END AS fy, COUNT(*), COALESCE(SUM(total),0) FROM bills WHERE deleted_at IS NULL GROUP BY fy ORDER BY fy DESC")
         .map_err(e)?;
-    let n = last.and_then(|v| v.parse::<i64>().ok()).unwrap_or(0) + 1;
-    Ok(format!("INV-{:05}", n))
+    let mut out: Vec<(String, String, String, i64, i64)> = st
+        .query_map([], |r| Ok((r.get::<_, i32>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?)))
+        .map_err(e)?
+        .filter_map(|x| x.ok())
+        .map(|(s, n, t)| (fy_of(&format!("{s}-04-01")).1, format!("{s}-04-01"), format!("{}-03-31", s + 1), n, t))
+        .collect();
+    let (cur, label) = fy_of(&today());
+    if !out.iter().any(|x| x.0 == label) {
+        out.insert(0, (label, format!("{cur}-04-01"), format!("{}-03-31", cur + 1), 0, 0));
+    }
+    Ok(out)
 }
 
 /// A priced bill line. Price and GST always come from the database, never from the screen.
@@ -1116,7 +1189,8 @@ mod tests {
             NewBill { customer: "".into(), phone: None, mode: "UPI".into(), discount: 0, lines: vec![NewLine { item_id: id, qty: 2 }], whatsapp: None, split: vec![] },
         )
         .unwrap();
-        assert_eq!(b.no, "INV-00001");
+        // default: a new series every financial year
+        assert_eq!(b.no, format!("INV/{}/00001", fy_of(&today()).1));
         assert_eq!(b.customer, "Walk-in Customer");
         let after: i64 = conn.query_row("SELECT stock FROM items WHERE code='R101'", [], |r| r.get(0)).unwrap();
         assert_eq!(after, before - 2);
@@ -1128,7 +1202,10 @@ mod tests {
         assert!(err.is_err());
         let bills: i64 = conn.query_row("SELECT COUNT(*) FROM bills", [], |r| r.get(0)).unwrap();
         assert_eq!(bills, 1);
-        assert_eq!(peek_next_no(&conn).unwrap(), "INV-00002");
+        assert_eq!(peek_next_no(&conn).unwrap(), format!("INV/{}/00002", fy_of(&today()).1));
+        assert_eq!(fy_of("2027-03-31").1, "26-27");
+        assert_eq!(fy_of("2027-04-01").1, "27-28");
+        assert_eq!(ex_gst(10000, 5), 9524);
         // credit bill → added to credit_balances
         save_bill(&mut conn, NewBill { customer: "Sharma Traders".into(), phone: None, mode: "Credit".into(), discount: 0, lines: vec![NewLine { item_id: id, qty: 1 }], whatsapp: None, split: vec![] }).unwrap();
         let st = stats(&conn).unwrap();

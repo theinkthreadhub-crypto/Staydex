@@ -83,3 +83,90 @@ export async function printA4(no: string) {
 export function printBill(no: string, settings: Settings): Promise<void> {
   return settings.print_bill_format === 'a4' ? printA4(no) : v3.printBill(no)
 }
+
+/** File-safe bill number: INV/26-27/00007 → INV-26-27-00007 */
+export const fileNo = (no: string) => no.replace(/[^A-Za-z0-9-]+/g, '-')
+
+/** Builds the A4 tax invoice as a real PDF (text, not a picture). */
+export async function billPdf(d: BillDetail): Promise<Uint8Array> {
+  const [{ jsPDF }, { default: autoTable }] = await Promise.all([import('jspdf'), import('jspdf-autotable')])
+  const doc = new jsPDF({ unit: 'mm', format: 'a4' })
+  const s = d.shop
+  const gstin = s.gstin?.trim()
+  const W = 210, M = 14
+  const r = (p: number) => `Rs. ${rs(p)}`
+  let y = M + 2
+  doc.setFont('helvetica', 'bold').setFontSize(18).text(s.shop_name ?? '', M, y + 4)
+  doc.setFontSize(12).text(gstin ? 'TAX INVOICE' : 'INVOICE', W - M, y + 4, { align: 'right' })
+  doc.setFont('helvetica', 'normal').setFontSize(9.5).setTextColor(80)
+  y += 10
+  for (const line of [s.address, s.phone ? `Phone: ${s.phone}` : '', gstin ? `GSTIN: ${gstin}` : ''].filter(Boolean) as string[]) {
+    doc.text(line, M, y); y += 4.6
+  }
+  doc.setDrawColor(20).setLineWidth(0.6).line(M, y, W - M, y)
+  y += 7
+  const date = new Date(d.created_at)
+  doc.setTextColor(110).setFontSize(8).text('BILL TO', M, y).text('INVOICE', W / 2 + 4, y)
+  doc.setTextColor(20).setFontSize(10)
+  const left = [d.customer, d.phone ? `Mobile: ${d.phone}` : '', d.customer_address, d.customer_gstin ? `GSTIN: ${d.customer_gstin}` : ''].filter(Boolean)
+  const right = [`No: ${d.no}`, `Date: ${date.toLocaleDateString('en-IN')} ${date.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}`, d.place, d.user ? `Billed by: ${d.user}` : ''].filter(Boolean)
+  left.forEach((t, i) => doc.text(doc.splitTextToSize(t, W / 2 - M - 4)[0], M, y + 5 + i * 4.8))
+  right.forEach((t, i) => doc.text(t, W / 2 + 4, y + 5 + i * 4.8))
+  y += 6 + Math.max(left.length, right.length) * 4.8 + 3
+
+  autoTable(doc, {
+    startY: y,
+    margin: { left: M, right: M },
+    head: [['#', 'Item', ...['Qty', 'Rate', 'GST', 'Amount'].map((content) => ({ content, styles: { halign: 'right' as const } }))]],
+    body: d.lines.map((l, i) => [String(i + 1), l.name, String(l.qty), rs(l.price), `${l.gst}%`, rs(l.amount)]),
+    styles: { fontSize: 9.5, cellPadding: 2.2 },
+    headStyles: { fillColor: [240, 240, 240], textColor: 20, fontStyle: 'bold' },
+    columnStyles: { 0: { cellWidth: 10 }, 2: { halign: 'right', cellWidth: 16 }, 3: { halign: 'right', cellWidth: 26 }, 4: { halign: 'right', cellWidth: 16 }, 5: { halign: 'right', cellWidth: 30 } },
+    theme: 'striped',
+  })
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  y = (doc as any).lastAutoTable.finalY + 6
+  const tot: [string, string, boolean?][] = [['Subtotal', r(d.subtotal)]]
+  if (d.discount) tot.push(['Discount', `- ${r(d.discount)}`])
+  tot.push(['GST', r(d.gst)])
+  if (d.round_off) tot.push(['Round off', rs(d.round_off)])
+  tot.push(['Total', r(d.total), true])
+  for (const [a, b, big] of tot) {
+    doc.setFont('helvetica', big ? 'bold' : 'normal').setFontSize(big ? 13 : 10)
+    if (big) { doc.setLineWidth(0.5).line(W - M - 80, y - 4, W - M, y - 4); y += 1 }
+    doc.text(a, W - M - 80, y).text(b, W - M, y, { align: 'right' })
+    y += big ? 7 : 5.5
+  }
+  doc.setFont('helvetica', 'bold').setFontSize(9.5).text(doc.splitTextToSize(amountInWords(d.total), W - 2 * M), M, y)
+  y += 7
+  const gst = d.gst_rows.filter((g) => g.rate > 0)
+  if (gst.length) {
+    autoTable(doc, {
+      startY: y,
+      margin: { left: M, right: W / 2 - 10 },
+      head: [['GST rate', ...['Taxable', 'CGST', 'SGST', 'Total tax'].map((content) => ({ content, styles: { halign: 'right' as const } }))]],
+      body: gst.map((g) => [`${g.rate}%`, rs(g.taxable), rs(Math.floor(g.tax / 2)), rs(g.tax - Math.floor(g.tax / 2)), rs(g.tax)]),
+      styles: { fontSize: 8.5, cellPadding: 1.6 },
+      headStyles: { fillColor: [240, 240, 240], textColor: 20 },
+      columnStyles: { 1: { halign: 'right' }, 2: { halign: 'right' }, 3: { halign: 'right' }, 4: { halign: 'right' } },
+      theme: 'grid',
+    })
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    y = (doc as any).lastAutoTable.finalY + 6
+  }
+  const pay = d.payments.map(([m, a]) => `${m === 'Credit' ? 'Due' : m} ${r(a)}`).join(' + ')
+  doc.setFont('helvetica', 'normal').setFontSize(10)
+  if (pay) { doc.text(`Payment: ${pay}`, M, y); y += 6 }
+  y = Math.max(y + 16, 250)
+  doc.setTextColor(90).setFontSize(9).text(doc.splitTextToSize(s.print_footer || 'Thank you for your business!', 100), M, y)
+  doc.setTextColor(20).text(`For ${s.shop_name ?? ''}`, W - M, y, { align: 'right' })
+  doc.setLineWidth(0.3).line(W - M - 60, y + 14, W - M, y + 14)
+  doc.text('Authorised signatory', W - M, y + 19, { align: 'right' })
+  return new Uint8Array(doc.output('arraybuffer'))
+}
+
+/** Saves the bill as a PDF in Downloads\Setu and opens it. Returns the saved path. */
+export async function downloadPdf(no: string): Promise<string> {
+  const bytes = await billPdf(await v3.billDetail(no))
+  return v3.saveDownload(`Bill ${fileNo(no)}.pdf`, bytes, true)
+}

@@ -1,7 +1,7 @@
 import { Download, FileSpreadsheet, FolderOpen, HardDrive, History, Printer, RefreshCw, ScanSearch, Upload } from 'lucide-react'
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { Badge, Button, Card, Input, Segmented } from '../components/ui'
-import { pickFile, v2, v3, type BackupInfo, type Edition, type ImportResult, type Printer as PrinterT, type Settings as S } from '../lib/api'
+import { api, pickFile, v2, v3, type BackupInfo, type Edition, type ImportResult, type Printer as PrinterT, type Settings as S } from '../lib/api'
 import { cn } from '../lib/utils'
 import { Field } from './Setup'
 
@@ -335,5 +335,52 @@ function Block({ icon, title, text, children }: { icon: ReactNode; title: string
       <p className="text-sm text-muted-foreground">{text}</p>
       {children}
     </Card>
+  )
+}
+
+// ================================================================ bill number and financial year
+
+/** Financial-year sessions: bill numbers start again from 1 every 1 April (INV/26-27/00001). */
+export function BillNumbering({ settings, role, notify, onSaved }: { settings: S; role: string; notify: (m: string) => void; onSaved: () => void }) {
+  const [fy, setFy] = useState(settings.bill_fy !== '0')
+  const [prefix, setPrefix] = useState(settings.bill_prefix || 'INV')
+  const [next, setNext] = useState('')
+  const [years, setYears] = useState<[string, string, string, number, number][]>([])
+  const can = role !== 'cashier'
+  useEffect(() => { v3.fySessions().then(setYears).catch(() => {}) }, [])
+  useEffect(() => { api.nextBillNo().then(setNext).catch(() => {}) }, [settings])
+  const save = async () => {
+    try {
+      await v2.saveSettingsAny({ bill_fy: fy ? '1' : '0', bill_prefix: prefix.replace(/[^A-Za-z0-9-]/g, '').slice(0, 8).toUpperCase() || 'INV' })
+      onSaved()
+      notify(`Saved. Next bill: ${await api.nextBillNo()}`)
+    } catch (err) {
+      notify(String(err))
+    }
+  }
+  const sample = fy ? `${(prefix || 'INV').toUpperCase()}/${years[0]?.[0] ?? '26-27'}/00001` : `${(prefix || 'INV').toUpperCase()}-00001`
+  return (
+    <div className="flex flex-wrap items-start gap-5">
+      <Card className="flex min-w-0 flex-[1_1_380px] flex-col gap-4 p-6">
+        <h2 className="text-lg font-extrabold">Bill number</h2>
+        <p className="rounded-2xl bg-muted px-4 py-3 text-sm">Next bill: <b className="num text-base">{next || '…'}</b></p>
+        <Toggle checked={fy} onChange={setFy} label="New series every financial year" hint={`Starts again from 1 on 1 April · like ${sample}`} />
+        <Field label="Bill prefix (letters / numbers)"><Input value={prefix} maxLength={8} onChange={(e) => setPrefix(e.target.value.replace(/[^A-Za-z0-9-]/g, '').toUpperCase())} /></Field>
+        <Button size="lg" disabled={!can} onClick={save}>Save</Button>
+        <p className="text-xs text-muted-foreground">Old bills keep their numbers. GST rules need one unique series per financial year.</p>
+      </Card>
+      <Card className="flex min-w-0 flex-[1_1_340px] flex-col gap-2 p-6">
+        <h2 className="text-lg font-extrabold">Financial years</h2>
+        <p className="text-xs text-muted-foreground">1 April to 31 March. Use “This FY” / “Last FY” in Reports to see a full year.</p>
+        {years.map(([label, from, to, n, total]) => (
+          <div key={label} className="flex items-center gap-3 border-t py-2.5 text-sm first-of-type:border-0">
+            <span className="font-extrabold">FY 20{label}</span>
+            <span className="text-xs text-muted-foreground">{from} → {to}</span>
+            <span className="ml-auto text-muted-foreground">{n} bills</span>
+            <b className="num w-28 text-right">{(total / 100).toLocaleString('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 })}</b>
+          </div>
+        ))}
+      </Card>
+    </div>
   )
 }
