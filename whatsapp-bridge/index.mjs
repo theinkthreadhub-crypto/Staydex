@@ -17,7 +17,8 @@ const argAuth = process.argv.indexOf('--auth')
 const authDir = argAuth > 0 ? process.argv[argAuth + 1] : './wa-auth'
 
 const out = (o) => process.stdout.write(JSON.stringify(o) + '\n')
-const logger = pino({ level: 'silent' })
+// SETU_WA_DEBUG=1 writes the library's log to stderr (for troubleshooting)
+const logger = pino({ level: process.env.SETU_WA_DEBUG ? 'debug' : 'silent' }, pino.destination(2))
 
 let sock = null
 let ready = false

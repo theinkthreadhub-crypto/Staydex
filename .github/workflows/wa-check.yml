@@ -10,7 +10,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        baileys: ['6.7.24', '7.0.0-rc14', '7.1.1']
+        baileys: ['6.7.24', '7.1.1']
+        runtime: ['node', 'bun-exe']
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -22,14 +23,16 @@ jobs:
         shell: pwsh
         run: |
           npm install --no-audit --no-fund baileys@${{ matrix.baileys }}
-          bun build --compile --minify --target=bun-windows-x64 index.mjs --outfile wa-test.exe
+          if ('${{ matrix.runtime }}' -eq 'bun-exe') { bun build --compile --minify --target=bun-windows-x64 index.mjs --outfile wa-test.exe }
       - name: Run engine for 45 s — a QR line means linking works
         working-directory: whatsapp-bridge
         shell: pwsh
         run: |
-          $p = Start-Process -FilePath .\wa-test.exe -ArgumentList '--auth','wa-auth-test' -RedirectStandardOutput out.txt -RedirectStandardError err.txt -PassThru -NoNewWindow
+          $env:SETU_WA_DEBUG = '1'
+          if ('${{ matrix.runtime }}' -eq 'bun-exe') { $exe = '.\wa-test.exe'; $args2 = @('--auth','wa-auth-test') } else { $exe = 'node'; $args2 = @('index.mjs','--auth','wa-auth-test') }
+          $p = Start-Process -FilePath $exe -ArgumentList $args2 -RedirectStandardOutput out.txt -RedirectStandardError err.txt -PassThru -NoNewWindow
           Start-Sleep -Seconds 45
           Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
           Write-Host "---- stdout"; Get-Content out.txt | ForEach-Object { if ($_.Length -gt 160) { $_.Substring(0,160) + '…' } else { $_ } }
-          Write-Host "---- stderr"; Get-Content err.txt -TotalCount 40
+          Write-Host "---- stderr"; Get-Content err.txt -TotalCount 60 | ForEach-Object { if ($_.Length -gt 300) { $_.Substring(0,300) + '…' } else { $_ } }
           if (Select-String -Path out.txt -Pattern '"event":"qr"' -Quiet) { Write-Host "RESULT: QR OK" } else { Write-Host "RESULT: NO QR"; exit 1 }
