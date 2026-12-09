@@ -4,6 +4,7 @@ import { catColor, type Category, type Item } from '../data/sample'
 import { computeTotals, invokeRaw, v2, v3, type OrderView, type Settings } from '../lib/api'
 import { printBill } from '../lib/print'
 import { cn, inr } from '../lib/utils'
+import { FinishDialog } from './FinishDialog'
 import { CustomerHint, DiscountInput, discountPaise, newPay, noDiscount, payPayload, PayBox, useCustomerLookup, type Discount, type PayState } from './PayBox'
 import { Badge, Button, Card, Input, Kbd } from './ui'
 
@@ -76,25 +77,37 @@ export function OrderPanel({ order, items, title, canBill, settings, onChange, o
       if (k && autoKot) printKot(k.no)
     })
 
-  const bill = () =>
-    run(async () => {
-      if (!order.lines.length) return notify('Add an item first')
+  // Settle: first ask WhatsApp / print (KOT for unsent items always goes with the bill)
+  const [finish, setFinish] = useState<{ wa: boolean; kot: boolean; print: boolean } | null>(null)
+  const remember = (k: string, d: boolean) => { try { const v = localStorage.getItem(`setu.finish.${k}`); return v === null ? d : v === '1' } catch { return d } }
+  const bill = () => {
+    if (!order.lines.length) return notify('Add an item first')
+    const p = payPayload(pay, totals.total)
+    if (p.error) return notify(p.error)
+    setFinish({ wa: phone.length === 10 && remember('wa', true), kot: false, print: remember('print', settings.print_auto_bill === '1') })
+  }
+  const settle = () => {
+    const choice = finish!
+    setFinish(null)
+    try { localStorage.setItem('setu.finish.wa', choice.wa ? '1' : '0'); localStorage.setItem('setu.finish.print', choice.print ? '1' : '0') } catch { /* private mode */ }
+    return run(async () => {
       const p = payPayload(pay, totals.total)
-      if (p.error) return notify(p.error)
       const unsentBefore = order.lines.some((l) => l.kot_no === null)
       const lastKot = Math.max(0, ...order.lines.map((l) => l.kot_no ?? 0))
-      const b = await v3.billOrder({ order_id: order.id, mode: p.mode, split: p.split, discount: totals.discount, customer, phone })
-      notify(`${b.no} saved · ${inr(b.total)}${phone.length === 10 ? ' · WhatsApp queued' : ''}`)
+      const b = await v3.billOrder({ order_id: order.id, mode: p.mode, split: p.split, discount: totals.discount, customer, phone, whatsapp: choice.wa })
+      notify(`${b.no} saved · ${inr(b.total)}${choice.wa && phone.length === 10 ? ' · bill sent on WhatsApp' : ''}`)
       if (unsentBefore && autoKot) {
         // items not yet sent went to the kitchen with the bill: print that KOT too
         const latest = await invokeRaw<number | null>('latest_kot_no').catch(() => null)
         if (latest && latest > lastKot) printKot(latest)
       }
-      if (settings.print_auto_bill === '1') printBill(b.no, settings).catch((err) => notify(`Saved, but printing failed: ${String(err).replace(/^Error: /, '')}`))
+      if (choice.print) printBill(b.no, settings).catch((err) => notify(`Saved, but printing failed: ${String(err).replace(/^Error: /, '')}`))
       onBilled()
     })
+  }
 
   useEffect(() => {
+    if (finish) return
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'F4') { e.preventDefault(); kot() }
       else if (e.key === 'F10' && canBill) { e.preventDefault(); bill() }
@@ -236,12 +249,13 @@ export function OrderPanel({ order, items, title, canBill, settings, onChange, o
               <Button size="lg" disabled={busy || !order.lines.length} onClick={bill} className="mt-4 w-full">
                 Settle {inr(totals.total)} <Kbd className="bg-white/20 text-white">F10</Kbd>
               </Button>
-              <p className="mt-2 text-center text-xs text-muted-foreground">{phone.length === 10 ? 'Final bill will be sent on WhatsApp.' : 'Add a WhatsApp number to send the bill.'}</p>
+              <p className="mt-2 text-center text-xs text-muted-foreground">Items not yet sent go to the kitchen with the bill.</p>
             </>
           )}
           {!canBill && <p className="mt-3 text-center text-xs text-muted-foreground">Room service is added to the room bill at check-out.</p>}
         </Card>
       </aside>
+      {finish && <FinishDialog total={totals.total} phone={phone} horeca={false} unsentQty={0} value={finish} onChange={setFinish} onConfirm={settle} onCancel={() => setFinish(null)} />}
     </div>
   )
 }

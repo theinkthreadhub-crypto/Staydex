@@ -347,7 +347,7 @@ impl Kot {
     }
 }
 
-fn next_seq(tx: &Transaction, key: &str) -> Res<i64> {
+pub fn next_seq(tx: &Transaction, key: &str) -> Res<i64> {
     let n: i64 = tx
         .query_row("SELECT value FROM settings WHERE key=?1", params![key], |r| r.get::<_, String>(0))
         .optional()
@@ -410,7 +410,7 @@ pub fn send_kot(conn: &mut Connection, order_id: i64) -> Res<Option<Kot>> {
 }
 
 /// Queues a KOT for the kitchen WhatsApp number, if one is set.
-fn queue_kitchen_whatsapp(tx: &Transaction, k: &Kot) -> Res<()> {
+pub fn queue_kitchen_whatsapp(tx: &Transaction, k: &Kot) -> Res<()> {
     let s = db::get_settings(tx)?;
     if let Some(num) = s.get("wa_kitchen").filter(|n| !n.is_empty()) {
         let shop = s.get("shop_name").cloned().unwrap_or_default();
@@ -428,6 +428,9 @@ pub struct BillOrderInput {
     pub phone: String,
     #[serde(default)]
     pub split: Vec<db::Pay>,
+    /// send the final bill to the customer's WhatsApp (when a number is given); default yes
+    #[serde(default)]
+    pub whatsapp: Option<bool>,
 }
 
 /// Turns an open order into a final bill. Unsent lines are sent to the kitchen first.
@@ -448,7 +451,9 @@ pub fn bill_order(conn: &mut Connection, input: BillOrderInput) -> Res<BillSumma
         params![bill_id, now_iso(), bill.customer, phone, input.order_id],
     )
     .map_err(e)?;
-    queue_bill_whatsapp(&tx, bill_id, &phone)?;
+    if input.whatsapp.unwrap_or(true) {
+        queue_bill_whatsapp(&tx, bill_id, &phone)?;
+    }
     tx.commit().map_err(e)?;
     Ok(bill)
 }
@@ -890,7 +895,7 @@ mod tests {
         // sent line cannot be edited, only voided
         assert!(set_line_qty(&mut c, v.lines[0].id, 3).is_err());
         let it_c01 = item(&c, "C01"); add_item(&mut c, o, it_c01, 2, "less sugar").unwrap();
-        let bill = bill_order(&mut c, BillOrderInput { order_id: o, mode: "UPI".into(), discount: 0, customer: "".into(), phone: "98765 43210".into(), split: vec![] }).unwrap();
+        let bill = bill_order(&mut c, BillOrderInput { order_id: o, mode: "UPI".into(), discount: 0, customer: "".into(), phone: "98765 43210".into(), split: vec![], whatsapp: None }).unwrap();
         // 240 + 4×40 + 2×20 = 440, GST 5% = 22 → 462
         assert_eq!(bill.total, 46200);
         let kots: i64 = c.query_row("SELECT COUNT(*) FROM hrc_kots", [], |r| r.get(0)).unwrap();
@@ -943,4 +948,30 @@ mod tests {
         assert_eq!(rupees(46200), "462");
         assert_eq!(clean_phone("98765 43210"), "919876543210");
     }
+}
+
+/// KOT for a counter / takeaway order (no table): numbered with the other KOTs, sent to the kitchen
+/// WhatsApp; the caller prints it. Returns the KOT and its print data.
+pub fn counter_kot(conn: &mut Connection, lines: &[db::NewLine], customer: &str) -> Res<(Kot, Vec<u8>, String, usize)> {
+    let lines: Vec<&db::NewLine> = lines.iter().filter(|l| l.qty > 0).collect();
+    if lines.is_empty() {
+        return Err("Nothing new to send to the kitchen".into());
+    }
+    let tx = conn.transaction().map_err(e)?;
+    let mut rows = vec![];
+    for l in &lines {
+        let name: String = tx.query_row("SELECT name FROM items WHERE id=?1", params![l.item_id], |r| r.get(0)).map_err(|_| "Item not found".to_string())?;
+        rows.push((name, l.qty, String::new()));
+    }
+    let no = next_seq(&tx, "kot_seq")?;
+    let customer = customer.trim();
+    let place = if customer.is_empty() || customer == "Walk-in Customer" { "Counter".to_string() } else { format!("Counter - {customer}") };
+    let k = Kot { no, table: place.clone(), created_at: now_iso(), lines: rows.clone() };
+    queue_kitchen_whatsapp(&tx, &k)?;
+    db::audit(&tx, "counter_kot", &format!("#{no}"))?;
+    let s = db::get_settings(&tx)?;
+    tx.commit().map_err(e)?;
+    let bytes = crate::print::kot_lines_doc(&s, no, &place, &k.created_at, &rows, false).escpos();
+    let (printer, copies) = crate::print::kot_printer(&s);
+    Ok((k, bytes, printer, copies))
 }

@@ -321,6 +321,11 @@ const MIGRATIONS: &[&str] = &[
                COALESCE((SELECT customer FROM bills b2 WHERE b2.phone = b.phone AND customer != 'Walk-in Customer' ORDER BY id DESC LIMIT 1), ''),
                MIN(created_at), MAX(created_at)
         FROM bills b WHERE phone != '' AND length(phone) = 10 GROUP BY phone;",
+    // v4 — customers known by name only (no mobile number)
+    "CREATE INDEX idx_bills_customer_nophone ON bills(customer) WHERE phone = '';
+     INSERT OR IGNORE INTO customers(uid, phone, name, created_at, updated_at)
+        SELECT lower(hex(randomblob(16))), '~' || lower(trim(customer)), MAX(customer), MIN(created_at), MAX(created_at)
+        FROM bills WHERE phone = '' AND customer NOT IN ('Walk-in Customer', '') AND source != 'import' GROUP BY lower(trim(customer));",
 ];
 
 #[cfg(test)]
@@ -538,6 +543,9 @@ pub struct NewBill {
     pub lines: Vec<NewLine>,
     #[serde(default)]
     pub split: Vec<Pay>,
+    /// send the bill to the customer's WhatsApp (when a number is given); default yes
+    #[serde(default)]
+    pub whatsapp: Option<bool>,
 }
 
 /// One part of a split payment (paise).
@@ -681,6 +689,8 @@ pub fn insert_bill(
     }
     if !phone.is_empty() {
         upsert_customer(tx, &phone, &customer)?;
+    } else if customer != "Walk-in Customer" {
+        upsert_customer(tx, &name_key(&customer), &customer)?;
     }
     for l in lines {
         tx.execute(
@@ -706,6 +716,11 @@ pub fn insert_bill(
         .map_err(e)?;
     }
     Ok((bill_id, BillSummary { no, customer, mode: if parts.is_empty() { mode.to_string() } else { "Split".into() }, total: t.total, created_at: now, synced: false }))
+}
+
+/// Customers without a mobile number are kept under "~" + their name in lower case.
+pub fn name_key(name: &str) -> String {
+    format!("~{}", name.trim().to_lowercase())
 }
 
 /// Adds the customer on first bill; keeps the saved name unless a real name is given.
@@ -1061,12 +1076,12 @@ mod tests {
         let mut conn = open(&dir.join("live.db")).unwrap();
         seed_items(&mut conn).unwrap();
         let id: i64 = conn.query_row("SELECT id FROM items WHERE code='R101'", [], |r| r.get(0)).unwrap();
-        save_bill(&mut conn, NewBill { customer: "".into(), phone: None, mode: "Cash".into(), discount: 0, lines: vec![NewLine { item_id: id, qty: 1 }], split: vec![] }).unwrap();
+        save_bill(&mut conn, NewBill { customer: "".into(), phone: None, mode: "Cash".into(), discount: 0, lines: vec![NewLine { item_id: id, qty: 1 }], whatsapp: None, split: vec![] }).unwrap();
         let file = dir.join("copy").join("setu-test.db");
         backup_to(&conn, &file).unwrap();
         assert_eq!(list_backups(&dir.join("copy")).len(), 1);
         // more bills after the backup, then restore: back to one bill
-        save_bill(&mut conn, NewBill { customer: "".into(), phone: None, mode: "Cash".into(), discount: 0, lines: vec![NewLine { item_id: id, qty: 1 }], split: vec![] }).unwrap();
+        save_bill(&mut conn, NewBill { customer: "".into(), phone: None, mode: "Cash".into(), discount: 0, lines: vec![NewLine { item_id: id, qty: 1 }], whatsapp: None, split: vec![] }).unwrap();
         let safety = restore_from(&mut conn, &file, &dir.join("safety")).unwrap();
         let n: i64 = conn.query_row("SELECT COUNT(*) FROM bills", [], |r| r.get(0)).unwrap();
         assert_eq!(n, 1);
@@ -1098,7 +1113,7 @@ mod tests {
         let id: i64 = conn.query_row("SELECT id FROM items WHERE code='R101'", [], |r| r.get(0)).unwrap();
         let b = save_bill(
             &mut conn,
-            NewBill { customer: "".into(), phone: None, mode: "UPI".into(), discount: 0, lines: vec![NewLine { item_id: id, qty: 2 }], split: vec![] },
+            NewBill { customer: "".into(), phone: None, mode: "UPI".into(), discount: 0, lines: vec![NewLine { item_id: id, qty: 2 }], whatsapp: None, split: vec![] },
         )
         .unwrap();
         assert_eq!(b.no, "INV-00001");
@@ -1108,14 +1123,14 @@ mod tests {
         // unknown item → nothing is saved
         let err = save_bill(
             &mut conn,
-            NewBill { customer: "X".into(), phone: None, mode: "UPI".into(), discount: 0, lines: vec![NewLine { item_id: 99999, qty: 1 }], split: vec![] },
+            NewBill { customer: "X".into(), phone: None, mode: "UPI".into(), discount: 0, lines: vec![NewLine { item_id: 99999, qty: 1 }], whatsapp: None, split: vec![] },
         );
         assert!(err.is_err());
         let bills: i64 = conn.query_row("SELECT COUNT(*) FROM bills", [], |r| r.get(0)).unwrap();
         assert_eq!(bills, 1);
         assert_eq!(peek_next_no(&conn).unwrap(), "INV-00002");
         // credit bill → added to credit_balances
-        save_bill(&mut conn, NewBill { customer: "Sharma Traders".into(), phone: None, mode: "Credit".into(), discount: 0, lines: vec![NewLine { item_id: id, qty: 1 }], split: vec![] }).unwrap();
+        save_bill(&mut conn, NewBill { customer: "Sharma Traders".into(), phone: None, mode: "Credit".into(), discount: 0, lines: vec![NewLine { item_id: id, qty: 1 }], whatsapp: None, split: vec![] }).unwrap();
         let st = stats(&conn).unwrap();
         assert_eq!(st.credit_total, 56700); // 540 + 5% GST = 567
         assert_eq!(st.credit_customers, 1);

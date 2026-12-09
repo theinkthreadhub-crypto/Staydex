@@ -169,9 +169,10 @@ fn next_bill_no(db: State<Db>) -> Res<String> {
 fn save_bill(db: State<Db>, bill: db::NewBill) -> Res<db::BillSummary> {
     let mut c = lock(&db)?;
     let phone = horeca::clean_phone(&bill.phone.clone().unwrap_or_default());
+    let send = bill.whatsapp.unwrap_or(true);
     let b = db::save_bill(&mut c, bill)?;
     // counter bills also go to the customer's WhatsApp when a number is given
-    if phone.len() >= 12 {
+    if send && phone.len() >= 12 {
         let id: i64 = c.query_row("SELECT id FROM bills WHERE no=?1", [&b.no], |r| r.get(0)).map_err(db::e)?;
         let text = horeca::bill_text(&c, id)?;
         db::wa_queue(&c, &phone, &text, "bill")?;
@@ -429,6 +430,19 @@ async fn print_kot(db: State<'_, Db>, kot_no: i64) -> Res<()> {
     print::run_job(job)
 }
 
+/// KOT for the counter / takeaway bill: kitchen WhatsApp, then the KOT printer.
+#[tauri::command]
+async fn counter_kot(db: State<'_, Db>, lines: Vec<db::NewLine>, customer: String, print: bool) -> Res<i64> {
+    let (k, bytes, printer, copies) = {
+        let mut c = lock(&db)?;
+        horeca::counter_kot(&mut c, &lines, &customer)?
+    };
+    if print && !printer.is_empty() {
+        print::run_job((printer, bytes, copies)).map_err(|err| format!("KOT #{} sent, but printing failed: {err}", k.no))?;
+    }
+    Ok(k.no)
+}
+
 #[tauri::command]
 fn latest_kot_no(db: State<Db>) -> Res<Option<i64>> {
     let c = lock(&db)?;
@@ -497,9 +511,9 @@ fn save_customer(db: State<Db>, input: biz::CustomerInput) -> Res<()> {
 }
 
 #[tauri::command]
-fn customer_bills(db: State<Db>, phone: String) -> Res<Vec<biz::CustomerBill>> {
+fn customer_bills(db: State<Db>, phone: String, name: String) -> Res<Vec<biz::CustomerBill>> {
     let c = lock(&db)?;
-    biz::customer_bills(&c, &phone)
+    biz::customer_bills(&c, &phone, &name)
 }
 
 #[tauri::command]
@@ -864,7 +878,7 @@ pub fn run() {
             list_rooms, check_in, room_service_order, check_out, set_room_status,
             run_report, day_book, send_day_book, bill_register, export_csv,
             wa_status, wa_start, wa_stop, wa_logout, wa_recent, wa_retry, wa_test, wa_send_text,
-            list_printers, print_bill, print_kot, print_order, latest_kot_no, print_test, print_preview, bill_detail,
+            list_printers, print_bill, print_kot, print_order, latest_kot_no, counter_kot, print_test, print_preview, bill_detail,
             list_customers, find_customer, save_customer, customer_bills, list_dues, receive_due,
             save_reservation, list_reservations, set_reservation_status,
             add_cash, list_cash, delete_cash,

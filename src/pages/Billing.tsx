@@ -1,10 +1,11 @@
-import { Clock, Minus, Plus, Printer, QrCode, Search, ShoppingBag, UtensilsCrossed, X } from 'lucide-react'
+import { ChefHat, Clock, Minus, Plus, Printer, QrCode, Search, ShoppingBag, UtensilsCrossed, X } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { FinishDialog } from '../components/FinishDialog'
 import { OrderPanel } from '../components/OrderPanel'
 import { CustomerHint, DiscountInput, discountPaise, newPay, noDiscount, payPayload, PayBox, useCustomerLookup, type Discount, type PayState } from '../components/PayBox'
 import { Button, Card, Input, Kbd } from '../components/ui'
 import { catColor, type Category, type Item } from '../data/sample'
-import { computeTotals, isDesktop, v2, v3, type OrderView, type Settings, type TableView } from '../lib/api'
+import { computeTotals, isDesktop, v2, v3, type Customer, type OrderView, type Settings, type TableView } from '../lib/api'
 import { printBill } from '../lib/print'
 import { cn, inr } from '../lib/utils'
 
@@ -19,6 +20,8 @@ type Props = {
   focusSignal: number
   horeca: boolean
   settings: Settings
+  openTableId: number | null
+  onTableOpened: () => void
   onSaved: () => Promise<void>
   notify: (msg: string) => void
 }
@@ -29,7 +32,7 @@ const since = (iso: string | null) => {
   return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${m % 60}m`
 }
 
-export function Billing({ items, nextNo, online, focusSignal, horeca, settings, onSaved, notify }: Props) {
+export function Billing({ items, nextNo, online, focusSignal, horeca, settings, openTableId, onTableOpened, onSaved, notify }: Props) {
   const [lines, setLines] = useState<Line[]>([])
   const [saving, setSaving] = useState(false)
   const [query, setQuery] = useState('')
@@ -37,7 +40,7 @@ export function Billing({ items, nextNo, online, focusSignal, horeca, settings, 
   const [phone, setPhone] = useState('')
   const categories = useMemo(() => ['All', ...Array.from(new Set(items.map((i) => i.cat)))], [items])
   const [hi, setHi] = useState(0)
-  const [customer, setCustomer] = useState('Walk-in Customer')
+  const [customer, setCustomer] = useState('')
   const [discount, setDiscount] = useState<Discount>(noDiscount)
   const [pay, setPay] = useState<PayState>(newPay('UPI'))
   const [lastNo, setLastNo] = useState<string | null>(null)
@@ -47,6 +50,31 @@ export function Billing({ items, nextNo, online, focusSignal, horeca, settings, 
   const discountRef = useRef<HTMLInputElement>(null)
   const customerRef = useRef<HTMLInputElement>(null)
   const known = useCustomerLookup(phone, customer, setCustomer)
+  // quantities already sent to the kitchen for this counter bill (item id → qty)
+  const [sent, setSent] = useState<Record<number, number>>({})
+  const [finish, setFinish] = useState<{ wa: boolean; kot: boolean; print: boolean } | null>(null)
+  const [suggest, setSuggest] = useState<Customer[]>([])
+  useEffect(() => {
+    const q = customer.trim()
+    if (!isDesktop || q.length < 2 || q === 'Walk-in Customer') { setSuggest([]); return }
+    const t = setTimeout(() => v3.listCustomers(q, 8).then(setSuggest).catch(() => {}), 200)
+    return () => clearTimeout(t)
+  }, [customer])
+  const unsent = lines.map((l) => ({ item_id: l.item.id, qty: l.qty - (sent[l.item.id] ?? 0) })).filter((l) => l.qty > 0)
+  const sendKot = async (quiet = false) => {
+    if (!unsent.length) { if (!quiet) notify('Nothing new to send to the kitchen'); return true }
+    try {
+      const no = await v3.counterKot(unsent, customer, true)
+      setSent(Object.fromEntries(lines.map((l) => [l.item.id, l.qty])))
+      notify(`KOT #${no} sent to kitchen`)
+      return true
+    } catch (err) {
+      notify(String(err).replace(/^Error: /, ''))
+      return !String(err).includes('Nothing new')
+    }
+  }
+  const remember = (k: string, d: boolean) => { try { const v = localStorage.getItem(`setu.finish.${k}`); return v === null ? d : v === '1' } catch { return d } }
+  const keep = (k: string, v: boolean) => { try { localStorage.setItem(`setu.finish.${k}`, v ? '1' : '0') } catch { /* private mode */ } }
 
   useEffect(() => {
     searchRef.current?.focus()
@@ -89,20 +117,30 @@ export function Billing({ items, nextNo, online, focusSignal, horeca, settings, 
 
   const print = (no: string) => printBill(no, settings).catch((err) => notify(`Saved, but printing failed: ${String(err).replace(/^Error: /, '')}`))
 
+  // Charge: first ask what to do with this bill (WhatsApp, KOT, print)
   const save = async () => {
     if (!lines.length) return notify('Add an item first')
     if (saving) return
     const p = payPayload(pay, totals.total)
     if (p.error) return notify(p.error)
+    if (!finish) {
+      setFinish({ wa: phone.length === 10 && remember('wa', true), kot: horeca && unsent.length > 0 && remember('kot', true), print: remember('print', settings.print_auto_bill === '1') })
+      return
+    }
+    const choice = finish
+    keep('wa', choice.wa); keep('print', choice.print); if (horeca && unsent.length) keep('kot', choice.kot)
+    setFinish(null)
     setSaving(true)
     try {
-      const bill = await v3.saveBill({ customer, phone, mode: p.mode, split: p.split, discount: totals.discount, lines: lines.map((l) => ({ item_id: l.item.id, qty: l.qty })) })
-      notify(`${bill.no} saved · ${inr(bill.total)}${phone.length === 10 ? ' · WhatsApp queued' : ''}`)
+      if (choice.kot && unsent.length) await sendKot(true)
+      const bill = await v3.saveBill({ customer, phone, whatsapp: choice.wa, mode: p.mode, split: p.split, discount: totals.discount, lines: lines.map((l) => ({ item_id: l.item.id, qty: l.qty })) })
+      notify(`${bill.no} saved · ${inr(bill.total)}${choice.wa && phone.length === 10 ? ' · bill sent on WhatsApp' : ''}`)
       setLastNo(bill.no)
-      if (settings.print_auto_bill === '1' && isDesktop) print(bill.no)
+      if (choice.print && isDesktop) print(bill.no)
+      setSent({})
       setLines([])
       setDiscount(noDiscount)
-      setCustomer('Walk-in Customer')
+      setCustomer('')
       setPhone('')
       setPay(newPay(pay.split ? 'UPI' : pay.mode))
       await onSaved()
@@ -114,6 +152,16 @@ export function Billing({ items, nextNo, online, focusSignal, horeca, settings, 
     }
   }
 
+  useEffect(() => {
+    if (openTableId === null) return
+    v2.listTables().then((ts) => {
+      const t = ts.find((x) => x.id === openTableId)
+      if (t?.order_id) openTable(t)
+      onTableOpened()
+    }).catch(() => onTableOpened())
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openTableId])
+
   const openTable = async (t: TableView) => {
     try {
       setOpen({ order: await v2.getOrder(t.order_id!), title: `Table ${t.name}` })
@@ -124,19 +172,22 @@ export function Billing({ items, nextNo, online, focusSignal, horeca, settings, 
 
   // Billing shortcuts
   const saveRef = useRef(save)
+  const sendKotRef = useRef(() => sendKot())
   useEffect(() => {
     saveRef.current = save
+    sendKotRef.current = () => sendKot()
   })
   useEffect(() => {
     if (open) return
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'F10') { e.preventDefault(); saveRef.current() }
+      else if (e.key === 'F4' && horeca) { e.preventDefault(); sendKotRef.current() }
       else if (e.key === 'F3') { e.preventDefault(); customerRef.current?.select() }
       else if (e.key === 'F6') { e.preventDefault(); discountRef.current?.select() }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [open])
+  }, [open, horeca])
 
   const onSearchKey = (e: ReactKeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'ArrowRight' || e.key === 'ArrowDown') { e.preventDefault(); setHi((h) => Math.min(h + 1, visible.length - 1)) }
@@ -268,7 +319,12 @@ export function Billing({ items, nextNo, online, focusSignal, horeca, settings, 
               </label>
               <label className="flex flex-col gap-1.5">
                 <span className="text-xs font-semibold text-muted-foreground">Customer · F3</span>
-                <Input ref={customerRef} value={customer} onChange={(e) => setCustomer(e.target.value)} className="font-semibold" />
+                <Input ref={customerRef} value={customer} list="cust-suggest" placeholder="Walk-in Customer" onChange={(e) => {
+                  const v = e.target.value
+                  const hit = suggest.find((c) => `${c.name}${c.phone ? ` · ${c.phone}` : ''}` === v)
+                  if (hit) { setCustomer(hit.name); if (hit.phone) setPhone(hit.phone) } else setCustomer(v)
+                }} className="font-semibold" />
+                <datalist id="cust-suggest">{suggest.map((c) => <option key={c.id} value={`${c.name}${c.phone ? ` · ${c.phone}` : ''}`} />)}</datalist>
               </label>
             </div>
             <div className="mt-1.5 min-h-4"><CustomerHint c={known} /></div>
@@ -325,13 +381,26 @@ export function Billing({ items, nextNo, online, focusSignal, horeca, settings, 
             <Button size="lg" onClick={save} disabled={saving} className="mt-4 w-full">
               Charge {inr(totals.total)} <Kbd className="bg-white/20 text-white">F10</Kbd>
             </Button>
-            <div className="mt-2 grid grid-cols-2 gap-2">
+            <div className={cn('mt-2 grid gap-2', horeca ? 'grid-cols-3' : 'grid-cols-2')}>
+              {horeca && <Button variant="secondary" disabled={!unsent.length} onClick={() => sendKot()} title="Send to kitchen (F4)"><ChefHat className="size-4" aria-hidden /> KOT{unsent.length ? ` (${unsent.reduce((s, l) => s + l.qty, 0)})` : ''}</Button>}
               <Button variant="secondary" disabled={!lastNo} onClick={() => lastNo && print(lastNo).then(() => notify(`Printing ${lastNo}`))}><Printer className="size-4" aria-hidden /> Print last</Button>
-              <Button variant="secondary" disabled={!lines.length} onClick={() => { setLines([]); setDiscount(noDiscount) }}>Clear bill</Button>
+              <Button variant="secondary" disabled={!lines.length} onClick={() => { setLines([]); setSent({}); setDiscount(noDiscount) }}>Clear</Button>
             </div>
           </Card>
         </aside>
       </div>
+      {finish && (
+        <FinishDialog
+          total={totals.total}
+          phone={phone}
+          horeca={horeca}
+          unsentQty={unsent.reduce((x, l) => x + l.qty, 0)}
+          value={finish}
+          onChange={setFinish}
+          onConfirm={save}
+          onCancel={() => setFinish(null)}
+        />
+      )}
     </div>
   )
 }

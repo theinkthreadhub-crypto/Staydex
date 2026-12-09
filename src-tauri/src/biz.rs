@@ -32,10 +32,16 @@ pub struct Customer {
     pub due: i64,
 }
 
-const CUSTOMER_SQL: &str = "SELECT c.id, c.phone, c.name, c.address, c.gstin, c.birthday, c.anniversary, c.notes,
-        (SELECT COUNT(*) FROM bills b WHERE b.phone=c.phone AND b.deleted_at IS NULL),
-        (SELECT COALESCE(SUM(total),0) FROM bills b WHERE b.phone=c.phone AND b.deleted_at IS NULL),
-        (SELECT MAX(day) FROM bills b WHERE b.phone=c.phone AND b.deleted_at IS NULL),
+const CUSTOMER_SQL: &str = "SELECT c.id, CASE WHEN c.phone LIKE '~%' THEN '' ELSE c.phone END, c.name, c.address, c.gstin, c.birthday, c.anniversary, c.notes,
+        CASE WHEN c.phone LIKE '~%'
+             THEN (SELECT COUNT(*) FROM bills b WHERE b.phone='' AND b.customer=c.name AND b.deleted_at IS NULL)
+             ELSE (SELECT COUNT(*) FROM bills b WHERE b.phone=c.phone AND b.deleted_at IS NULL) END,
+        CASE WHEN c.phone LIKE '~%'
+             THEN (SELECT COALESCE(SUM(total),0) FROM bills b WHERE b.phone='' AND b.customer=c.name AND b.deleted_at IS NULL)
+             ELSE (SELECT COALESCE(SUM(total),0) FROM bills b WHERE b.phone=c.phone AND b.deleted_at IS NULL) END,
+        CASE WHEN c.phone LIKE '~%'
+             THEN (SELECT MAX(day) FROM bills b WHERE b.phone='' AND b.customer=c.name AND b.deleted_at IS NULL)
+             ELSE (SELECT MAX(day) FROM bills b WHERE b.phone=c.phone AND b.deleted_at IS NULL) END,
         COALESCE((SELECT amount FROM credit_balances cb WHERE cb.customer=c.name AND c.name != ''),0)
      FROM customers c";
 
@@ -96,9 +102,13 @@ pub struct CustomerInput {
 
 pub fn save_customer(conn: &Connection, c: CustomerInput) -> Res<()> {
     let phone = phone10(&c.phone);
-    if phone.is_empty() {
-        return Err("Enter a 10-digit mobile number".into());
-    }
+    let phone = if !phone.is_empty() {
+        phone
+    } else if !c.name.trim().is_empty() {
+        db::name_key(&c.name) // no mobile number: kept by name
+    } else {
+        return Err("Enter a name or a 10-digit mobile number".into());
+    };
     let md = |v: &str| -> Res<String> {
         let v = v.trim();
         if v.is_empty() || NaiveDate::parse_from_str(&format!("2000-{v}"), "%Y-%m-%d").is_ok() {
@@ -127,12 +137,18 @@ pub struct CustomerBill {
     pub mode: String,
 }
 
-pub fn customer_bills(conn: &Connection, phone: &str) -> Res<Vec<CustomerBill>> {
+pub fn customer_bills(conn: &Connection, phone: &str, name: &str) -> Res<Vec<CustomerBill>> {
+    let p = phone10(phone);
+    if p.is_empty() && name.trim().is_empty() {
+        return Ok(vec![]);
+    }
+    // with a mobile number: bills on that number; without: bills with this name and no number
     let mut st = conn
-        .prepare("SELECT no, day, total, CASE WHEN split=1 THEN 'Split' ELSE mode END FROM bills WHERE phone=?1 AND deleted_at IS NULL ORDER BY id DESC LIMIT 30")
+        .prepare("SELECT no, day, total, CASE WHEN split=1 THEN 'Split' ELSE mode END FROM bills
+                  WHERE (CASE WHEN ?1 != '' THEN phone=?1 ELSE phone='' AND customer=?2 END) AND deleted_at IS NULL ORDER BY id DESC LIMIT 30")
         .map_err(e)?;
     let rows = st
-        .query_map(params![phone10(phone)], |r| Ok(CustomerBill { no: r.get(0)?, day: r.get(1)?, total: r.get(2)?, mode: r.get(3)? }))
+        .query_map(params![p, name.trim()], |r| Ok(CustomerBill { no: r.get(0)?, day: r.get(1)?, total: r.get(2)?, mode: r.get(3)? }))
         .map_err(e)?
         .collect::<Result<Vec<_>, _>>()
         .map_err(e)?;
@@ -712,6 +728,26 @@ mod tests {
     }
 
     #[test]
+    fn name_only_customer_and_counter_kot() {
+        let mut c = conn();
+        crate::horeca::seed(&mut c, false).unwrap();
+        let id: i64 = c.query_row("SELECT id FROM items WHERE kind='menu' ORDER BY id LIMIT 1", [], |r| r.get(0)).unwrap();
+        for _ in 0..2 {
+            db::save_bill(&mut c, db::NewBill { customer: "Ramesh Ji".into(), phone: None, mode: "Cash".into(), discount: 0, lines: vec![db::NewLine { item_id: id, qty: 1 }], whatsapp: None, split: vec![] }).unwrap();
+        }
+        let list = list_customers(&c, "ramesh", 10, 0).unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!((list[0].name.as_str(), list[0].phone.as_str(), list[0].visits), ("Ramesh Ji", "", 2));
+        save_customer(&c, CustomerInput { phone: "".into(), name: "Ramesh Ji".into(), address: "Orai".into(), gstin: "".into(), birthday: "".into(), anniversary: "".into(), notes: "".into() }).unwrap();
+        assert_eq!(list_customers(&c, "ramesh", 10, 0).unwrap()[0].address, "Orai");
+        let (k, bytes, _, _) = crate::horeca::counter_kot(&mut c, &[db::NewLine { item_id: id, qty: 2 }], "Ramesh Ji").unwrap();
+        assert_eq!(k.table, "Counter - Ramesh Ji");
+        assert!(bytes.len() > 20);
+        let (k2, ..) = crate::horeca::counter_kot(&mut c, &[db::NewLine { item_id: id, qty: 1 }], "").unwrap();
+        assert_eq!(k2.no, k.no + 1);
+    }
+
+    #[test]
     fn room_double_booking_blocked() {
         let mut c = conn();
         crate::horeca::seed(&mut c, true).unwrap();
@@ -736,7 +772,7 @@ mod tests {
                 mode: "Cash".into(),
                 discount: 0,
                 lines: vec![db::NewLine { item_id: id, qty: 1 }],
-                split: vec![db::Pay { mode: "Cash".into(), amount: 30000 }, db::Pay { mode: "Credit".into(), amount: 26700 }],
+                whatsapp: None, split: vec![db::Pay { mode: "Cash".into(), amount: 30000 }, db::Pay { mode: "Credit".into(), amount: 26700 }],
             },
         )
         .unwrap();
@@ -753,7 +789,7 @@ mod tests {
         // split total must match
         let bad = db::save_bill(
             &mut c,
-            db::NewBill { customer: "".into(), phone: None, mode: "Cash".into(), discount: 0, lines: vec![db::NewLine { item_id: id, qty: 1 }], split: vec![db::Pay { mode: "Cash".into(), amount: 99_999_999 }, db::Pay { mode: "UPI".into(), amount: 0 }] },
+            db::NewBill { customer: "".into(), phone: None, mode: "Cash".into(), discount: 0, lines: vec![db::NewLine { item_id: id, qty: 1 }], whatsapp: None, split: vec![db::Pay { mode: "Cash".into(), amount: 99_999_999 }, db::Pay { mode: "UPI".into(), amount: 0 }] },
         );
         assert!(bad.is_err());
     }

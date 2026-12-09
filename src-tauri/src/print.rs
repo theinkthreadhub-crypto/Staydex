@@ -640,21 +640,28 @@ pub fn kot_doc(conn: &Connection, kot_no: i64) -> Res<Doc> {
         .prepare("SELECT l.name, l.qty, l.note, l.source FROM hrc_order_lines l JOIN hrc_kots k ON k.id=l.kot_id WHERE k.no=?1 AND l.void=0 ORDER BY l.id")
         .map_err(e)?;
     let rows: Vec<(String, i64, String, String)> = st.query_map(params![kot_no], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).map_err(e)?.collect::<Result<_, _>>().map_err(e)?;
+    let qr = rows.iter().any(|r| r.3 == "qr");
+    let rows: Vec<(String, i64, String)> = rows.into_iter().map(|r| (r.0, r.1, r.2)).collect();
+    Ok(kot_lines_doc(&s, kot_no, &place, &created_at, &rows, qr))
+}
+
+/// KOT layout shared by table, room and counter orders.
+pub fn kot_lines_doc(s: &HashMap<String, String>, kot_no: i64, place: &str, created_at: &str, rows: &[(String, i64, String)], qr: bool) -> Doc {
     // KOT on the bill printer ("same as bill printer") uses the bill printer's paper width
     let same = s.get("print_kot_printer").map(|p| p.is_empty()).unwrap_or(true);
-    let width = width_of(&s, if same { "print_bill_width" } else { "print_kot_width" });
-    let big = on(&s, "print_kot_big", true);
+    let width = width_of(s, if same { "print_bill_width" } else { "print_kot_width" });
+    let big = on(s, "print_kot_big", true);
     let mut l = vec![c(format!("KOT #{kot_no}"), true, true), c(place, true, true)];
     l.push(pair(format!("{}-{}-{}", &created_at[8..10], &created_at[5..7], &created_at[..4]), format!("Time: {}", &created_at[11..16])));
     let user = db::current_user();
     if !user.is_empty() {
         l.push(t(format!("By: {user}")));
     }
-    if rows.iter().any(|r| r.3 == "qr") {
+    if qr {
         l.push(t("Ordered by guest (QR)"));
     }
     l.push(Ln::Sep);
-    for (name, qty, note, _) in &rows {
+    for (name, qty, note) in rows {
         l.push(Ln::Text { s: format!("{qty} x {name}"), center: false, bold: true, big });
         if !note.is_empty() {
             l.push(t(format!("   >> {note}")));
@@ -662,7 +669,7 @@ pub fn kot_doc(conn: &Connection, kot_no: i64) -> Res<Doc> {
     }
     l.push(Ln::Sep);
     l.push(t(format!("{} items", rows.iter().map(|r| r.1).sum::<i64>())));
-    Ok(Doc { width, lines: l, cut: on(&s, "print_cut", true), drawer: false })
+    Doc { width, lines: l, cut: on(s, "print_cut", true), drawer: false }
 }
 
 pub fn test_doc(conn: &Connection, width: u32) -> Res<Doc> {
@@ -695,6 +702,12 @@ pub fn kot_job(conn: &Connection, kot_no: i64) -> Res<(String, Vec<u8>, usize)> 
     let s = db::get_settings(conn)?;
     let printer = s.get("print_kot_printer").filter(|p| !p.is_empty()).or_else(|| s.get("print_bill_printer")).cloned().unwrap_or_default();
     Ok((printer, kot_doc(conn, kot_no)?.escpos(), copies(&s, "print_kot_copies")))
+}
+
+/// Printer and copies for KOTs (falls back to the bill printer).
+pub fn kot_printer(s: &HashMap<String, String>) -> (String, usize) {
+    let printer = s.get("print_kot_printer").filter(|p| !p.is_empty()).or_else(|| s.get("print_bill_printer")).cloned().unwrap_or_default();
+    (printer, copies(s, "print_kot_copies"))
 }
 
 pub fn run_job(job: (String, Vec<u8>, usize)) -> Res<()> {
@@ -733,7 +746,7 @@ mod tests {
                 mode: "Cash".into(),
                 discount: 1000,
                 lines: vec![db::NewLine { item_id: id, qty: 3 }],
-                split: vec![db::Pay { mode: "Cash".into(), amount: 99_999 }, db::Pay { mode: "UPI".into(), amount: 0 }],
+                whatsapp: None, split: vec![db::Pay { mode: "Cash".into(), amount: 99_999 }, db::Pay { mode: "UPI".into(), amount: 0 }],
             },
         );
         // split must match the total: compute the real total and retry
@@ -750,7 +763,7 @@ mod tests {
                 mode: "Cash".into(),
                 discount: 1000,
                 lines: vec![db::NewLine { item_id: id, qty: 3 }],
-                split: vec![db::Pay { mode: "Cash".into(), amount: 2000 }, db::Pay { mode: "UPI".into(), amount: d0 - 2000 }],
+                whatsapp: None, split: vec![db::Pay { mode: "Cash".into(), amount: 2000 }, db::Pay { mode: "UPI".into(), amount: d0 - 2000 }],
             },
         )
         .unwrap();

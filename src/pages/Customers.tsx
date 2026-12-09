@@ -16,7 +16,7 @@ export function Customers({ notify }: { notify: (m: string) => void }) {
     <div className="flex flex-col gap-5">
       <header className="animate-pop flex flex-wrap items-end gap-4">
         <div>
-          <p className="text-sm font-semibold text-muted-foreground">Saved automatically when a bill has a mobile number</p>
+          <p className="text-sm font-semibold text-muted-foreground">Saved automatically when a bill has a customer name or mobile number</p>
           <h1 className="mt-1 text-[34px] leading-tight font-extrabold tracking-[-0.035em]">Customers</h1>
         </div>
         <Segmented options={TABS} value={tab} onChange={setTab} className="ml-auto min-w-[260px]" />
@@ -43,7 +43,7 @@ function CustomerList({ notify }: { notify: (m: string) => void }) {
     setSelInfo(c)
     setSel(c ? { phone: c.phone, name: c.name, address: c.address, gstin: c.gstin, birthday: c.birthday, anniversary: c.anniversary, notes: c.notes } : { ...empty })
     setBills([])
-    if (c) v3.customerBills(c.phone).then(setBills).catch(() => {})
+    if (c) v3.customerBills(c.phone, c.name).then(setBills).catch(() => {})
   }
   const save = async () => {
     if (!sel) return
@@ -78,7 +78,7 @@ function CustomerList({ notify }: { notify: (m: string) => void }) {
                     {c.name || <span className="text-muted-foreground">(no name)</span>}
                     {(c.birthday === md || c.anniversary === md) && <Cake className="ml-1.5 inline size-4 text-[var(--c-pink)]" aria-label="Celebration today" />}
                   </td>
-                  <td className="num px-3">{c.phone}</td>
+                  <td className="num px-3">{c.phone || <span className="text-muted-foreground">—</span>}</td>
                   <td className="num px-3 text-right">{c.visits}</td>
                   <td className="num px-3 text-right font-semibold">{inr(c.spent)}</td>
                   <td className="px-3 text-muted-foreground">{c.last_visit ?? '—'}</td>
@@ -98,7 +98,7 @@ function CustomerList({ notify }: { notify: (m: string) => void }) {
             <h2 className="text-xl font-extrabold">{selInfo ? selInfo.name || selInfo.phone : 'New customer'}</h2>
             {selInfo && <p className="text-sm text-muted-foreground">{selInfo.visits} visits · {inr(selInfo.spent)} spent{selInfo.due > 0 ? ` · due ${inr(selInfo.due)}` : ''}</p>}
             <div className="grid grid-cols-2 gap-3">
-              <Field label="Mobile *"><Input value={sel.phone} disabled={!!selInfo} inputMode="numeric" onChange={(e) => setSel({ ...sel, phone: e.target.value.replace(/\D/g, '').slice(0, 10) })} /></Field>
+              <Field label="Mobile"><Input value={sel.phone} disabled={!!selInfo} placeholder={selInfo ? 'Not given' : '10-digit'} inputMode="numeric" onChange={(e) => setSel({ ...sel, phone: e.target.value.replace(/\D/g, '').slice(0, 10) })} /></Field>
               <Field label="Name"><Input value={sel.name} onChange={set('name')} /></Field>
             </div>
             <Field label="Address"><Input value={sel.address} onChange={set('address')} /></Field>
@@ -108,7 +108,7 @@ function CustomerList({ notify }: { notify: (m: string) => void }) {
               <Field label="Anniversary (MM-DD)"><Input value={sel.anniversary} placeholder="02-14" onChange={set('anniversary')} /></Field>
             </div>
             <Field label="Notes"><Input value={sel.notes} placeholder="Likes less spicy, regular on Sundays…" onChange={set('notes')} /></Field>
-            <Button onClick={save} disabled={sel.phone.length !== 10}>Save</Button>
+            <Button onClick={save} disabled={sel.phone.length !== 10 && !sel.name.trim()}>Save</Button>
             {bills.length > 0 && (
               <div className="mt-2 border-t pt-3">
                 <p className="mb-2 text-xs font-bold text-muted-foreground uppercase">Recent bills</p>

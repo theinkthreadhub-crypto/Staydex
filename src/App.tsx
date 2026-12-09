@@ -35,6 +35,7 @@ export default function App() {
   const [focusSearch, setFocusSearch] = useState(0)
   const [qrCount, setQrCount] = useState(0)
   const [prefill, setPrefill] = useState<CheckInPrefill | null>(null)
+  const [openTableId, setOpenTableId] = useState<number | null>(null)
 
   const edition = (settings.edition as Edition) || 'retail'
   const horeca = edition !== 'retail'
@@ -216,8 +217,8 @@ export default function App() {
         onLogout={logout}
       />
       <main className="mx-auto max-w-[1400px] px-6 pt-8 pb-16">
-        {page === 'dashboard' && <Dashboard stats={stats} bills={bills} settings={{ ...settings, owner_name: user?.name ?? settings.owner_name }} onNewBill={openBilling} />}
-        {page === 'billing' && <Billing items={sellable} nextNo={nextNo} online={online} focusSignal={focusSearch} horeca={horeca} settings={settings} onSaved={refresh} notify={notify} />}
+        {page === 'dashboard' && <Dashboard stats={stats} bills={bills} settings={{ ...settings, owner_name: user?.name ?? settings.owner_name }} horeca={horeca} onNewBill={openBilling} onOpenTable={(id) => { setOpenTableId(id); setPage('billing') }} onTables={() => setPage('tables')} />}
+        {page === 'billing' && <Billing items={sellable} nextNo={nextNo} online={online} focusSignal={focusSearch} horeca={horeca} settings={settings} openTableId={openTableId} onTableOpened={() => setOpenTableId(null)} onSaved={refresh} notify={notify} />}
         {page === 'tables' && <Tables items={items} settings={settings} notify={notify} onChanged={refresh} onQrCount={setQrCount} />}
         {page === 'rooms' && <Rooms items={items} settings={settings} prefill={prefill} notify={notify} onChanged={() => { setPrefill(null); refresh() }} />}
         {page === 'bookings' && <Bookings edition={edition} notify={notify} onCheckIn={(p) => { setPrefill(p); setPage('rooms') }} onOpenTable={openTableFromBooking} />}

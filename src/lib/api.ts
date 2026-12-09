@@ -220,8 +220,8 @@ export type BackupInfo = { default_dir: string; extra_dir: string; drives: strin
 export type DayBook3 = DayBook & { income: number; expense: number; income_by: [string, number, number][]; expense_by: [string, number, number][]; cash_in_hand: number; net: number; reservations: number }
 
 export const v3 = {
-  saveBill: (bill: NewBill & { split: Pay[] }): Promise<BillSummary> => (isDesktop ? invoke('save_bill', { bill }) : api.saveBill(bill)),
-  billOrder: (input: { order_id: number; mode: PaymentMode; discount: number; customer: string; phone: string; split: Pay[] }): Promise<BillSummary> => call('bill_order', { input }),
+  saveBill: (bill: NewBill & { split: Pay[]; whatsapp?: boolean }): Promise<BillSummary> => (isDesktop ? invoke('save_bill', { bill }) : api.saveBill(bill)),
+  billOrder: (input: { order_id: number; mode: PaymentMode; discount: number; customer: string; phone: string; split: Pay[]; whatsapp?: boolean }): Promise<BillSummary> => call('bill_order', { input }),
   checkOut: (input: { stay_id: number; nights: number; mode: PaymentMode; discount: number; split: Pay[] }): Promise<BillSummary> => call('check_out', { input }),
 
   listPrinters: (): Promise<Printer[]> => call('list_printers'),
@@ -229,13 +229,14 @@ export const v3 = {
   printKot: (kotNo: number): Promise<void> => call('print_kot', { kotNo }),
   printTest: (printer: string, width: number): Promise<void> => call('print_test', { printer, width }),
   printOrder: (orderId: number, discount: number): Promise<void> => call('print_order', { orderId, discount }),
+  counterKot: (lines: { item_id: number; qty: number }[], customer: string, print: boolean): Promise<number> => call('counter_kot', { lines, customer, print }),
   printPreview: (kind: 'bill' | 'kot'): Promise<string> => call('print_preview', { kind }),
   billDetail: (no: string): Promise<BillDetail> => call('bill_detail', { no }),
 
   listCustomers: (search: string, limit = 100, offset = 0): Promise<Customer[]> => call('list_customers', { search, limit, offset }),
   findCustomer: (phone: string): Promise<Customer | null> => (isDesktop ? invoke('find_customer', { phone }) : delay(null)),
   saveCustomer: (input: CustomerInput): Promise<void> => call('save_customer', { input }),
-  customerBills: (phone: string): Promise<{ no: string; day: string; total: number; mode: string }[]> => call('customer_bills', { phone }),
+  customerBills: (phone: string, name: string): Promise<{ no: string; day: string; total: number; mode: string }[]> => call('customer_bills', { phone, name }),
   listDues: (): Promise<[string, number][]> => call('list_dues'),
   receiveDue: (customer: string, amount: number, mode: CashMode): Promise<number> => call('receive_due', { customer, amount, mode }),
 
