@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { cn } from '../lib/utils'
 import { Kbd } from './ui'
 
-export type Page = 'dashboard' | 'billing' | 'tables' | 'rooms' | 'bills' | 'menu' | 'reports' | 'settings' | 'bookings' | 'customers' | 'accounts' | 'staff'
+export type Page = 'dashboard' | 'kitchen' | 'billing' | 'tables' | 'rooms' | 'bills' | 'menu' | 'reports' | 'settings' | 'bookings' | 'customers' | 'accounts' | 'staff'
 export type Tab = { id: Page; label: string; badge?: number }
 
 type Props = {

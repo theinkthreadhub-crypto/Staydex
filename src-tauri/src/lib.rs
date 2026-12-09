@@ -401,6 +401,12 @@ fn fy_sessions(db: State<Db>) -> Res<Vec<(String, String, String, i64, i64)>> {
 // ---------------------------------------------------------------- bill edit / cancel, permissions
 
 #[tauri::command]
+fn report_bills(db: State<Db>, q: reports::ReportQuery, key: String) -> Res<Vec<reports::BillListRow>> {
+    let c = lock(&db)?;
+    reports::report_bills(&c, &q, &key)
+}
+
+#[tauri::command]
 fn list_kots(db: State<Db>, from: String, to: String) -> Res<Vec<(i64, String, String, String, i64, String)>> {
     let c = lock(&db)?;
     horeca::list_kots(&c, &from, &to)
@@ -962,7 +968,7 @@ pub fn run() {
             list_tables, add_table, open_table, get_order, add_order_item, set_line_qty, set_order_customer, send_kot,
             bill_order, cancel_order, list_qr_requests, accept_qr_request, reject_qr_request, lan_info,
             list_rooms, check_in, room_service_order, check_out, set_room_status,
-            run_report, day_book, send_day_book, bill_register, export_csv, save_download, fy_sessions, cancel_bill, edit_bill, bill_history, list_kots, permissions, set_role_perms,
+            run_report, day_book, send_day_book, bill_register, export_csv, save_download, fy_sessions, cancel_bill, edit_bill, bill_history, list_kots, report_bills, permissions, set_role_perms,
             wa_status, wa_start, wa_stop, wa_logout, wa_recent, wa_retry, wa_test, wa_send_text,
             list_printers, print_bill, print_kot, print_order, latest_kot_no, counter_kot, print_test, print_preview, bill_detail,
             list_customers, find_customer, save_customer, customer_bills, list_dues, receive_due,

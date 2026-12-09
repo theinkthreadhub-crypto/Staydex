@@ -1,0 +1,176 @@
+# Setu Design Standard (v1.0, frozen 9 Dec 2026)
+
+This is the **one design standard for every software Aghanya Devanya Enterprises builds**: Setu, HoReCa One,
+school apps, accounting, kiosks, anything new. Any person or AI that changes or adds a screen follows this file.
+Nothing here changes without the owner's written approval.
+
+Style name to give an AI or a designer: **"Apple / iOS-inspired soft UI: bento cards, pill controls, glass top bar"**.
+
+---
+
+## 0. Freeze rules (read first)
+
+1. **Do not redesign.** Do not change colours, fonts, radius, shadows, spacing, the top bar, or how any existing
+   screen looks, unless the owner asks for that exact change.
+2. **New features use existing parts.** A new screen is built only from the components in §3 and the layouts in §4.
+   If something truly new is needed, build it in the same style and add it to this file in the same commit.
+3. **Tokens only.** Never hard-code a colour or size in a screen. Use the CSS variables in `src/index.css`
+   (copied in `design-system/tokens.css`) and the Tailwind names mapped to them.
+4. **Same words, same places.** Buttons, labels and the order of things stay as they are. Primary action at the
+   bottom right of a panel or top right of a page.
+5. **English only in the UI**, short and plain, verb first on buttons ("Send KOT to kitchen", "Save bill").
+6. **Light and dark mode both work** for every new screen.
+7. **Check before you finish:** the new screen sits next to an old one and looks like the same app.
+
+---
+
+## 1. Principles
+
+1. Light grey page (#f5f5f7), white floating cards, radius 24 px, soft wide shadow, no card borders.
+2. Pills everywhere: buttons, tabs, chips, segmented controls. Large main actions use radius 16 px.
+3. One accent: blue #0071e3. Green, orange and red only mean money or status (paid, due, cancelled).
+4. Vivid icon tiles: 40 px squares, radius 12 px, iOS colours, white icon.
+5. Numbers are the hero: big, extra-bold, tight letter-spacing, tabular figures. Labels above numbers small and grey.
+6. Calm density: 24–28 px padding in cards, 24 px gaps, one idea per card.
+7. Everything clickable shows it: cards lift 2 px with a soft blue ring; a chevron sits at the right.
+   **Every number opens its detail.**
+8. Keyboard first for billing; the key shows as a small chip on the button.
+9. Money in Indian format: ₹1,23,456. 0 decimals on tiles, 2 decimals in bills and tables.
+
+---
+
+## 2. Tokens (exact values)
+
+### Colours
+
+| Token | Light | Dark | Use |
+| --- | --- | --- | --- |
+| `--background` | #f5f5f7 | #000000 | Page |
+| `--card` | #ffffff | #1c1c1e | Cards, dialogs, active tab |
+| `--foreground` | #1d1d1f | #f5f5f7 | Text |
+| `--muted` | #f2f2f7 | #2c2c2e | Inputs, secondary buttons, nav track, chips |
+| `--muted-foreground` | #6e6e73 | #98989d | Labels, hints |
+| `--border` | #e8e8ed | #38383a | Table lines, dividers |
+| `--primary` | #0071e3 | #0a84ff | Primary button, links, focus ring |
+| `--primary-soft` / `-foreground` | #e8f2fd / #0058b0 | #0a2540 / #6cb4ff | Selected rows, info |
+| `--success` / `-soft` | #1a7f37 / #e9f8ee | #30d158 / #0d2e18 | Paid, sent, online |
+| `--warning` / `-soft` | #b25000 / #fff4e5 | #ff9f0a / #2e2006 | Due, new, offline, editing |
+| `--danger` / `-soft` | #d70015 / #ffebee | #ff453a / #331210 | Cancel, non-veg, low stock |
+| `--glass` | rgba(255,255,255,.72) | rgba(28,28,30,.72) | Top bar + blur |
+
+Accents: `--c-blue` #007aff · `--c-green` #34c759 · `--c-orange` #ff9500 · `--c-pink` #ff2d55 ·
+`--c-purple` #af52de · `--c-teal` #30b0c7 · `--c-indigo` #5856d6 (dark: #0a84ff #30d158 #ff9f0a #ff375f #bf5af2 #40c8e0 #5e5ce6).
+Logo tile: gradient #0a84ff → #5e5ce6 with a white letter.
+
+### Type — Plus Jakarta Sans (variable), fallback system-ui, letter-spacing −0.011em, tabular numbers
+
+| Role | Size / weight |
+| --- | --- |
+| Greeting | 40 px / 800, tracking −0.035em |
+| Page title | 34 px / 800, tracking −0.035em |
+| Hero number | 52 px / 800 |
+| Bill total | 40 px / 800 |
+| Stat number | 24–26 px / 800 |
+| Card title | 18–20 px / 800 |
+| Body, tables | 14 px / 400–600 |
+| Labels | 13 px / 600 grey |
+| Hints, table headers | 11–12 px / 600–700 |
+
+### Shape, depth, motion
+
+Card radius 24 px · big button/tile 16 px · input 12 px · pills full · card padding 20–28 px · gaps 24 px ·
+shadow `0 1px 2px rgba(0,0,0,.04), 0 8px 24px rgba(0,0,0,.06)` · primary glow `0 6px 16px -6px primary` ·
+dialog shadow `0 24px 80px -12px rgba(0,0,0,.45)` on black 40% + blur · page max 1400 px, side padding 24 px ·
+entrance "pop" 260 ms fade + 6 px rise, cards stagger 40 ms · toast 220 ms · buttons scale .98 on press.
+
+---
+
+## 3. Components (`src/components/ui.tsx` and friends)
+
+| Component | Spec |
+| --- | --- |
+| Button | Pill, semibold. `primary` blue + glow · `secondary` grey · `ghost` grey text. sm 36 px · md 44 px · lg 56 px radius 16 · icon 36 px circle. Danger = primary with `bg-danger` |
+| Card | White, radius 24, shadow, no border |
+| Clickable | Card as a button: hover lift 2 px + 2 px ring primary/30, chevron |
+| Input | Grey fill, radius 12, 44 px; focus = white + 4 px ring primary/25; label above 13 px grey |
+| Big search | 56 px, radius 16, icon left, key chips right |
+| Segmented | Grey pill track, white selected pill, 36 px, 13 px semibold |
+| Badge | Small pill: success, warning, danger, primary, neutral (soft bg + strong text) |
+| Filter chip | Pill; off white/grey, on black with white text; category chips have an 8 px dot |
+| Kbd | 11 px grey box; on blue buttons white 20% |
+| Icon tile | 40 px, radius 12, accent fill, white icon |
+| Toggle | iOS switch, green on; bold title + grey hint |
+| Table | Grey header 11–12 px, 1 px row lines, numbers right, row hover grey, ghost icon actions at row end, clickable rows open detail |
+| Dialog | Centered card radius 24, 420–560 px, blurred dark backdrop; header = grey context line + bold title + X; Esc closes, Enter confirms |
+| Option tile | Row radius 16: icon tile, title, hint, round tick; selected = 2 px blue border + primary-soft |
+| Toast | Black pill bottom centre, white text, green check; 3.2 s |
+| Notice strip | Soft colour block radius 12–16, one sentence |
+| KPI tile | Icon tile + 13 px label + 24 px value + 12 px sub-line, clickable |
+| Charts | Area line (blue + soft fill), rings, donut; dotted guides; legend dots |
+| Avatar | 40 px coloured circle, white initials |
+| Veg mark | 16 px square with dot: green veg, red non-veg |
+
+---
+
+## 4. Layout
+
+- **Top bar** (sticky glass, 1 px bottom line): logo tile + name + business name · grey pill track of tabs
+  (active = white pill, pink count badge) · **More ▾** dropdown · right: search pill (Ctrl K), sync pill
+  (green Synced / orange Offline · n), dark-mode button, user pill (name, role, lock).
+- **Page header:** small grey context line → 34 px title → actions right (primary button or segmented tabs).
+  Date-range bar under it where periods matter: Today · Yesterday · Last 7 days · This month · Last 30 days ·
+  This FY · Last FY · From · To.
+- **Work screens:** grid left (flex 999, min 560 px) + sticky right panel 360–430 px.
+- KPI rows `auto-fit minmax(200–240px,1fr)`; item tiles `auto-fill minmax(160–180px,1fr)`.
+- **Settings:** left section menu (icon tiles) + content.
+- No sidebars. Everything wraps; below ~1000 px the right panel drops under the grid.
+
+---
+
+## 5. Module map (how every product is organised)
+
+Top tabs, in this order (hide what an edition or role does not have):
+**Overview · Tables · Rooms · Counter · KOT · Bookings · Reports · Settings · More ▾ (Menu, Customers,
+Income & expenses, Staff & salary)**.
+
+| Module | Must have |
+| --- | --- |
+| Setup / Login | Centered 480 px card, edition tiles, owner mobile + PIN, lockout after 5 wrong PINs |
+| Overview | Greeting + New Bill · running tables strip · Today's sales hero + 7-day chart · Daily goals rings · 4 KPI tiles · Recent bills · Payment mix. Every number clickable |
+| Tables | Table cards by area (free / running / QR waiting), QR orders card with Accept/Reject |
+| Order panel | Search + category chips + menu tiles left; right: lines with KOT/New/QR badges, Send KOT (F4), reprint, KOTs sent chips, customer, totals, PayBox, Settle (F10), Cancel order with reason |
+| Counter | Same layout; Charge (F10); KOT, Print last, Clear; edit mode with reason |
+| Finish dialog | WhatsApp · KOT · Print option tiles; remembers choices |
+| KOT | Today's KOT cards (number, time, place, items, reprint), live every 5 s |
+| Rooms / Bookings | Room cards by floor; check-in/out forms; bookings list by day + form |
+| Reports | Day Book (clickable stats) · Reports (list left, detailed table right with all columns, totals, sort, click row → its bills) · Bill register (filters, row → bill detail) · KOT register |
+| Bill detail | Dialog: customer + payment boxes, items, totals, history; Print · A4 · PDF · Cancel (reason) · Edit |
+| Customers | Customers \| Dues; table + form; Receive dues |
+| Income & expenses | 4 stats, entries list, Expense \| Income form |
+| Staff & salary | Attendance, salary sheet, staff list, advance |
+| Menu | Table with Before GST / GST / Customer pays; form with GST included \| GST extra |
+| Settings | Printing · WhatsApp · Backup · Bulk upload · QR ordering · Users & roles (permission matrix) · Business · Bill number & year |
+
+---
+
+## 6. Behaviour rules
+
+- Keys: F2/Ctrl K search · Enter add · F3 customer · F4 KOT · F6 discount · F10 charge/settle/update ·
+  Enter confirm · Esc close/back.
+- Every number opens its detail; every list row opens its record.
+- Save → Finish dialog; destructive actions (cancel bill, cancel order, edit bill) need a typed reason inline;
+  nothing is deleted, cancelled records stay struck through with history.
+- Permissions: owner sets per role (Manager, Cashier, Waiter). Not allowed = hidden in the UI and refused by
+  the backend with a plain message.
+- Status colours fixed: green paid/sent · orange due/new/editing · red cancelled/non-veg/low stock · blue info.
+- Empty state: one grey sentence + what to do. Every action ends in a toast.
+- Live lists (running tables, QR orders, KOT) refresh every 5 s.
+- Bill numbers: PREFIX/26-27/00001, new series every financial year.
+
+---
+
+## 7. Tech that carries the design
+
+React + TypeScript · Tailwind CSS v4 with CSS variables (`@theme inline`) · shadcn-style components we own,
+variants with `cva` · lucide-react icons · `@fontsource-variable/plus-jakarta-sans`. A new product starts by
+copying `design-system/` (tokens + components) — never by restyling from scratch.

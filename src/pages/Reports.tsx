@@ -32,7 +32,7 @@ export function Reports({ edition, role, settings, notify, initial = {}, go }: {
       </header>
       <DateRange value={range} onChange={setRange} />
       {tab === 'Day Book' && <DayBookView range={range} role={role} notify={notify} open={open} go={(p, o) => go(p, { range, ...o })} />}
-      {tab === 'Reports' && <ReportView key={filter.report} range={range} catalog={catalog} role={role} notify={notify} initial={filter.report} />}
+      {tab === 'Reports' && <ReportView key={filter.report} range={range} catalog={catalog} role={role} notify={notify} initial={filter.report} settings={settings} go={go} />}
       {tab === 'Bill register' && <BillRegister key={`${filter.search}|${filter.mode}|${filter.source}`} range={range} settings={settings} notify={notify} initial={filter} go={go} />}
       {tab === 'KOT register' && <KotRegister range={range} notify={notify} />}
     </div>
@@ -72,7 +72,6 @@ function DayBookView({ range, role, notify, open, go }: { range: Range; role: st
       })}
     </Card>
   )
-  const where = (s: string) => ({ table: 'Dine-in', room: 'Rooms', counter: 'Counter' })[s] ?? s
   return (
     <div className="flex flex-col gap-5">
       <div className="flex flex-wrap items-center gap-3">
@@ -118,19 +117,23 @@ function DayBookView({ range, role, notify, open, go }: { range: Range; role: st
 const measureLabel: Record<string, string> = { sales: 'Sales', bills: 'Bills', avg: 'Average bill', discount: 'Discount', gst: 'GST', qty: 'Quantity' }
 const money = new Set(['sales', 'avg', 'discount', 'gst'])
 
-function ReportView({ range, catalog, role, notify, initial }: { range: Range; catalog: ReportDef[]; role: string; notify: (m: string) => void; initial?: string }) {
+function ReportView({ range, catalog, role, notify, initial, settings, go }: { range: Range; catalog: ReportDef[]; role: string; notify: (m: string) => void; initial?: string; settings: Settings; go: Go }) {
+  const [drill, setDrill] = useState<{ key: string; bills: BillRow[] } | null>(null)
+  const [view, setView] = useState<string | null>(null)
+  const [sort, setSort] = useState<'default' | keyof ReportRow>('default')
   const [sel, setSel] = useState<ReportDef>(catalog.find((r) => r.name.toLowerCase() === initial?.toLowerCase()) ?? catalog[0])
   const [q, setQ] = useState('')
   const [rows, setRows] = useState<ReportRow[]>([])
   useEffect(() => {
     v2.runReport({ level: sel.level, dim: sel.dim, from: range.from, to: range.to, mode: sel.mode, source: sel.source }).then(setRows).catch((e) => notify(String(e)))
   }, [sel, range, notify])
+  useEffect(() => { setDrill(null) }, [sel, range])
+  const openRow = (key: string) => v3.reportBills({ level: sel.level, dim: sel.dim, from: range.from, to: range.to, mode: sel.mode, source: sel.source }, key).then((bills) => setDrill({ key, bills })).catch((e) => notify(String(e)))
   const shown = catalog.filter((r) => !q || r.name.toLowerCase().includes(q.toLowerCase()) || r.group.toLowerCase().includes(q.toLowerCase()))
   const groups = Array.from(new Set(shown.map((r) => r.group)))
   const keyLabel = (k: string) => (sel.dim === 'weekday' ? weekdayName(k) : sel.dim === 'hour' ? hourName(k) : sel.dim === 'source' ? ({ table: 'Dine-in', room: 'Rooms', counter: 'Counter' }[k] ?? k) : k)
   const val = (r: ReportRow) => r[sel.measure]
   const fmt = (n: number) => (money.has(sel.measure) ? inr(n) : n.toLocaleString('en-IN'))
-  const max = Math.max(1, ...rows.map(val))
   const total = rows.reduce((s, r) => s + val(r), 0)
   const exportCsv = async () => {
     const head = [sel.dim, 'bills', 'quantity', 'sales_rs', 'average_rs', 'discount_rs', 'gst_rs']
@@ -183,20 +186,83 @@ function ReportView({ range, catalog, role, notify, initial }: { range: Range; c
             <Button variant="secondary" onClick={exportCsv} disabled={!rows.length}><Download className="size-4" aria-hidden /> Excel (CSV)</Button>
           </div>
         </div>
-        <div className="mt-4 flex flex-col">
-          {rows.length === 0 && <p className="py-12 text-center text-sm text-muted-foreground">No sales in this period.</p>}
-          {rows.slice(0, 300).map((r) => (
-            <div key={r.key} className="grid grid-cols-[minmax(120px,220px)_1fr_110px] items-center gap-3 border-t py-2 text-sm first:border-0">
-              <span className="truncate font-medium">{keyLabel(r.key) || '—'}</span>
-              <div className="h-2.5 rounded-full bg-muted"><div className="h-2.5 rounded-full bg-[var(--c-blue)]" style={{ width: `${(val(r) / max) * 100}%` }} /></div>
-              <b className="num text-right">{fmt(val(r))}</b>
+        {rows.length === 0 && <p className="py-12 text-center text-sm text-muted-foreground">No sales in this period.</p>}
+        {rows.length > 0 && (() => {
+          const line = sel.level === 'line'
+          const cols: { k: keyof ReportRow; label: string; money?: boolean }[] = [
+            { k: 'bills', label: 'Bills' },
+            ...(line ? [{ k: 'qty' as const, label: 'Qty' }] : []),
+            { k: 'sales', label: line ? 'Sales (after discount)' : 'Sales', money: true },
+            ...(!line ? [{ k: 'avg' as const, label: 'Avg bill', money: true }, { k: 'discount' as const, label: 'Discount', money: true }] : []),
+            { k: 'gst', label: 'GST', money: true },
+          ]
+          const sorted = sort === 'default' ? rows : [...rows].sort((a, b) => (b[sort] as number) - (a[sort] as number))
+          const sum = (k: keyof ReportRow) => rows.reduce((s, r) => s + (r[k] as number), 0)
+          const salesTotal = Math.max(1, sum('sales'))
+          return (
+            <div className="mt-4 overflow-x-auto">
+              <table className="num w-full min-w-[640px] text-sm">
+                <thead>
+                  <tr className="bg-muted text-left text-xs text-muted-foreground">
+                    <th className="px-3 py-2.5"><button className="cursor-pointer" onClick={() => setSort('default')}>{sel.name.split(' by ')[1] ? sel.name.split(' by ')[1].replace(/^\w/, (c) => c.toUpperCase()) : 'Name'}</button></th>
+                    {cols.map((c) => <th key={c.k} className="px-3 text-right"><button className={cn('cursor-pointer', sort === c.k && 'text-foreground')} onClick={() => setSort(c.k)}>{c.label}{sort === c.k ? ' ↓' : ''}</button></th>)}
+                    <th className="w-40 px-3">Share of sales</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {sorted.slice(0, 500).map((r) => (
+                    <tr key={r.key} onClick={() => openRow(r.key)} title="Show the bills" className={cn('cursor-pointer border-t hover:bg-muted/60', drill?.key === r.key && 'bg-primary-soft')}>
+                      <td className="px-3 py-2.5 font-semibold">{keyLabel(r.key) || '—'}</td>
+                      {cols.map((c) => <td key={c.k} className={cn('px-3 text-right', c.k === sel.measure && 'font-bold')}>{c.money ? inr(r[c.k] as number) : (r[c.k] as number).toLocaleString('en-IN')}</td>)}
+                      <td className="px-3"><div className="flex items-center gap-2"><div className="h-2 flex-1 rounded-full bg-muted"><div className="h-2 rounded-full bg-[var(--c-blue)]" style={{ width: `${(r.sales / salesTotal) * 100}%` }} /></div><span className="w-10 text-right text-xs text-muted-foreground">{Math.round((r.sales / salesTotal) * 100)}%</span></div></td>
+                    </tr>
+                  ))}
+                </tbody>
+                <tfoot>
+                  <tr className="border-t-2 font-extrabold">
+                    <td className="px-3 py-2.5">Total</td>
+                    {cols.map((c) => <td key={c.k} className="px-3 text-right">{c.k === 'avg' ? inr(Math.round(sum('sales') / Math.max(1, sum('bills')))) : c.money ? inr(sum(c.k)) : sum(c.k).toLocaleString('en-IN')}</td>)}
+                    <td />
+                  </tr>
+                </tfoot>
+              </table>
+              <p className="mt-2 text-xs text-muted-foreground">Click a row to see its bills. Click a column name to sort.</p>
             </div>
-          ))}
-        </div>
+          )
+        })()}
+        {drill && (
+          <div className="mt-5 rounded-2xl bg-muted p-4">
+            <div className="mb-2 flex items-center gap-2">
+              <h3 className="text-[15px] font-extrabold">{keyLabel(drill.key) || '—'} · {drill.bills.length} bills · {inr(drill.bills.reduce((s, b) => s + b.total, 0))}</h3>
+              <Button variant="ghost" size="sm" className="ml-auto" onClick={() => setDrill(null)}>Close</Button>
+            </div>
+            <div className="max-h-[420px] overflow-y-auto rounded-xl bg-card">
+              <table className="num w-full text-sm">
+                <thead><tr className="text-left text-xs text-muted-foreground"><th className="px-3 py-2">Bill</th><th className="px-3">Date & time</th><th className="px-3">Customer</th><th className="px-3">Where</th><th className="px-3">Mode</th><th className="px-3 text-right">GST</th><th className="px-3 text-right">Total</th></tr></thead>
+                <tbody>
+                  {drill.bills.map((b) => (
+                    <tr key={b.no} onClick={() => setView(b.no)} className="cursor-pointer border-t hover:bg-muted/60">
+                      <td className="px-3 py-2 font-semibold text-primary">{b.no}</td>
+                      <td className="px-3 whitespace-nowrap text-muted-foreground">{new Date(b.created_at).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: 'numeric', minute: '2-digit' })}</td>
+                      <td className="px-3">{b.customer}</td>
+                      <td className="px-3 text-muted-foreground">{where(b.source)}</td>
+                      <td className="px-3">{b.mode}</td>
+                      <td className="px-3 text-right">{inr(b.gst, 2)}</td>
+                      <td className="px-3 text-right font-bold">{inr(b.total)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+        {view && <BillView no={view} settings={settings} notify={notify} onClose={() => setView(null)} onEdit={(no) => go('billing', { edit: no })} />}
       </Card>
     </div>
   )
 }
+
+const where = (s: string) => ({ table: 'Dine-in', room: 'Room', counter: 'Counter', import: 'Imported' })[s] ?? s
 
 const MODE_F = ['', 'Cash', 'UPI', 'Card', 'Credit', 'Cancelled'] as const
 const SRC_F = ['', 'counter', 'table', 'room'] as const
@@ -216,7 +282,6 @@ function BillRegister({ range, settings, notify, initial = {}, go }: { range: Ra
     return () => clearTimeout(t)
   }, [range, search, mode, source, page, notify, reload])
   const chip = (on: boolean, label: string, f: () => void) => <button key={label} onClick={f} className={cn('h-8 cursor-pointer rounded-full px-3 text-xs font-semibold', on ? 'bg-foreground text-background' : 'bg-muted text-muted-foreground')}>{label}</button>
-  const where = (s: string) => ({ table: 'Dine-in', room: 'Room', counter: 'Counter' })[s] ?? s
   return (
     <Card className="p-4">
       <div className="mb-3 flex flex-wrap gap-3">

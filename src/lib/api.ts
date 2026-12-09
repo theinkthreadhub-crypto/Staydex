@@ -238,6 +238,7 @@ export const v3 = {
   cancelBill: (no: string, reason: string): Promise<void> => call('cancel_bill', { no, reason }),
   editBill: (input: { no: string; customer: string; phone: string; mode: PaymentMode; discount: number; lines: { item_id: number; qty: number }[]; split: Pay[]; reason: string }): Promise<BillSummary> => call('edit_bill', { input }),
   billHistory: (no: string): Promise<[string, string, string, string, string][]> => call('bill_history', { no }),
+  reportBills: (q: { level: string; dim: string; from: string; to: string; mode?: string; source?: string }, key: string): Promise<BillRow[]> => call('report_bills', { q, key }),
   listKots: (from: string, to: string): Promise<[number, string, string, string, number, string][]> => call('list_kots', { from, to }),
   setRolePerms: (role: string, perms: string[]): Promise<void> => call('set_role_perms', { role, perms }),
 

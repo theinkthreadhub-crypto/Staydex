@@ -335,6 +335,49 @@ pub fn bill_register(conn: &Connection, from: &str, to: &str, search: &str, mode
     Ok(rows)
 }
 
+/// The bills behind one row of a report (drill-down): same filters as the report, plus `key` on its dimension.
+pub fn report_bills(conn: &Connection, q: &ReportQuery, key: &str) -> Res<Vec<BillListRow>> {
+    if !valid_date(&q.from) || !valid_date(&q.to) || q.from > q.to {
+        return Err("Choose a valid date range".into());
+    }
+    let mut args: Vec<String> = vec![q.from.clone(), q.to.clone(), key.to_string()];
+    let mut filt = String::new();
+    if let Some(m) = q.mode.as_deref().filter(|m| ["Cash", "UPI", "Card", "Credit"].contains(m)) {
+        args.push(m.into());
+        let n = args.len();
+        filt.push_str(&format!(" AND (b.mode=?{n} OR (b.split=1 AND EXISTS(SELECT 1 FROM bill_payments p WHERE p.bill_id=b.id AND p.mode=?{n})))"));
+    }
+    if let Some(s) = q.source.as_deref().filter(|s| ["counter", "table", "room"].contains(s)) {
+        args.push(s.into());
+        filt.push_str(&format!(" AND b.source=?{}", args.len()));
+    }
+    let cond = if q.dim == "mode" {
+        "(CASE WHEN b.split=1 THEN EXISTS(SELECT 1 FROM bill_payments p WHERE p.bill_id=b.id AND p.mode=?3) OR ?3='Split' ELSE b.mode=?3 END)".to_string()
+    } else if q.level == "line" {
+        let d = line_dim(&q.dim).ok_or("Unknown report")?;
+        format!("EXISTS (SELECT 1 FROM bill_lines l LEFT JOIN items i ON i.id=l.item_id WHERE l.bill_id=b.id AND {d} = ?3)")
+    } else {
+        let d = bill_dim(&q.dim).ok_or("Unknown report")?;
+        format!("{d} = ?3")
+    };
+    let sql = format!(
+        "SELECT b.no, b.created_at, b.customer, b.phone,
+                CASE WHEN b.split=1 THEN (SELECT group_concat(p.mode || ' ' || printf('%.2f', p.amount/100.0), ' + ') FROM bill_payments p WHERE p.bill_id=b.id) ELSE b.mode END,
+                b.source, b.user, b.discount, b.gst, b.total
+         FROM bills b WHERE b.deleted_at IS NULL AND b.day BETWEEN ?1 AND ?2 AND {cond}{filt}
+         ORDER BY b.id DESC LIMIT 1000"
+    );
+    let mut st = conn.prepare(&sql).map_err(e)?;
+    let rows = st
+        .query_map(params_from_iter(args.iter()), |r| {
+            Ok(BillListRow { no: r.get(0)?, created_at: r.get(1)?, customer: r.get(2)?, phone: r.get(3)?, mode: r.get(4)?, source: r.get(5)?, user: r.get(6)?, discount: r.get(7)?, gst: r.get(8)?, total: r.get(9)? })
+        })
+        .map_err(e)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(e)?;
+    Ok(rows)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

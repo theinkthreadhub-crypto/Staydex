@@ -8,6 +8,7 @@ import { api, isDesktop, v2, type BillSummary, type Edition, type Settings as S,
 import { Accounts } from './pages/Accounts'
 import { Billing } from './pages/Billing'
 import { Bookings } from './pages/Bookings'
+import { Kitchen } from './pages/Kitchen'
 import { Customers } from './pages/Customers'
 import { Dashboard } from './pages/Dashboard'
 import { Login } from './pages/Login'
@@ -141,6 +142,7 @@ export default function App() {
     if (horeca) t.push({ id: 'tables', label: 'Tables', badge: qrCount })
     if (edition === 'hotel') t.push({ id: 'rooms', label: 'Rooms' })
     if (can('billing')) t.push({ id: 'billing', label: horeca ? 'Counter' : 'Billing' })
+    if (horeca) t.push({ id: 'kitchen', label: 'KOT' })
     if (horeca) { if (can('bookings')) t.push({ id: 'bookings', label: 'Bookings' }) }
     else if (can('menu')) t.push({ id: 'menu', label: 'Items' })
     if (can('reports')) t.push({ id: 'reports', label: 'Reports' })
@@ -228,7 +230,8 @@ export default function App() {
         {page === 'tables' && <Tables items={items} settings={settings} notify={notify} onChanged={refresh} onQrCount={setQrCount} />}
         {page === 'rooms' && <Rooms items={items} settings={settings} prefill={prefill} notify={notify} onChanged={() => { setPrefill(null); refresh() }} />}
         {page === 'bookings' && <Bookings edition={edition} notify={notify} onCheckIn={(p) => { setPrefill(p); setPage('rooms') }} onOpenTable={openTableFromBooking} />}
-        {page === 'customers' && <Customers key={nav.key} initial={nav.opts} notify={notify} settings={settings} go={go} />}
+        {page === 'kitchen' && <Kitchen notify={notify} />}
+          {page === 'customers' && <Customers key={nav.key} initial={nav.opts} notify={notify} settings={settings} go={go} />}
         {page === 'accounts' && <Accounts key={nav.key} initial={nav.opts} role={role} notify={notify} />}
         {page === 'staff' && <Staff notify={notify} />}
         {page === 'menu' && <Menu items={items} edition={edition} notify={notify} onChanged={refresh} />}

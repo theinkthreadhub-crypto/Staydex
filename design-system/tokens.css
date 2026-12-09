@@ -1,0 +1,99 @@
+@import '@fontsource-variable/plus-jakarta-sans/wght.css';
+@import 'tailwindcss';
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* Design tokens — the single source for the whole app. Change the brand here only. */
+:root {
+  --background: #f5f5f7;
+  --card: #ffffff;
+  --foreground: #1d1d1f;
+  --muted: #f2f2f7;
+  --muted-foreground: #6e6e73;
+  --border: #e8e8ed;
+  --primary: #0071e3;
+  --primary-soft: #e8f2fd;
+  --primary-soft-foreground: #0058b0;
+  --success: #1a7f37;
+  --success-soft: #e9f8ee;
+  --warning: #b25000;
+  --warning-soft: #fff4e5;
+  --danger: #d70015;
+  --danger-soft: #ffebee;
+  /* Apple-style vivid accents — for icons, charts and rings */
+  --c-blue: #007aff;
+  --c-green: #34c759;
+  --c-orange: #ff9500;
+  --c-pink: #ff2d55;
+  --c-purple: #af52de;
+  --c-teal: #30b0c7;
+  --c-indigo: #5856d6;
+  --glass: rgba(255, 255, 255, 0.72);
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 8px 24px rgba(0, 0, 0, 0.06);
+}
+
+.dark {
+  --background: #000000;
+  --card: #1c1c1e;
+  --foreground: #f5f5f7;
+  --muted: #2c2c2e;
+  --muted-foreground: #98989d;
+  --border: #38383a;
+  --primary: #0a84ff;
+  --primary-soft: #0a2540;
+  --primary-soft-foreground: #6cb4ff;
+  --success: #30d158;
+  --success-soft: #0d2e18;
+  --warning: #ff9f0a;
+  --warning-soft: #2e2006;
+  --danger: #ff453a;
+  --danger-soft: #331210;
+  --c-blue: #0a84ff;
+  --c-green: #30d158;
+  --c-orange: #ff9f0a;
+  --c-pink: #ff375f;
+  --c-purple: #bf5af2;
+  --c-teal: #40c8e0;
+  --c-indigo: #5e5ce6;
+  --glass: rgba(28, 28, 30, 0.72);
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+
+@theme inline {
+  --font-sans: 'Plus Jakarta Sans Variable', system-ui, sans-serif;
+  --color-background: var(--background);
+  --color-card: var(--card);
+  --color-foreground: var(--foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-border: var(--border);
+  --color-primary: var(--primary);
+  --color-primary-soft: var(--primary-soft);
+  --color-primary-soft-foreground: var(--primary-soft-foreground);
+  --color-success: var(--success);
+  --color-success-soft: var(--success-soft);
+  --color-warning: var(--warning);
+  --color-warning-soft: var(--warning-soft);
+  --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+  --color-c-blue: var(--c-blue);
+  --color-c-green: var(--c-green);
+  --color-c-orange: var(--c-orange);
+  --color-c-pink: var(--c-pink);
+  --color-c-purple: var(--c-purple);
+  --color-c-teal: var(--c-teal);
+  --color-c-indigo: var(--c-indigo);
+  --color-glass: var(--glass);
+  --shadow-soft: var(--shadow);
+}
+
+@layer base {
+  * { border-color: var(--border); }
+  body { @apply bg-background text-foreground font-sans antialiased; letter-spacing: -0.011em; }
+  .num { font-variant-numeric: tabular-nums; }
+}
+
+@keyframes toast-in { from { opacity: 0; transform: translateY(10px) scale(.98); } to { opacity: 1; transform: none; } }
+.animate-toast { animation: toast-in 220ms cubic-bezier(.2,.8,.2,1); }
+@keyframes pop { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.animate-pop { animation: pop 260ms cubic-bezier(.2,.8,.2,1) both; }
