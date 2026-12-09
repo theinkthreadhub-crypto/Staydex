@@ -265,6 +265,10 @@ export const v3 = {
   setOutletLinks: (links: OutletLink[]): Promise<void> => call('set_outlet_links', { links }),
   outlets: (from: string, to: string): Promise<OutletSummary[]> => call('outlets', { from, to }),
   checkUpdate: (): Promise<UpdateInfo> => call('check_update'),
+  cloudStatus: (): Promise<CloudStatus> => call('cloud_status'),
+  cloudSave: (url: string, hotel: string, key: string, on: boolean, every: number): Promise<void> => call('cloud_save', { url, hotel, key, on, every }),
+  cloudTest: (): Promise<string> => call('cloud_test'),
+  cloudSyncNow: (): Promise<number> => call('cloud_sync_now'),
   installUpdate: (url: string): Promise<void> => call('install_update', { url }),
 
   listCustomers: (search: string, limit = 100, offset = 0): Promise<Customer[]> => call('list_customers', { search, limit, offset }),
@@ -319,3 +323,4 @@ export type Token = { no: number; bill_no: string; status: 'preparing' | 'ready'
 export type OutletLink = { name: string; path: string }
 export type OutletSummary = { name: string; path: string; this_pc: boolean; bills: number; sales: number; gst: number; due: number; last_bill: string; error: string }
 export type UpdateInfo = { current: string; latest: string; available: boolean; url: string; notes: string }
+export type CloudStatus = { configured: boolean; on: boolean; url: string; hotel: string; every_min: number; pending: number; last_ok: string; last_try: string; last_error: string; sent_total: number }

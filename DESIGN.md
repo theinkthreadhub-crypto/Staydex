@@ -153,7 +153,7 @@ user's role does not include it.
 | Stock & purchase | Stock (materials, wastage, correct) · Purchase (supplier bill → stock up, unpaid → supplier due) · Suppliers (pay) · Recipes (one plate uses …; every bill uses up stock) · Stock log |
 | Outlets | This outlet + other outlets read from their backup files; totals across outlets |
 | Token TV | Separate window: Preparing \| Ready, huge numbers, dark; tokens marked Ready/Served on the KOT page |
-| Settings | Printing · WhatsApp · Backup · Bulk upload · QR ordering · Users & roles (permission matrix) · Business (+ business type) · Bill number & year · Plan & features (install ID, feature key) · Updates |
+| Settings | Printing · WhatsApp · Backup · Bulk upload · QR ordering · Users & roles (permission matrix) · Business (+ business type) · Bill number & year · Cloud sync (status, test, sync now, hotel code + sync key) · Plan & features (business ID, feature key) · Updates |
 
 ---
 

@@ -56,14 +56,14 @@ export function TopNav({ shopName, userName, role, tabs, more, page, onNavigate,
           </button>
           <button
             onClick={onToggleOnline}
-            title={online ? 'Simulate going offline' : 'Simulate going online'}
+            title={online ? 'In the cloud. Click to sync now.' : 'Click to send bills to the cloud now'}
             className={cn(
               'flex h-9 cursor-pointer items-center gap-2 whitespace-nowrap rounded-full px-3.5 text-[13px] font-semibold transition-colors',
               online ? 'bg-success-soft text-success' : 'bg-warning-soft text-warning',
             )}
           >
             {syncing ? <RefreshCw className="size-4 animate-spin" aria-hidden /> : online ? <Cloud className="size-4" aria-hidden /> : <CloudOff className="size-4" aria-hidden />}
-            {syncing ? 'Syncing…' : online ? 'Synced' : `Offline · ${pending}`}
+            {syncing ? 'Syncing…' : online && pending === 0 ? 'Synced' : online ? `Sending · ${pending}` : `Offline · ${pending}`}
           </button>
           <button onClick={onToggleDark} aria-label={dark ? 'Light mode' : 'Dark mode'} className="flex size-9 cursor-pointer items-center justify-center rounded-full bg-muted text-muted-foreground hover:text-foreground">
             {dark ? <Sun className="size-4" /> : <Moon className="size-4" />}

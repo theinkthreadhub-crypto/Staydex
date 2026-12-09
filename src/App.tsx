@@ -97,19 +97,37 @@ function MainApp() {
     return () => clearTimeout(t)
   }, [toast])
 
-  // Hybrid sync (demo): when online, pending bills are marked synced. The real sync server comes in phase 2.
-  const pending = stats?.pending_sync ?? 0
+  // Cloud sync: the desktop app sends bills on its own every few minutes (Settings → Cloud sync); this only shows the state.
+  const [cloudPending, setCloudPending] = useState(0)
   useEffect(() => {
-    if (!online || pending === 0) return
+    if (phase !== 'app' || !isDesktop) return
+    const load = () => v3.cloudStatus().then((c) => {
+      const fresh = c.last_ok && Date.now() - new Date(c.last_ok).getTime() < 15 * 60000
+      setOnline(Boolean(c.configured && c.on && !c.last_error && fresh))
+      setCloudPending(c.pending)
+    }).catch(() => {})
+    load()
+    const t = setInterval(load, 20000)
+    return () => clearInterval(t)
+  }, [phase])
+  const pending = isDesktop ? cloudPending : stats?.pending_sync ?? 0
+  const syncNow = async () => {
+    if (!isDesktop) return setOnline((o) => !o)
+    const c = await v3.cloudStatus().catch(() => null)
+    if (!c?.configured) { go('settings'); return notify('Connect the cloud in Settings → Cloud sync') }
     setSyncing(true)
-    const t = setTimeout(async () => {
-      const n = await api.markAllSynced()
-      await refresh()
+    try {
+      const n = await v3.cloudSyncNow()
+      notify(n ? `${n} bills sent to the cloud` : 'Everything is in the cloud')
+      setOnline(true)
+      setCloudPending(0)
+    } catch (err) {
+      notify(String(err))
+      setOnline(false)
+    } finally {
       setSyncing(false)
-      notify(`${n} bills synced to the cloud`)
-    }, 1400)
-    return () => clearTimeout(t)
-  }, [online, pending, notify, refresh])
+    }
+  }
 
   const openBilling = useCallback(() => {
     setPage(horeca ? 'tables' : 'billing')
@@ -231,7 +249,7 @@ function MainApp() {
         online={online}
         syncing={syncing}
         pending={pending}
-        onToggleOnline={() => setOnline((o) => !o)}
+        onToggleOnline={syncNow}
         dark={dark}
         onToggleDark={toggleDark}
         onSearch={openBilling}

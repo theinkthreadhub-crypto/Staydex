@@ -1,6 +1,6 @@
 [package]
 name = "setu"
-version = "0.4.1"
+version = "0.4.2"
 description = "Setu — offline-first business software"
 authors = ["Aghanya Devanya Enterprises"]
 edition = "2021"
@@ -32,6 +32,7 @@ csv = "1.3"
 # vendor feature keys (same ECDSA P-256 keys as HoReCa licences) and in-app updates
 p256 = { version = "0.13", default-features = false, features = ["ecdsa", "std"] }
 sha2 = "0.10"
+hex = "0.4"
 ureq = { version = "2", default-features = false, features = ["tls", "json"] }
 rfd = { version = "=0.18.0", default-features = false, features = ["gtk3", "common-controls-v6"] }
 

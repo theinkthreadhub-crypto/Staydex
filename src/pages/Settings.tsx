@@ -1,11 +1,11 @@
 import QRCode from 'qrcode'
-import { BadgeCheck, Building2, CalendarRange, Download as DownloadIcon, FileSpreadsheet, HardDrive, MessageCircle, Plus, Printer, QrCode, RefreshCw, Trash2, Users as UsersIcon, Wifi } from 'lucide-react'
+import { BadgeCheck, Building2, CalendarRange, Cloud as CloudIcon, Download as DownloadIcon, FileSpreadsheet, HardDrive, MessageCircle, Plus, Printer, QrCode, RefreshCw, Trash2, Users as UsersIcon, Wifi } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import { Badge, Button, Card, Input } from '../components/ui'
 import { v2, v3, type Edition, type Role, type Settings as S, type TableView, type User, type WaMsg, type WaStatus } from '../lib/api'
 import { cn } from '../lib/utils'
 import { Field } from './Setup'
-import { Backup, BillNumbering, Import, PlanFeatures, Printing, Toggle, Updates } from './SettingsMore'
+import { Backup, BillNumbering, CloudSync, Import, PlanFeatures, Printing, Toggle, Updates } from './SettingsMore'
 import { loadPerms, useFeatures, type PermInfo } from '../lib/perms'
 
 const SECTIONS = [
@@ -17,6 +17,7 @@ const SECTIONS = [
   { id: 'Users & roles', icon: UsersIcon, color: 'var(--c-orange)' },
   { id: 'Business', icon: Building2, color: 'var(--c-pink)' },
   { id: 'Bill number & year', icon: CalendarRange, color: 'var(--c-purple)' },
+  { id: 'Cloud sync', icon: CloudIcon, color: 'var(--c-blue)' },
   { id: 'Plan & features', icon: BadgeCheck, color: 'var(--c-teal)' },
   { id: 'Updates', icon: DownloadIcon, color: 'var(--c-blue)' },
 ] as const
@@ -48,6 +49,7 @@ export function Settings({ settings, edition, role, notify, onSaved, onChanged }
           {sec === 'QR ordering' && <QrOrdering notify={notify} />}
           {sec === 'Users & roles' && <Users role={role} notify={notify} />}
           {sec === 'Business' && <Business settings={settings} edition={edition} role={role} notify={notify} onSaved={onSaved} />}
+          {sec === 'Cloud sync' && <CloudSync role={role} notify={notify} />}
           {sec === 'Plan & features' && <PlanFeatures role={role} notify={notify} />}
           {sec === 'Updates' && <Updates role={role} notify={notify} />}
           {sec === 'Bill number & year' && <BillNumbering settings={settings} role={role} notify={notify} onSaved={onSaved} />}

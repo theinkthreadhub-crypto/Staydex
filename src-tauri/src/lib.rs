@@ -1,5 +1,6 @@
 pub mod auth;
 pub mod biz;
+pub mod cloud;
 pub mod db;
 pub mod horeca;
 pub mod importer;
@@ -56,7 +57,12 @@ fn start_lan(db: Arc<Mutex<Connection>>) {
 #[tauri::command]
 fn get_settings(db: State<Db>) -> Res<HashMap<String, String>> {
     let c = lock(&db)?;
-    db::get_settings(&c)
+    let mut s = db::get_settings(&c)?;
+    // secrets never go to the screen
+    for k in ["cloud_key", "feature_key"] {
+        s.remove(k);
+    }
+    Ok(s)
 }
 
 #[tauri::command]
@@ -64,7 +70,7 @@ fn save_settings(db: State<Db>, values: HashMap<String, String>) -> Res<()> {
     let mut c = lock(&db)?;
     auth::can(&c, "settings")?;
     // keys only special commands may change: plan, install id, business type, permissions, counters
-    if let Some(k) = values.keys().find(|k| ["feature_key", "feature_mask", "business_id", "edition", "outlet_links"].contains(&k.as_str()) || k.starts_with("perm_") || k.starts_with("bill_seq")) {
+    if let Some(k) = values.keys().find(|k| ["feature_key", "feature_mask", "business_id", "cloud_key", "cloud_on", "cloud_hotel", "cloud_url", "cloud_doc_version", "edition", "outlet_links"].contains(&k.as_str()) || k.starts_with("perm_") || k.starts_with("bill_seq")) {
         return Err(format!("{k} cannot be changed here"));
     }
     db::save_settings(&mut c, values)
@@ -637,6 +643,47 @@ async fn install_update(app: tauri::AppHandle, url: String) -> Res<()> {
     Ok(())
 }
 
+// ---------------------------------------------------------------- cloud sync
+
+#[tauri::command]
+fn cloud_status(db: State<Db>) -> Res<cloud::Status> {
+    let c = lock(&db)?;
+    cloud::status(&c)
+}
+
+#[tauri::command]
+fn cloud_save(db: State<Db>, url: String, hotel: String, key: String, on: bool, every: i64) -> Res<()> {
+    require_owner()?;
+    let c = lock(&db)?;
+    cloud::save_config(&c, &url, &hotel, &key, on, every)
+}
+
+/// Network work runs on its own connection, so billing never waits for the internet.
+#[tauri::command]
+async fn cloud_test(dir: State<'_, AppDir>) -> Res<String> {
+    let path = dir.0.join("setu.db");
+    tauri::async_runtime::spawn_blocking(move || cloud::test(&db::open(&path)?)).await.map_err(db::e)?
+}
+
+#[tauri::command]
+async fn cloud_sync_now(dir: State<'_, AppDir>) -> Res<usize> {
+    let path = dir.0.join("setu.db");
+    tauri::async_runtime::spawn_blocking(move || {
+        let c = db::open(&path)?;
+        let mut total = 0;
+        for _ in 0..10 {
+            let n = cloud::push(&c)?;
+            total += n;
+            if n < 200 {
+                break;
+            }
+        }
+        Ok(total)
+    })
+    .await
+    .map_err(db::e)?
+}
+
 // ---------------------------------------------------------------- WhatsApp
 
 #[tauri::command]
@@ -1049,7 +1096,9 @@ fn start_scheduler(db_path: std::path::PathBuf, backup_dir: std::path::PathBuf) 
             Err(err) => return eprintln!("scheduler: {err}"),
         };
         let mut backed_up_on = String::new();
+        let (mut cloud_last, mut cloud_first) = (std::time::Instant::now(), true);
         loop {
+            cloud::tick(&conn, &mut cloud_last, &mut cloud_first);
             let today = db::today();
             let s = db::get_settings(&conn).unwrap_or_default();
             if backed_up_on != today {
@@ -1152,7 +1201,7 @@ pub fn run() {
             list_tables, add_table, open_table, get_order, add_order_item, set_line_qty, set_order_customer, send_kot,
             bill_order, cancel_order, list_qr_requests, accept_qr_request, reject_qr_request, lan_info,
             list_rooms, check_in, room_service_order, check_out, set_room_status,
-            run_report, day_book, send_day_book, bill_register, export_csv, save_download, fy_sessions, licence_info, apply_feature_key, set_edition, list_materials, save_material, delete_material, adjust_stock, list_moves, get_recipe, recipe_items, save_recipe, list_suppliers, save_supplier, pay_supplier, save_purchase, list_purchases, cancel_purchase, list_tokens, set_token, open_token_tv, outlet_links, set_outlet_links, outlets, check_update, install_update, cancel_bill, edit_bill, bill_history, list_kots, report_bills, permissions, set_role_perms,
+            run_report, day_book, send_day_book, bill_register, export_csv, save_download, fy_sessions, licence_info, apply_feature_key, set_edition, list_materials, save_material, delete_material, adjust_stock, list_moves, get_recipe, recipe_items, save_recipe, list_suppliers, save_supplier, pay_supplier, save_purchase, list_purchases, cancel_purchase, list_tokens, set_token, open_token_tv, outlet_links, set_outlet_links, outlets, check_update, install_update, cancel_bill, edit_bill, bill_history, cloud_status, cloud_save, cloud_test, cloud_sync_now, list_kots, report_bills, permissions, set_role_perms,
             wa_status, wa_start, wa_stop, wa_logout, wa_recent, wa_retry, wa_test, wa_send_text,
             list_printers, print_bill, print_kot, print_order, latest_kot_no, counter_kot, print_test, print_preview, bill_detail,
             list_customers, find_customer, save_customer, customer_bills, list_dues, receive_due,

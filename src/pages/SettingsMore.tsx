@@ -1,7 +1,7 @@
 import { Download, FileSpreadsheet, FolderOpen, HardDrive, History, Printer, RefreshCw, ScanSearch, Upload } from 'lucide-react'
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { Badge, Button, Card, Input, Segmented } from '../components/ui'
-import { api, pickFile, v2, v3, type BackupInfo, type Edition, type ImportResult, type Printer as PrinterT, type LicenceInfo, type Settings as S, type UpdateInfo } from '../lib/api'
+import { api, pickFile, v2, v3, type BackupInfo, type Edition, type ImportResult, type Printer as PrinterT, type CloudStatus, type LicenceInfo, type Settings as S, type UpdateInfo } from '../lib/api'
 import { cn } from '../lib/utils'
 import { Field } from './Setup'
 import { loadFeatures } from '../lib/perms'
@@ -460,5 +460,78 @@ export function Updates({ role, notify }: { role: string; notify: (m: string) =>
       </div>
       <p className="text-xs text-muted-foreground">The new version installs over this one. Nothing to uninstall; bills, menu, customers and settings stay. Take a backup first if you like.</p>
     </Card>
+  )
+}
+
+// ================================================================ cloud sync
+
+const ago = (iso: string) => {
+  if (!iso) return 'never'
+  const m = Math.round((Date.now() - new Date(iso).getTime()) / 60000)
+  return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : new Date(iso).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: 'numeric', minute: '2-digit' })
+}
+
+/** HoReCa One cloud: bills go up every few minutes (hotel code + sync key from HoReCa One support / Super Admin). */
+export function CloudSync({ role, notify }: { role: string; notify: (m: string) => void }) {
+  const [st, setSt] = useState<CloudStatus | null>(null)
+  const [f, setF] = useState({ url: '', hotel: '', key: '', on: true, every: '2' })
+  const [busy, setBusy] = useState(false)
+  const load = useCallback(() => v3.cloudStatus().then((s) => { setSt(s); return s }), [])
+  useEffect(() => {
+    load().then((s) => setF({ url: s.url, hotel: s.hotel, key: '', on: s.on || !s.configured, every: String(s.every_min) })).catch((e) => notify(String(e)))
+    const t = setInterval(() => { load().catch(() => {}) }, 10000)
+    return () => clearInterval(t)
+  }, [load, notify])
+  const owner = role === 'owner'
+  const save = async () => {
+    try {
+      await v3.cloudSave(f.url, f.hotel, f.key, f.on, Number(f.every) || 2)
+      setF({ ...f, key: '' })
+      notify(f.on ? 'Cloud sync saved. Bills go up every few minutes.' : 'Cloud sync turned off')
+      load()
+    } catch (err) {
+      notify(String(err))
+    }
+  }
+  const run = async (what: 'test' | 'sync') => {
+    setBusy(true)
+    try {
+      if (what === 'test') notify(await v3.cloudTest())
+      else { const n = await v3.cloudSyncNow(); notify(n ? `${n} bills sent to the cloud` : 'Everything is already in the cloud') }
+    } catch (err) {
+      notify(String(err))
+    } finally {
+      setBusy(false)
+      load()
+    }
+  }
+  if (!st) return null
+  const healthy = st.configured && st.on && !st.last_error
+  return (
+    <div className="flex flex-wrap items-start gap-5">
+      <Card className="flex min-w-0 flex-[1_1_360px] flex-col gap-3 p-6">
+        <h2 className="text-lg font-extrabold">Cloud sync</h2>
+        <div className={cn('rounded-2xl px-4 py-3 text-sm', !st.configured || !st.on ? 'bg-muted' : healthy ? 'bg-success-soft text-success' : 'bg-warning-soft text-warning')}>
+          <p className="font-bold">{!st.configured ? 'Not connected' : !st.on ? 'Turned off' : healthy ? 'Connected' : 'Waiting to send'}</p>
+          {st.configured && <p>Last sent: {ago(st.last_ok)} · Waiting: {st.pending} bills · Sent so far: {st.sent_total}</p>}
+          {st.last_error && <p className="mt-1 font-semibold">{st.last_error}</p>}
+        </div>
+        <p className="text-xs text-muted-foreground">Bills, edits and cancellations go to the HoReCa One cloud every few minutes. Without internet they wait on this PC and go later; billing never stops. The owner sees them on the phone and on the cloud dashboard.</p>
+        <div className="flex gap-2">
+          <Button variant="secondary" disabled={busy || !st.configured} onClick={() => run('test')}>Test connection</Button>
+          <Button className="flex-1" disabled={busy || !st.configured} onClick={() => run('sync')}>Sync now</Button>
+        </div>
+      </Card>
+      <Card className="flex min-w-0 flex-[1_1_360px] flex-col gap-3 p-6">
+        <h2 className="text-lg font-extrabold">Cloud account</h2>
+        <Field label="Hotel code"><Input disabled={!owner} value={f.hotel} onChange={(e) => setF({ ...f, hotel: e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '') })} placeholder="e.g. SHUBH123" /></Field>
+        <Field label={st.configured ? 'Sync key (leave empty to keep the saved key)' : 'Sync key'}><Input disabled={!owner} type="password" value={f.key} onChange={(e) => setF({ ...f, key: e.target.value.trim() })} placeholder={st.configured ? '•••••••• saved' : 'from HoReCa One support'} /></Field>
+        <Field label="Send every (minutes)"><Input disabled={!owner} inputMode="numeric" value={f.every} onChange={(e) => setF({ ...f, every: e.target.value.replace(/\D/g, '').slice(0, 2) })} /></Field>
+        <details className="text-sm"><summary className="cursor-pointer text-muted-foreground">Cloud address</summary><Input disabled={!owner} className="mt-2" value={f.url} onChange={(e) => setF({ ...f, url: e.target.value })} /></details>
+        <Toggle checked={f.on} onChange={(v) => setF({ ...f, on: v })} label="Sync to cloud" hint="Turn off to keep everything only on this PC" />
+        <Button size="lg" disabled={!owner} onClick={save}>Save</Button>
+        {!owner && <p className="text-xs text-muted-foreground">Only the owner can change the cloud account.</p>}
+      </Card>
+    </div>
   )
 }
