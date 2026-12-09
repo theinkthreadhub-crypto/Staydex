@@ -308,7 +308,7 @@ export async function pickFile(opts: { directory?: boolean; filters?: { name: st
   return invoke<string | null>('pick_path', { directory: opts.directory ?? false, title: opts.title ?? 'Choose', filters: opts.filters ?? [] })
 }
 
-export type LicenceInfo = { install_id: string; features: [string, string, boolean][]; key_applied: boolean }
+export type LicenceInfo = { business_id: string; features: [string, string, boolean][]; key_applied: boolean }
 export type Material = { id: number; name: string; unit: string; stock: number; min_stock: number; cost: number }
 export type StockMove = { at: string; name: string; unit: string; qty: number; kind: string; reference: string; note: string; user: string }
 export type RecipeRow = { material_id: number; qty: number; name?: string; unit?: string }

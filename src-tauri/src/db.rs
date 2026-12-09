@@ -383,6 +383,22 @@ const MIGRATIONS: &[&str] = &[
      CREATE TABLE tokens (day TEXT NOT NULL, no INTEGER NOT NULL, bill_no TEXT NOT NULL, status TEXT NOT NULL, at TEXT NOT NULL, PRIMARY KEY (day, no));
      ALTER TABLE bills ADD COLUMN channel TEXT NOT NULL DEFAULT '';
      ALTER TABLE bills ADD COLUMN token INTEGER NOT NULL DEFAULT 0;",
+    // v8 — allow the waiter role (users table had a fixed list of roles)
+    "CREATE TABLE users_new (
+        id         INTEGER PRIMARY KEY,
+        uid        TEXT NOT NULL UNIQUE,
+        phone      TEXT NOT NULL UNIQUE,
+        name       TEXT NOT NULL,
+        role       TEXT NOT NULL CHECK (role IN ('owner','manager','cashier','waiter')),
+        pin_hash   TEXT NOT NULL,
+        active     INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+     );
+     INSERT INTO users_new(id, uid, phone, name, role, pin_hash, active, created_at, updated_at)
+        SELECT id, uid, phone, name, role, pin_hash, active, created_at, updated_at FROM users;
+     DROP TABLE users;
+     ALTER TABLE users_new RENAME TO users;",
 ];
 
 #[cfg(test)]

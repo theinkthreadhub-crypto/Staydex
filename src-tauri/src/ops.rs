@@ -568,6 +568,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn waiter_user_and_business_id() {
+        let c = Connection::open_in_memory().unwrap();
+        db::migrate_for_tests(&c);
+        crate::auth::create_user(&c, "9876543210", "Owner", "owner", "4826").unwrap();
+        crate::auth::create_user(&c, "9123456780", "Raju", "waiter", "7391").unwrap();
+        assert_eq!(licence::business_id(&c).unwrap(), "9876543210");
+    }
+
+    #[test]
     fn versions_compare() {
         assert!(ver("0.4.0") > ver("0.3.9"));
         assert!(ver("v1.0.0") > ver("0.9.9"));

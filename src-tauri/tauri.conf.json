@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "HoReCa One",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "identifier": "in.setu.business",
   "build": {
     "frontendDist": "../dist",

@@ -390,7 +390,7 @@ export function BillNumbering({ settings, role, notify, onSaved }: { settings: S
 
 // ================================================================ plan & features, updates
 
-/** Which features this client's plan has. The vendor (HoReCa One) gives a feature key for this PC's install ID. */
+/** Which features this client's plan has. The vendor (HoReCa One) gives a feature key for the business (owner's mobile). */
 export function PlanFeatures({ role, notify }: { role: string; notify: (m: string) => void }) {
   const [info, setInfo] = useState<LicenceInfo | null>(null)
   const [key, setKey] = useState('')
@@ -421,8 +421,8 @@ export function PlanFeatures({ role, notify }: { role: string; notify: (m: strin
       </Card>
       <Card className="flex min-w-0 flex-[1_1_340px] flex-col gap-3 p-6">
         <h2 className="text-lg font-extrabold">Feature key</h2>
-        <p className="text-sm">Install ID of this PC: <b className="num select-all">{info.install_id}</b></p>
-        <p className="text-xs text-muted-foreground">Send this Install ID to HoReCa One support. They send a feature key for this PC only.</p>
+        <p className="text-sm">Business ID: <b className="num select-all">{info.business_id || '—'}</b> <span className="text-muted-foreground">(owner's mobile)</span></p>
+        <p className="text-xs text-muted-foreground">HoReCa One support makes the key for this Business ID. It works on any PC of this business. On a new PC, restore your backup: the features come back with it, or enter the same key again.</p>
         <Field label="Feature key"><Input value={key} onChange={(e) => setKey(e.target.value)} placeholder="SETU-…" /></Field>
         <Button disabled={role !== 'owner' || key.trim().length < 20} onClick={apply}>Apply key</Button>
         {role !== 'owner' && <p className="text-xs text-muted-foreground">Only the owner can apply a key.</p>}
