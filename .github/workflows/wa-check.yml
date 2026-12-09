@@ -10,7 +10,6 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        baileys: ['6.7.24']
         runtime: ['node', 'bun-exe']
     steps:
       - uses: actions/checkout@v4
@@ -18,11 +17,12 @@ jobs:
         with: { node-version: 22 }
       - uses: oven-sh/setup-bun@v2
         with: { bun-version: 1.2.21 }
-      - name: Build engine with Baileys ${{ matrix.baileys }}
+      - name: Build engine
         working-directory: whatsapp-bridge
         shell: pwsh
         run: |
-          npm install --no-audit --no-fund baileys@${{ matrix.baileys }}
+          npm ci --no-audit --no-fund
+          node embed-wasm.mjs
           if ('${{ matrix.runtime }}' -eq 'bun-exe') { bun build --compile --minify --target=bun-windows-x64 index.mjs --outfile wa-test.exe }
       - name: Run engine for 45 s — a QR line means linking works
         working-directory: whatsapp-bridge
