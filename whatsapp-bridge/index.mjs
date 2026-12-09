@@ -30,7 +30,7 @@ async function currentVersion() {
   if (version) return version
   for (const f of [fetchLatestWaWebVersion, fetchLatestBaileysVersion]) {
     try {
-      const r = await f({ timeout: 10000 })
+      const r = await f({ signal: AbortSignal.timeout(10000) })
       if (r?.version?.length === 3) return (version = r.version)
     } catch {}
   }
