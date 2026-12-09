@@ -123,7 +123,7 @@ export const api = {
 
 // ------------------------------------------------------------------ v0.2: users, HoReCa, reports, WhatsApp
 
-export type Role = 'owner' | 'manager' | 'cashier'
+export type Role = 'owner' | 'manager' | 'cashier' | 'waiter'
 export type User = { id: number; phone: string; name: string; role: Role }
 export type Edition = 'retail' | 'restaurant' | 'hotel'
 export type TableView = { id: number; name: string; area: string; seats: number; qr_token: string; order_id: number | null; guests: number; amount: number; unsent: number; opened_at: string | null; pending_qr: number }
@@ -135,7 +135,7 @@ export type RoomView = { id: number; no: string; type: string; rate: number; gst
 export type ReportQuery = { level: 'bill' | 'line'; dim: string; from: string; to: string; mode?: string; source?: string }
 export type ReportRow = { key: string; bills: number; qty: number; sales: number; avg: number; discount: number; gst: number }
 export type DayBook = { from: string; to: string; bills: number; sales: number; taxable: number; gst: number; discount: number; by_mode: [string, number, number][]; by_source: [string, number, number][]; top_items: [string, number, number][]; first_bill: string | null; last_bill: string | null; kots: number; cancelled_items: number; cancelled_orders: number; qr_accepted: number; qr_rejected: number; check_ins: number; check_outs: number; open_tables: number; credit_outstanding: number }
-export type BillRow = { no: string; created_at: string; customer: string; phone: string; mode: PaymentMode; source: string; user: string; discount: number; gst: number; total: number }
+export type BillRow = { no: string; created_at: string; customer: string; phone: string; mode: string; source: string; user: string; discount: number; gst: number; total: number }
 export type WaStatus = { available: boolean; running: boolean; state: 'off' | 'connecting' | 'qr' | 'open' | 'logged_out' | 'error'; qr: string | null; me: string | null; error: string | null }
 export type WaMsg = { id: number; to_number: string; body: string; kind: string; status: 'pending' | 'sent' | 'failed'; attempts: number; last_error: string; created_at: string }
 export type ItemInput = { id?: number; name: string; cat: string; price: number; gst: number; veg: boolean; kind: 'menu' | 'goods'; code?: string; gst_incl?: boolean }
@@ -202,9 +202,10 @@ export type Pay = { mode: PaymentMode; amount: number }
 export type Printer = { name: string; is_default: boolean; kind: 'thermal' | 'page' | 'unknown'; width: 58 | 80 }
 export type BillDetail = {
   no: string; created_at: string; customer: string; phone: string; customer_gstin: string; customer_address: string; place: string; user: string
-  lines: { name: string; qty: number; price: number; gst: number; amount: number }[]
+  lines: { item_id: number; name: string; qty: number; price: number; gst: number; amount: number }[]
   subtotal: number; discount: number; gst: number; round_off: number; total: number
   gst_rows: { rate: number; taxable: number; tax: number }[]; payments: [string, number][]; shop: Settings
+  mode: string; source: string; cancelled: boolean; cancel_reason: string
 }
 export type Customer = { id: number; phone: string; name: string; address: string; gstin: string; birthday: string; anniversary: string; notes: string; visits: number; spent: number; last_visit: string | null; due: number }
 export type CustomerInput = { phone: string; name: string; address: string; gstin: string; birthday: string; anniversary: string; notes: string }
@@ -234,6 +235,11 @@ export const v3 = {
   billDetail: (no: string): Promise<BillDetail> => call('bill_detail', { no }),
   saveDownload: (name: string, bytes: Uint8Array, open = true): Promise<string> => call('save_download', { name, bytes: Array.from(bytes), open }),
   fySessions: (): Promise<[string, string, string, number, number][]> => call('fy_sessions'),
+  cancelBill: (no: string, reason: string): Promise<void> => call('cancel_bill', { no, reason }),
+  editBill: (input: { no: string; customer: string; phone: string; mode: PaymentMode; discount: number; lines: { item_id: number; qty: number }[]; split: Pay[]; reason: string }): Promise<BillSummary> => call('edit_bill', { input }),
+  billHistory: (no: string): Promise<[string, string, string, string, string][]> => call('bill_history', { no }),
+  listKots: (from: string, to: string): Promise<[number, string, string, string, number, string][]> => call('list_kots', { from, to }),
+  setRolePerms: (role: string, perms: string[]): Promise<void> => call('set_role_perms', { role, perms }),
 
   listCustomers: (search: string, limit = 100, offset = 0): Promise<Customer[]> => call('list_customers', { search, limit, offset }),
   findCustomer: (phone: string): Promise<Customer | null> => (isDesktop ? invoke('find_customer', { phone }) : delay(null)),

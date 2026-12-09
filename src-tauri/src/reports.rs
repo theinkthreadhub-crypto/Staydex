@@ -305,10 +305,11 @@ pub fn bill_register(conn: &Connection, from: &str, to: &str, search: &str, mode
     let mut st = conn
         .prepare(
             "SELECT no, created_at, customer, phone,
-                    CASE WHEN split=1 THEN (SELECT group_concat(p.mode || ' ' || printf('%.2f', p.amount/100.0), ' + ') FROM bill_payments p WHERE p.bill_id=bills.id) ELSE mode END,
+                    CASE WHEN deleted_at IS NOT NULL THEN 'Cancelled' WHEN split=1 THEN (SELECT group_concat(p.mode || ' ' || printf('%.2f', p.amount/100.0), ' + ') FROM bill_payments p WHERE p.bill_id=bills.id) ELSE mode END,
                     source, user, discount, gst, total FROM bills
-             WHERE deleted_at IS NULL AND day BETWEEN ?1 AND ?2 AND (no LIKE ?3 OR customer LIKE ?3 OR phone LIKE ?3)
-               AND (?6 = '' OR mode = ?6 OR (split = 1 AND EXISTS (SELECT 1 FROM bill_payments p WHERE p.bill_id = bills.id AND p.mode = ?6)))
+             WHERE day BETWEEN ?1 AND ?2 AND (no LIKE ?3 OR customer LIKE ?3 OR phone LIKE ?3)
+               AND CASE WHEN ?6 = 'Cancelled' THEN deleted_at IS NOT NULL ELSE deleted_at IS NULL AND
+                   (?6 = '' OR mode = ?6 OR (split = 1 AND EXISTS (SELECT 1 FROM bill_payments p WHERE p.bill_id = bills.id AND p.mode = ?6))) END
                AND (?7 = '' OR source = ?7)
              ORDER BY id DESC LIMIT ?4 OFFSET ?5",
         )

@@ -328,6 +328,33 @@ const MIGRATIONS: &[&str] = &[
         FROM bills WHERE phone = '' AND customer NOT IN ('Walk-in Customer', '') AND source != 'import' GROUP BY lower(trim(customer));",
     // v5 — remember whether an item's price was typed with GST included
     "ALTER TABLE items ADD COLUMN gst_incl INTEGER NOT NULL DEFAULT 0;",
+    // v6 — bill edit / cancel history
+    "ALTER TABLE bills ADD COLUMN cancel_reason TEXT NOT NULL DEFAULT '';
+     CREATE TABLE bill_edits (
+        id      INTEGER PRIMARY KEY,
+        bill_id INTEGER NOT NULL REFERENCES bills(id),
+        at      TEXT NOT NULL,
+        user    TEXT NOT NULL DEFAULT '',
+        kind    TEXT NOT NULL CHECK (kind IN ('edit','cancel')),
+        reason  TEXT NOT NULL DEFAULT '',
+        before  TEXT NOT NULL DEFAULT ''
+     );
+     CREATE INDEX idx_bill_edits_bill ON bill_edits(bill_id);
+     CREATE TABLE kot_log (
+        id         INTEGER PRIMARY KEY,
+        no         INTEGER NOT NULL,
+        place      TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        items      TEXT NOT NULL,
+        qty        INTEGER NOT NULL DEFAULT 0,
+        user       TEXT NOT NULL DEFAULT ''
+     );
+     CREATE INDEX idx_kot_log_at ON kot_log(created_at);
+     INSERT INTO kot_log(no, place, created_at, items, qty)
+        SELECT k.no, COALESCE('Table ' || t.name, 'Room service'), k.created_at,
+               COALESCE((SELECT group_concat(l.qty || ' x ' || l.name, ', ') FROM hrc_order_lines l WHERE l.kot_id = k.id), ''),
+               (SELECT COALESCE(SUM(l.qty), 0) FROM hrc_order_lines l WHERE l.kot_id = k.id)
+        FROM hrc_kots k JOIN hrc_orders o ON o.id = k.order_id LEFT JOIN hrc_tables t ON t.id = o.table_id;",
 ];
 
 #[cfg(test)]
@@ -743,6 +770,10 @@ pub fn insert_bill(
     if lines.is_empty() {
         return Err("The bill has no items".into());
     }
+    crate::auth::can(tx, "billing")?;
+    if discount > 0 {
+        crate::auth::can(tx, "discount")?;
+    }
     let t = compute_totals(&lines.iter().map(|l| (l.price, l.qty, l.gst)).collect::<Vec<_>>(), discount);
     let (mode, parts) = settle_parts(mode, split, t.total)?;
     let mode = mode.as_str();
@@ -757,13 +788,21 @@ pub fn insert_bill(
     )
     .map_err(e)?;
     let bill_id = tx.last_insert_rowid();
-    for p in &parts {
+    write_bill_body(tx, bill_id, &customer, &phone, mode, &parts, lines, t.total, &now)?;
+    Ok((bill_id, BillSummary { no, customer, mode: if parts.is_empty() { mode.to_string() } else { "Split".into() }, total: t.total, created_at: now, synced: false }))
+}
+
+
+/// Lines, payments, stock, customer and due of a bill whose header row already exists.
+#[allow(clippy::too_many_arguments)]
+fn write_bill_body(tx: &Connection, bill_id: i64, customer: &str, phone: &str, mode: &str, parts: &[Pay], lines: &[PricedLine], total: i64, now: &str) -> Res<()> {
+    for p in parts {
         tx.execute("INSERT INTO bill_payments(bill_id, mode, amount) VALUES (?1,?2,?3)", params![bill_id, p.mode, p.amount]).map_err(e)?;
     }
     if !phone.is_empty() {
-        upsert_customer(tx, &phone, &customer)?;
+        upsert_customer(tx, phone, customer)?;
     } else if customer != "Walk-in Customer" {
-        upsert_customer(tx, &name_key(&customer), &customer)?;
+        upsert_customer(tx, &name_key(customer), customer)?;
     }
     for l in lines {
         tx.execute(
@@ -772,15 +811,15 @@ pub fn insert_bill(
         )
         .map_err(e)?;
         if l.track_stock {
-            tx.execute("UPDATE items SET stock = stock - ?1, updated_at = ?2 WHERE id = ?3", params![l.qty, now, l.item_id])
-                .map_err(e)?;
+            tx.execute("UPDATE items SET stock = stock - ?1, updated_at = ?2 WHERE id = ?3", params![l.qty, now, l.item_id]).map_err(e)?;
         }
     }
-    let due = if parts.is_empty() { if mode == "Credit" { t.total } else { 0 } } else { parts.iter().filter(|p| p.mode == "Credit").map(|p| p.amount).sum() };
+    let due = if parts.is_empty() { if mode == "Credit" { total } else { 0 } } else { parts.iter().filter(|p| p.mode == "Credit").map(|p| p.amount).sum() };
     if due > 0 && customer == "Walk-in Customer" {
         return Err("Enter the customer's name for a due (credit) bill".into());
     }
     if due > 0 {
+        crate::auth::can(tx, "due")?;
         tx.execute(
             "INSERT INTO credit_balances(customer, amount, updated_at) VALUES (?1, ?2, ?3)
              ON CONFLICT(customer) DO UPDATE SET amount = amount + excluded.amount, updated_at = excluded.updated_at",
@@ -788,7 +827,146 @@ pub fn insert_bill(
         )
         .map_err(e)?;
     }
-    Ok((bill_id, BillSummary { no, customer, mode: if parts.is_empty() { mode.to_string() } else { "Split".into() }, total: t.total, created_at: now, synced: false }))
+    Ok(())
+}
+
+/// Undo what a bill did: put stock back and take its due off the customer's balance. Lines and payments are deleted.
+fn undo_bill_body(tx: &Connection, bill_id: i64, delete_lines: bool) -> Res<()> {
+    let now = now_iso();
+    let (customer, mode, total): (String, String, i64) =
+        tx.query_row("SELECT customer, mode, total FROM bills WHERE id=?1", params![bill_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map_err(e)?;
+    let split_due: i64 = tx.query_row("SELECT COALESCE(SUM(amount),0) FROM bill_payments WHERE bill_id=?1 AND mode='Credit'", params![bill_id], |r| r.get(0)).map_err(e)?;
+    let due = if mode == "Credit" { total } else { split_due };
+    if due > 0 {
+        tx.execute("UPDATE credit_balances SET amount = amount - ?1, updated_at = ?2 WHERE customer = ?3", params![due, now, customer]).map_err(e)?;
+    }
+    tx.execute(
+        "UPDATE items SET stock = stock + (SELECT COALESCE(SUM(l.qty),0) FROM bill_lines l WHERE l.bill_id=?1 AND l.item_id=items.id), updated_at=?2
+         WHERE track_stock = 1 AND id IN (SELECT item_id FROM bill_lines WHERE bill_id=?1)",
+        params![bill_id, now],
+    )
+    .map_err(e)?;
+    if delete_lines {
+        tx.execute("DELETE FROM bill_payments WHERE bill_id=?1", params![bill_id]).map_err(e)?;
+        tx.execute("DELETE FROM bill_lines WHERE bill_id=?1", params![bill_id]).map_err(e)?;
+    }
+    Ok(())
+}
+
+fn open_bill(tx: &Connection, no: &str) -> Res<(i64, String)> {
+    tx.query_row("SELECT id, source FROM bills WHERE no=?1 AND deleted_at IS NULL", params![no], |r| Ok((r.get(0)?, r.get(1)?)))
+        .map_err(|_| format!("Bill {no} not found (or already cancelled)"))
+}
+
+/// Cancels a saved bill: the number stays used, stock and due are reversed, the bill leaves all totals.
+pub fn cancel_bill(conn: &mut Connection, no: &str, reason: &str) -> Res<()> {
+    let tx = conn.transaction().map_err(e)?;
+    crate::auth::can(&tx, "bill_cancel")?;
+    if reason.trim().len() < 3 {
+        return Err("Write a reason for cancelling".into());
+    }
+    let (id, _) = open_bill(&tx, no)?;
+    let snapshot = bill_snapshot(&tx, id)?;
+    // lines stay on the cancelled bill for the record
+    undo_bill_body(&tx, id, false)?;
+    let now = now_iso();
+    tx.execute("UPDATE bills SET deleted_at=?1, updated_at=?1, synced=0, cancel_reason=?2 WHERE id=?3", params![now, reason.trim(), id]).map_err(e)?;
+    tx.execute("INSERT INTO bill_edits(bill_id, at, user, kind, reason, before) VALUES (?1,?2,?3,'cancel',?4,?5)", params![id, now, current_user(), reason.trim(), snapshot]).map_err(e)?;
+    audit(&tx, "bill_cancelled", &format!("{no}: {}", reason.trim()))?;
+    tx.commit().map_err(e)
+}
+
+/// Text copy of a bill (header + lines) kept in the edit history.
+fn bill_snapshot(tx: &Connection, id: i64) -> Res<String> {
+    let (customer, mode, total): (String, String, i64) =
+        tx.query_row("SELECT customer, mode, total FROM bills WHERE id=?1", params![id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map_err(e)?;
+    let mut st = tx.prepare("SELECT qty, name, amount FROM bill_lines WHERE bill_id=?1 ORDER BY id").map_err(e)?;
+    let lines: Vec<String> = st
+        .query_map(params![id], |r| Ok(format!("{} x {} = {:.2}", r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)? as f64 / 100.0)))
+        .map_err(e)?
+        .filter_map(|x| x.ok())
+        .collect();
+    Ok(format!("{customer} · {mode} · total {:.2}\n{}", total as f64 / 100.0, lines.join("\n")))
+}
+
+#[derive(Deserialize, Debug)]
+pub struct EditBill {
+    pub no: String,
+    pub customer: String,
+    #[serde(default)]
+    pub phone: Option<String>,
+    pub mode: String,
+    pub discount: i64,
+    pub lines: Vec<NewLine>,
+    #[serde(default)]
+    pub split: Vec<Pay>,
+    #[serde(default)]
+    pub reason: String,
+}
+
+/// Changes a saved bill in place (same number and date). Old lines keep their old rate; new items use today's rate.
+pub fn edit_bill(conn: &mut Connection, input: EditBill) -> Res<BillSummary> {
+    let tx = conn.transaction().map_err(e)?;
+    crate::auth::can(&tx, "bill_edit")?;
+    if input.lines.is_empty() {
+        return Err("The bill has no items. Cancel the bill instead.".into());
+    }
+    let (id, source) = open_bill(&tx, &input.no)?;
+    if source == "import" {
+        return Err("Imported old bills cannot be edited".into());
+    }
+    let mut old: std::collections::HashMap<i64, (String, i64, i64)> = std::collections::HashMap::new();
+    {
+        let mut st = tx.prepare("SELECT item_id, name, price, gst FROM bill_lines WHERE bill_id=?1").map_err(e)?;
+        for r in st.query_map(params![id], |r| Ok((r.get::<_, i64>(0)?, (r.get::<_, String>(1)?, r.get::<_, i64>(2)?, r.get::<_, i64>(3)?)))).map_err(e)? {
+            let (k, v) = r.map_err(e)?;
+            old.entry(k).or_insert(v);
+        }
+    }
+    let snapshot = bill_snapshot(&tx, id)?;
+    let mut lines = Vec::with_capacity(input.lines.len());
+    for l in &input.lines {
+        if l.qty <= 0 || l.qty > 10_000 {
+            return Err("Quantity must be between 1 and 10,000".into());
+        }
+        let track: bool = tx.query_row("SELECT track_stock FROM items WHERE id=?1", params![l.item_id], |r| r.get::<_, i64>(0)).map(|v| v == 1).unwrap_or(false);
+        match old.get(&l.item_id) {
+            Some((name, price, gst)) => lines.push(PricedLine { item_id: l.item_id, name: name.clone(), qty: l.qty, price: *price, gst: *gst, track_stock: track }),
+            None => {
+                let it = get_item(&tx, l.item_id)?;
+                lines.push(PricedLine { item_id: it.id, name: it.name, qty: l.qty, price: it.price, gst: it.gst, track_stock: it.track_stock });
+            }
+        }
+    }
+    undo_bill_body(&tx, id, true)?;
+    if input.discount > 0 {
+        crate::auth::can(&tx, "discount")?;
+    }
+    let t = compute_totals(&lines.iter().map(|l| (l.price, l.qty, l.gst)).collect::<Vec<_>>(), input.discount);
+    let (mode, parts) = settle_parts(&input.mode, &input.split, t.total)?;
+    let now = now_iso();
+    let customer = if input.customer.trim().is_empty() { "Walk-in Customer".to_string() } else { input.customer.trim().to_string() };
+    let phone = phone10(input.phone.as_deref().unwrap_or(""));
+    tx.execute(
+        "UPDATE bills SET customer=?1, phone=?2, mode=?3, subtotal=?4, discount=?5, gst=?6, round_off=?7, total=?8, split=?9, updated_at=?10, synced=0 WHERE id=?11",
+        params![customer, phone, mode, t.subtotal, t.discount, t.gst, t.round_off, t.total, !parts.is_empty() as i64, now, id],
+    )
+    .map_err(e)?;
+    write_bill_body(&tx, id, &customer, &phone, &mode, &parts, &lines, t.total, &now)?;
+    tx.execute("INSERT INTO bill_edits(bill_id, at, user, kind, reason, before) VALUES (?1,?2,?3,'edit',?4,?5)", params![id, now, current_user(), input.reason.trim(), snapshot]).map_err(e)?;
+    audit(&tx, "bill_edited", &format!("{}: {}", input.no, input.reason.trim()))?;
+    let created: String = tx.query_row("SELECT created_at FROM bills WHERE id=?1", params![id], |r| r.get(0)).map_err(e)?;
+    tx.commit().map_err(e)?;
+    Ok(BillSummary { no: input.no, customer, mode: if parts.is_empty() { mode } else { "Split".into() }, total: t.total, created_at: created, synced: false })
+}
+
+/// Edit / cancel history of one bill: (when, who, kind, reason, bill before the change).
+pub fn bill_history(conn: &Connection, no: &str) -> Res<Vec<(String, String, String, String, String)>> {
+    let mut st = conn
+        .prepare("SELECT h.at, h.user, h.kind, h.reason, h.before FROM bill_edits h JOIN bills b ON b.id=h.bill_id WHERE b.no=?1 ORDER BY h.id DESC")
+        .map_err(e)?;
+    let rows = st.query_map(params![no], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))).map_err(e)?.collect::<Result<Vec<_>, _>>().map_err(e)?;
+    Ok(rows)
 }
 
 /// Customers without a mobile number are kept under "~" + their name in lower case.
@@ -1175,6 +1353,34 @@ mod tests {
         assert_eq!(t.gst, 22274);
         assert_eq!(t.total, 281100); // ₹2,811 — same as the demo screen
         assert_eq!(t.round_off, 26);
+    }
+
+    #[test]
+    fn edit_and_cancel_bill_reverse_stock_and_due() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        migrate_for_tests(&conn);
+        seed_items(&mut conn).unwrap();
+        let id: i64 = conn.query_row("SELECT id FROM items WHERE code='R101'", [], |r| r.get(0)).unwrap();
+        let ghee: i64 = conn.query_row("SELECT id FROM items WHERE code='G201'", [], |r| r.get(0)).unwrap();
+        let stock = |c: &Connection, i: i64| -> i64 { c.query_row("SELECT stock FROM items WHERE id=?1", [i], |r| r.get(0)).unwrap() };
+        let due = |c: &Connection| -> i64 { c.query_row("SELECT COALESCE(SUM(amount),0) FROM credit_balances WHERE customer='Ravi'", [], |r| r.get(0)).unwrap() };
+        let s0 = stock(&conn, id);
+        let b = save_bill(&mut conn, NewBill { customer: "Ravi".into(), phone: None, mode: "Credit".into(), discount: 0, lines: vec![NewLine { item_id: id, qty: 2 }], whatsapp: None, split: vec![] }).unwrap();
+        assert_eq!(stock(&conn, id), s0 - 2);
+        assert_eq!(due(&conn), b.total);
+        // edit: 1 rice + 1 ghee, paid cash → due gone, stock back by 1
+        let e2 = edit_bill(&mut conn, EditBill { no: b.no.clone(), customer: "Ravi".into(), phone: None, mode: "Cash".into(), discount: 0, lines: vec![NewLine { item_id: id, qty: 1 }, NewLine { item_id: ghee, qty: 1 }], split: vec![], reason: "wrong qty".into() }).unwrap();
+        assert_eq!(e2.no, b.no);
+        assert_eq!(stock(&conn, id), s0 - 1);
+        assert_eq!(due(&conn), 0);
+        let n: i64 = conn.query_row("SELECT COUNT(*) FROM bill_lines l JOIN bills b ON b.id=l.bill_id WHERE b.no=?1", [&b.no], |r| r.get(0)).unwrap();
+        assert_eq!(n, 2);
+        cancel_bill(&mut conn, &b.no, "guest left").unwrap();
+        assert_eq!(stock(&conn, id), s0);
+        let live: i64 = conn.query_row("SELECT COUNT(*) FROM bills WHERE deleted_at IS NULL", [], |r| r.get(0)).unwrap();
+        assert_eq!(live, 0);
+        assert_eq!(bill_history(&conn, &b.no).unwrap().len(), 2);
+        assert!(cancel_bill(&mut conn, &b.no, "again").is_err());
     }
 
     #[test]

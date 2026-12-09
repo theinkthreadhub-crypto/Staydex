@@ -9,5 +9,9 @@ export type NavOpts = {
   mode?: string
   source?: string
   report?: string
+  /** open this bill's detail */
+  open?: string
+  /** open this bill on the Counter for editing */
+  edit?: string
 }
 export type Go = (page: Page, opts?: NavOpts) => void

@@ -1,4 +1,4 @@
-import { ChefHat, ChevronLeft, Minus, Plus, Printer, Search, X } from 'lucide-react'
+import { Ban, ChefHat, ChevronLeft, Minus, Plus, Printer, Search, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { catColor, type Category, type Item } from '../data/sample'
 import { computeTotals, invokeRaw, v2, v3, type OrderView, type Settings } from '../lib/api'
@@ -7,6 +7,7 @@ import { cn, inr } from '../lib/utils'
 import { FinishDialog } from './FinishDialog'
 import { CustomerHint, DiscountInput, discountPaise, newPay, noDiscount, payPayload, PayBox, useCustomerLookup, type Discount, type PayState } from './PayBox'
 import { Badge, Button, Card, Input, Kbd } from './ui'
+import { usePerms } from '../lib/perms'
 
 const colorOf = (cat: string) => catColor[cat as Category] ?? 'var(--c-indigo)'
 
@@ -33,6 +34,8 @@ export function OrderPanel({ order, items, title, canBill, settings, onChange, o
   const [phone, setPhone] = useState(order.phone.replace(/^91/, ''))
   const known = useCustomerLookup(phone, customer, setCustomer)
   const [busy, setBusy] = useState(false)
+  const [cancelReason, setCancelReason] = useState<string | null>(null)
+  const can = usePerms()
   const searchRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => searchRef.current?.focus(), [])
@@ -49,6 +52,21 @@ export function OrderPanel({ order, items, title, canBill, settings, onChange, o
   const autoKot = settings.print_auto_kot === '1'
   const printKot = (no: number) => v3.printKot(no).catch((err) => notify(`KOT saved, but printing failed: ${String(err).replace(/^Error: /, '')}`))
   const unsent = order.lines.filter((l) => l.kot_no === null).length
+  /** [KOT no, items] for every KOT already sent on this order */
+  const kots = Object.entries(order.lines.reduce<Record<number, number>>((m, l) => { if (l.kot_no !== null) m[l.kot_no] = (m[l.kot_no] ?? 0) + l.qty; return m }, {})).map(([k, q]) => [Number(k), q] as [number, number]).sort((a, b) => a[0] - b[0])
+  const cancelOrder = async () => {
+    if (!cancelReason || cancelReason.trim().length < 3) return notify('Write a reason for cancelling')
+    setBusy(true)
+    try {
+      await v2.cancelOrder(order.id, cancelReason)
+      notify(`${title} order cancelled`)
+      onBilled()
+    } catch (err) {
+      notify(String(err).replace(/^Error: /, ''))
+    } finally {
+      setBusy(false)
+    }
+  }
 
   const run = async <T,>(fn: () => Promise<T>): Promise<T | undefined> => {
     setBusy(true)
@@ -224,6 +242,17 @@ export function OrderPanel({ order, items, title, canBill, settings, onChange, o
             <Button variant="ghost" size="sm" disabled={busy || !order.lines.some((l) => l.kot_no !== null)} onClick={() => { const n = Math.max(...order.lines.map((l) => l.kot_no ?? 0)); printKot(n).then(() => notify(`Printing KOT #${n}`)) }}><Printer className="size-4" aria-hidden /> Reprint last KOT</Button>
             {canBill && <Button variant="ghost" size="sm" disabled={busy || !order.lines.length} onClick={() => v3.printOrder(order.id, totals.discount).then(() => notify('Pre-bill printing')).catch((err) => notify(String(err)))}><Printer className="size-4" aria-hidden /> Print pre-bill</Button>}
           </div>
+          {kots.length > 0 && (
+            <div className="mt-2 flex flex-wrap items-center gap-1.5 rounded-2xl bg-muted p-2.5">
+              <span className="px-1 text-xs font-bold text-muted-foreground">KOTs sent</span>
+              {kots.map(([no, qty]) => (
+                <button key={no} onClick={() => printKot(no).then(() => notify(`Printing KOT #${no}`))} title={`Reprint KOT #${no}`} className="flex cursor-pointer items-center gap-1 rounded-full bg-card px-2.5 py-1 text-xs font-bold shadow-soft hover:text-primary">
+                  <ChefHat className="size-3.5" aria-hidden /> #{no} · {qty}
+                </button>
+              ))}
+            </div>
+          )}
+          {!order.lines.length && <p className="mt-2 text-center text-xs text-muted-foreground">Add items from the menu, then press Send KOT (F4).</p>}
 
           {canBill && (
             <>
@@ -253,6 +282,15 @@ export function OrderPanel({ order, items, title, canBill, settings, onChange, o
             </>
           )}
           {!canBill && <p className="mt-3 text-center text-xs text-muted-foreground">Room service is added to the room bill at check-out.</p>}
+          {can('order_cancel') && (cancelReason === null
+            ? <Button variant="ghost" size="sm" className="mt-2 w-full text-danger" disabled={busy} onClick={() => setCancelReason('')}><Ban className="size-4" aria-hidden /> Cancel this order</Button>
+            : (
+              <div className="mt-3 flex flex-col gap-2 rounded-2xl border-2 border-danger/40 p-3">
+                <p className="text-sm font-bold text-danger">Cancel the whole {title} order? No bill is made.</p>
+                <Input autoFocus placeholder="Reason (required) — e.g. guest left" value={cancelReason} onChange={(e) => setCancelReason(e.target.value)} onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') cancelOrder() }} />
+                <div className="flex gap-2"><Button variant="secondary" onClick={() => setCancelReason(null)}>Keep order</Button><Button className="flex-1 bg-danger hover:bg-danger/90" disabled={busy} onClick={cancelOrder}>Cancel order</Button></div>
+              </div>
+            ))}
         </Card>
       </aside>
       {finish && <FinishDialog total={totals.total} phone={phone} horeca={false} unsentQty={0} value={finish} onChange={setFinish} onConfirm={settle} onCancel={() => setFinish(null)} />}

@@ -161,7 +161,7 @@ export function Dashboard({ stats, bills, settings, horeca, onNewBill, onOpenTab
           )}
           <ul>
             {bills.map((b, i) => (
-              <li key={b.no} onClick={() => go(b.mode === 'Credit' ? 'customers' : 'reports', b.mode === 'Credit' ? { tab: 'Dues' } : { tab: 'Bill register', range: R.month, search: b.no })} title={b.mode === 'Credit' ? 'Open dues' : 'Open in bill register (reprint)'} className="flex cursor-pointer items-center gap-4 rounded-2xl px-4 py-3 transition-colors hover:bg-muted">
+              <li key={b.no} onClick={() => go('reports', { tab: 'Bill register', range: R.month, search: b.no, open: b.no })} title="Open bill detail" className="flex cursor-pointer items-center gap-4 rounded-2xl px-4 py-3 transition-colors hover:bg-muted">
                 <span className="flex size-10 shrink-0 items-center justify-center rounded-full text-sm font-bold text-white" style={{ background: avatarColors[(bills.length - i) % avatarColors.length] }}>
                   {b.customer.split(' ').map((w) => w[0]).slice(0, 2).join('')}
                 </span>

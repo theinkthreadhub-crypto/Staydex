@@ -144,12 +144,14 @@ fn list_items(db: State<Db>) -> Res<Vec<db::Item>> {
 #[tauri::command]
 fn save_item(db: State<Db>, item: db::ItemInput) -> Res<db::Item> {
     let c = lock(&db)?;
+    auth::can(&c, "menu")?;
     db::save_item(&c, item)
 }
 
 #[tauri::command]
 fn delete_item(db: State<Db>, id: i64) -> Res<()> {
     let c = lock(&db)?;
+    auth::can(&c, "menu")?;
     db::delete_item(&c, id)
 }
 
@@ -251,9 +253,6 @@ fn bill_order(db: State<Db>, input: horeca::BillOrderInput) -> Res<db::BillSumma
 
 #[tauri::command]
 fn cancel_order(db: State<Db>, order_id: i64, reason: String) -> Res<()> {
-    if auth::current_role() == "cashier" {
-        return Err("Only an owner or manager can cancel an order".into());
-    }
     let mut c = lock(&db)?;
     horeca::cancel_order(&mut c, order_id, &reason)
 }
@@ -396,6 +395,57 @@ fn open_file(path: &std::path::Path) {
 fn fy_sessions(db: State<Db>) -> Res<Vec<(String, String, String, i64, i64)>> {
     let c = lock(&db)?;
     db::fy_sessions(&c)
+}
+
+
+// ---------------------------------------------------------------- bill edit / cancel, permissions
+
+#[tauri::command]
+fn list_kots(db: State<Db>, from: String, to: String) -> Res<Vec<(i64, String, String, String, i64, String)>> {
+    let c = lock(&db)?;
+    horeca::list_kots(&c, &from, &to)
+}
+
+#[tauri::command]
+fn cancel_bill(db: State<Db>, no: String, reason: String) -> Res<()> {
+    let mut c = lock(&db)?;
+    db::cancel_bill(&mut c, &no, &reason)
+}
+
+#[tauri::command]
+fn edit_bill(db: State<Db>, input: db::EditBill) -> Res<db::BillSummary> {
+    let mut c = lock(&db)?;
+    db::edit_bill(&mut c, input)
+}
+
+#[tauri::command]
+fn bill_history(db: State<Db>, no: String) -> Res<Vec<(String, String, String, String, String)>> {
+    let c = lock(&db)?;
+    db::bill_history(&c, &no)
+}
+
+#[derive(serde::Serialize)]
+struct PermInfo {
+    role: String,
+    perms: Vec<String>,
+    all: Vec<(&'static str, &'static str)>,
+    roles: Vec<(String, Vec<String>)>,
+}
+
+/// What the signed-in user may do, plus every role's list (for Settings → Users).
+#[tauri::command]
+fn permissions(db: State<Db>) -> Res<PermInfo> {
+    let c = lock(&db)?;
+    let role = auth::current_role();
+    let roles = auth::ROLES.iter().map(|r| Ok((r.to_string(), auth::perms_of(&c, r)?))).collect::<Res<Vec<_>>>()?;
+    Ok(PermInfo { perms: auth::perms_of(&c, &role)?, role, all: auth::PERMS.to_vec(), roles })
+}
+
+#[tauri::command]
+fn set_role_perms(db: State<Db>, role: String, perms: Vec<String>) -> Res<()> {
+    require_owner()?;
+    let c = lock(&db)?;
+    auth::set_perms(&c, &role, &perms)
 }
 
 // ---------------------------------------------------------------- WhatsApp
@@ -600,7 +650,7 @@ fn list_cash(db: State<Db>, from: String, to: String) -> Res<Vec<biz::CashEntry>
 
 #[tauri::command]
 fn delete_cash(db: State<Db>, id: i64) -> Res<()> {
-    require_manager()?;
+    auth::can(&*lock(&db)?, "accounts")?;
     let c = lock(&db)?;
     biz::delete_cash(&c, id)
 }
@@ -609,49 +659,49 @@ fn delete_cash(db: State<Db>, id: i64) -> Res<()> {
 
 #[tauri::command]
 fn list_employees(db: State<Db>) -> Res<Vec<biz::Employee>> {
-    require_manager()?;
+    auth::can(&*lock(&db)?, "staff")?;
     let c = lock(&db)?;
     biz::list_employees(&c)
 }
 
 #[tauri::command]
 fn save_employee(db: State<Db>, input: biz::Employee) -> Res<i64> {
-    require_manager()?;
+    auth::can(&*lock(&db)?, "staff")?;
     let c = lock(&db)?;
     biz::save_employee(&c, input)
 }
 
 #[tauri::command]
 fn get_attendance(db: State<Db>, day: String) -> Res<Vec<(i64, String)>> {
-    require_manager()?;
+    auth::can(&*lock(&db)?, "staff")?;
     let c = lock(&db)?;
     biz::get_attendance(&c, &day)
 }
 
 #[tauri::command]
 fn mark_attendance(db: State<Db>, day: String, marks: Vec<(i64, String)>) -> Res<()> {
-    require_manager()?;
+    auth::can(&*lock(&db)?, "staff")?;
     let mut c = lock(&db)?;
     biz::mark_attendance(&mut c, &day, marks)
 }
 
 #[tauri::command]
 fn add_advance(db: State<Db>, employee_id: i64, amount: i64, mode: String, note: String) -> Res<()> {
-    require_manager()?;
+    auth::can(&*lock(&db)?, "staff")?;
     let mut c = lock(&db)?;
     biz::add_advance(&mut c, employee_id, amount, &mode, &note)
 }
 
 #[tauri::command]
 fn salary_sheet(db: State<Db>, month: String) -> Res<Vec<biz::SalaryRow>> {
-    require_manager()?;
+    auth::can(&*lock(&db)?, "staff")?;
     let c = lock(&db)?;
     biz::salary_sheet(&c, &month)
 }
 
 #[tauri::command]
 fn pay_salary(db: State<Db>, employee_id: i64, month: String, bonus: i64, deduction: i64, mode: String) -> Res<i64> {
-    require_manager()?;
+    auth::can(&*lock(&db)?, "staff")?;
     let mut c = lock(&db)?;
     biz::pay_salary(&mut c, employee_id, &month, bonus, deduction, &mode)
 }
@@ -661,7 +711,7 @@ fn pay_salary(db: State<Db>, employee_id: i64, month: String, bonus: i64, deduct
 /// Reads an Excel/CSV file chosen in the file picker and adds or updates items.
 #[tauri::command]
 async fn import_items(db: State<'_, Db>, path: String, kind: String, price_incl_gst: bool) -> Res<importer::ImportResult> {
-    require_manager()?;
+    auth::can(&*lock(&db)?, "menu")?;
     let bytes = std::fs::read(&path).map_err(|err| format!("Cannot read the file: {err}"))?;
     let rows = importer::read_table(&bytes, &path)?;
     let mut c = lock(&db)?;
@@ -912,7 +962,7 @@ pub fn run() {
             list_tables, add_table, open_table, get_order, add_order_item, set_line_qty, set_order_customer, send_kot,
             bill_order, cancel_order, list_qr_requests, accept_qr_request, reject_qr_request, lan_info,
             list_rooms, check_in, room_service_order, check_out, set_room_status,
-            run_report, day_book, send_day_book, bill_register, export_csv, save_download, fy_sessions,
+            run_report, day_book, send_day_book, bill_register, export_csv, save_download, fy_sessions, cancel_bill, edit_bill, bill_history, list_kots, permissions, set_role_perms,
             wa_status, wa_start, wa_stop, wa_logout, wa_recent, wa_retry, wa_test, wa_send_text,
             list_printers, print_bill, print_kot, print_order, latest_kot_no, counter_kot, print_test, print_preview, bill_detail,
             list_customers, find_customer, save_customer, customer_bills, list_dues, receive_due,

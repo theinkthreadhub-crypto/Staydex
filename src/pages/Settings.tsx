@@ -1,11 +1,12 @@
 import QRCode from 'qrcode'
 import { Building2, CalendarRange, FileSpreadsheet, HardDrive, MessageCircle, Plus, Printer, QrCode, RefreshCw, Trash2, Users as UsersIcon, Wifi } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
-import { Badge, Button, Card, Input, Segmented } from '../components/ui'
-import { v2, type Edition, type Role, type Settings as S, type TableView, type User, type WaMsg, type WaStatus } from '../lib/api'
+import { Badge, Button, Card, Input } from '../components/ui'
+import { v2, v3, type Edition, type Role, type Settings as S, type TableView, type User, type WaMsg, type WaStatus } from '../lib/api'
 import { cn } from '../lib/utils'
 import { Field } from './Setup'
 import { Backup, BillNumbering, Import, Printing, Toggle } from './SettingsMore'
+import { loadPerms, type PermInfo } from '../lib/perms'
 
 const SECTIONS = [
   { id: 'Printing', icon: Printer, color: 'var(--c-indigo)' },
@@ -13,7 +14,7 @@ const SECTIONS = [
   { id: 'Backup', icon: HardDrive, color: 'var(--c-green)' },
   { id: 'Bulk upload', icon: FileSpreadsheet, color: 'var(--c-teal)' },
   { id: 'QR ordering', icon: QrCode, color: 'var(--c-blue)' },
-  { id: 'Users', icon: UsersIcon, color: 'var(--c-orange)' },
+  { id: 'Users & roles', icon: UsersIcon, color: 'var(--c-orange)' },
   { id: 'Business', icon: Building2, color: 'var(--c-pink)' },
   { id: 'Bill number & year', icon: CalendarRange, color: 'var(--c-purple)' },
 ] as const
@@ -42,7 +43,7 @@ export function Settings({ settings, edition, role, notify, onSaved, onChanged }
           {sec === 'Backup' && <Backup role={role} notify={notify} />}
           {sec === 'Bulk upload' && <Import edition={edition} role={role} notify={notify} onChanged={onChanged} />}
           {sec === 'QR ordering' && <QrOrdering notify={notify} />}
-          {sec === 'Users' && <Users role={role} notify={notify} />}
+          {sec === 'Users & roles' && <Users role={role} notify={notify} />}
           {sec === 'Business' && <Business settings={settings} role={role} notify={notify} onSaved={onSaved} />}
           {sec === 'Bill number & year' && <BillNumbering settings={settings} role={role} notify={notify} onSaved={onSaved} />}
         </div>
@@ -240,12 +241,74 @@ function Users({ role, notify }: { role: string; notify: (m: string) => void }) 
         <Field label="Name"><Input value={f.name} disabled={!owner} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
         <Field label="Mobile (login ID)"><Input value={f.phone} disabled={!owner} inputMode="numeric" onChange={(e) => setF({ ...f, phone: e.target.value.replace(/\D/g, '').slice(0, 10) })} /></Field>
         <Field label="PIN (4–6 digits)"><Input type="password" value={f.pin} disabled={!owner} inputMode="numeric" onChange={(e) => setF({ ...f, pin: e.target.value.replace(/\D/g, '').slice(0, 6) })} /></Field>
-        <Segmented options={['Cashier', 'Manager', 'Owner'] as const} value={(f.role[0].toUpperCase() + f.role.slice(1)) as 'Cashier'} onChange={(r) => setF({ ...f, role: r.toLowerCase() as Role })} />
-        <p className="text-xs text-muted-foreground">Cashier: billing only. Manager: also cancel orders and send the Day Book. Owner: everything.</p>
+        <span className="text-[13px] font-semibold text-muted-foreground">Role</span>
+        <div className="grid grid-cols-2 gap-2">
+          {(['waiter', 'cashier', 'manager', 'owner'] as Role[]).map((r) => (
+            <button key={r} disabled={!owner} onClick={() => setF({ ...f, role: r })} className={cn('h-10 cursor-pointer rounded-xl text-sm font-semibold capitalize', f.role === r ? 'bg-foreground text-background' : 'bg-muted text-muted-foreground')}>{r}</button>
+          ))}
+        </div>
+        <p className="text-xs text-muted-foreground">What each role can do is set in the table below. The owner can do everything.</p>
         <Button disabled={!owner} onClick={async () => { try { await v2.addUser(f.phone, f.name, f.role, f.pin); notify(`${f.name} can now sign in`); setF({ name: '', phone: '', role: 'cashier', pin: '' }); load() } catch (err) { notify(String(err)) } }}>Add user</Button>
         {!owner && <p className="text-xs text-muted-foreground">Only the owner can add users.</p>}
       </Card>
+      <RolePermissions owner={owner} notify={notify} />
     </div>
+  )
+}
+
+const ROLE_COLS = ['manager', 'cashier', 'waiter'] as const
+
+/** Owner ticks what each role may do. Saved per role; the owner always has everything. */
+function RolePermissions({ owner, notify }: { owner: boolean; notify: (m: string) => void }) {
+  const [info, setInfo] = useState<PermInfo | null>(null)
+  const [draft, setDraft] = useState<Record<string, string[]>>({})
+  const [dirty, setDirty] = useState(false)
+  useEffect(() => { loadPerms().then((i) => { if (i) { setInfo(i); setDraft(Object.fromEntries(i.roles)) } }) }, [])
+  if (!info) return null
+  const toggle = (role: string, perm: string) => {
+    if (!owner) return
+    setDraft((d) => ({ ...d, [role]: d[role]?.includes(perm) ? d[role].filter((p) => p !== perm) : [...(d[role] ?? []), perm] }))
+    setDirty(true)
+  }
+  const save = async () => {
+    try {
+      for (const r of ROLE_COLS) await v3.setRolePerms(r, draft[r] ?? [])
+      await loadPerms()
+      setDirty(false)
+      notify('Permissions saved. Staff see the change on their next screen.')
+    } catch (err) {
+      notify(String(err))
+    }
+  }
+  return (
+    <Card className="w-full p-5">
+      <div className="mb-3 flex flex-wrap items-center gap-3">
+        <div>
+          <h2 className="text-lg font-extrabold">Roles and permissions</h2>
+          <p className="text-xs text-muted-foreground">Tick what each role may do. The owner can always do everything.</p>
+        </div>
+        <Button className="ml-auto" disabled={!owner || !dirty} onClick={save}>Save permissions</Button>
+      </div>
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[560px] text-sm">
+          <thead><tr className="bg-muted text-left text-xs text-muted-foreground"><th className="px-3 py-2.5">Permission</th><th className="px-3 text-center">Owner</th>{ROLE_COLS.map((r) => <th key={r} className="px-3 text-center capitalize">{r}</th>)}</tr></thead>
+          <tbody>
+            {info.all.map(([key, label]) => (
+              <tr key={key} className="border-t">
+                <td className="px-3 py-2.5 font-medium">{label}</td>
+                <td className="px-3 text-center"><input type="checkbox" checked disabled aria-label={`Owner: ${label}`} className="size-4 accent-[var(--c-blue)]" /></td>
+                {ROLE_COLS.map((r) => (
+                  <td key={r} className="px-3 text-center">
+                    <input type="checkbox" aria-label={`${r}: ${label}`} disabled={!owner} checked={draft[r]?.includes(key) ?? false} onChange={() => toggle(r, key)} className="size-4 cursor-pointer accent-[var(--c-blue)]" />
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {!owner && <p className="mt-2 text-xs text-muted-foreground">Only the owner can change permissions.</p>}
+    </Card>
   )
 }
 

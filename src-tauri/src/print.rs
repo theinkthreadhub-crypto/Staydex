@@ -357,6 +357,8 @@ impl Doc {
 
 #[derive(Serialize, Debug, Clone)]
 pub struct BillLine {
+    #[serde(default)]
+    pub item_id: i64,
     pub name: String,
     pub qty: i64,
     pub price: i64,
@@ -390,6 +392,10 @@ pub struct BillDetail {
     pub gst_rows: Vec<GstRow>,
     pub payments: Vec<(String, i64)>,
     pub shop: HashMap<String, String>,
+    pub mode: String,
+    pub source: String,
+    pub cancelled: bool,
+    pub cancel_reason: String,
 }
 
 pub fn bill_detail(conn: &Connection, no: &str) -> Res<BillDetail> {
@@ -400,9 +406,12 @@ pub fn bill_detail(conn: &Connection, no: &str) -> Res<BillDetail> {
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?, r.get(10)?, r.get(11)?)),
         )
         .map_err(|_| format!("Bill {no} not found"))?;
-    let mut st = conn.prepare("SELECT name, qty, price, gst, amount FROM bill_lines WHERE bill_id=?1 ORDER BY id").map_err(e)?;
+    let (source, cancelled, cancel_reason): (String, bool, String) = conn
+        .query_row("SELECT source, deleted_at IS NOT NULL, cancel_reason FROM bills WHERE id=?1", params![id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .map_err(|_| format!("Bill {no} not found"))?;
+    let mut st = conn.prepare("SELECT name, qty, price, gst, amount, item_id FROM bill_lines WHERE bill_id=?1 ORDER BY id").map_err(e)?;
     let lines: Vec<BillLine> = st
-        .query_map(params![id], |r| Ok(BillLine { name: r.get(0)?, qty: r.get(1)?, price: r.get(2)?, gst: r.get(3)?, amount: r.get(4)? }))
+        .query_map(params![id], |r| Ok(BillLine { item_id: r.get(5)?, name: r.get(0)?, qty: r.get(1)?, price: r.get(2)?, gst: r.get(3)?, amount: r.get(4)? }))
         .map_err(e)?
         .collect::<Result<_, _>>()
         .map_err(e)?;
@@ -423,7 +432,7 @@ pub fn bill_detail(conn: &Connection, no: &str) -> Res<BillDetail> {
         let v = st.query_map(params![id], |r| Ok((r.get(0)?, r.get(1)?))).map_err(e)?.collect::<Result<_, _>>().map_err(e)?;
         v
     } else {
-        vec![(mode, total)]
+        vec![(mode.clone(), total)]
     };
     let place: String = conn
         .query_row(
@@ -454,6 +463,10 @@ pub fn bill_detail(conn: &Connection, no: &str) -> Res<BillDetail> {
         gst_rows,
         payments,
         shop: db::get_settings(conn)?.into_iter().filter(|(k, _)| !k.starts_with("wa_") && k != "bill_seq" && k != "kot_seq").collect(),
+        mode: mode.clone(),
+        source,
+        cancelled,
+        cancel_reason,
     })
 }
 
@@ -470,7 +483,7 @@ pub fn order_detail(conn: &Connection, order_id: i64, discount: i64) -> Res<Bill
                 m.qty += l.qty;
                 m.amount += l.price * l.qty;
             }
-            None => merged.push(BillLine { name: l.name.clone(), qty: l.qty, price: l.price, gst: l.gst, amount: l.price * l.qty }),
+            None => merged.push(BillLine { item_id: l.item_id, name: l.name.clone(), qty: l.qty, price: l.price, gst: l.gst, amount: l.price * l.qty }),
         }
     }
     let t = db::compute_totals(&merged.iter().map(|l| (l.price, l.qty, l.gst)).collect::<Vec<_>>(), discount);
@@ -503,6 +516,10 @@ pub fn order_detail(conn: &Connection, order_id: i64, discount: i64) -> Res<Bill
         gst_rows,
         payments: vec![],
         shop: db::get_settings(conn)?,
+        mode: String::new(),
+        source: "table".into(),
+        cancelled: false,
+        cancel_reason: String::new(),
     })
 }
 
@@ -632,9 +649,20 @@ fn money(p: i64) -> String {
 
 pub fn kot_doc(conn: &Connection, kot_no: i64) -> Res<Doc> {
     let s = db::get_settings(conn)?;
-    let (order_id, created_at): (i64, String) = conn
+    let found: Option<(i64, String)> = conn
         .query_row("SELECT order_id, created_at FROM hrc_kots WHERE no=?1 ORDER BY id DESC LIMIT 1", params![kot_no], |r| Ok((r.get(0)?, r.get(1)?)))
-        .map_err(|_| format!("KOT #{kot_no} not found"))?;
+        .ok();
+    let Some((order_id, created_at)) = found else {
+        // counter KOT: only in the KOT register
+        let (place, at, items): (String, String, String) = conn
+            .query_row("SELECT place, created_at, items FROM kot_log WHERE no=?1 ORDER BY id DESC LIMIT 1", params![kot_no], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .map_err(|_| format!("KOT #{kot_no} not found"))?;
+        let rows: Vec<(String, i64, String)> = items
+            .split(", ")
+            .filter_map(|p| p.split_once(" x ").map(|(q, n)| (n.to_string(), q.trim().parse().unwrap_or(1), String::new())))
+            .collect();
+        return Ok(kot_lines_doc(&s, kot_no, &place, &at, &rows, false));
+    };
     let place = crate::horeca::order_label(conn, order_id)?;
     let mut st = conn
         .prepare("SELECT l.name, l.qty, l.note, l.source FROM hrc_order_lines l JOIN hrc_kots k ON k.id=l.kot_id WHERE k.no=?1 AND l.void=0 ORDER BY l.id")

@@ -301,6 +301,7 @@ pub fn set_line_qty(conn: &mut Connection, line_id: i64, qty: i64) -> Res<OrderV
     ensure_open(&tx, order_id)?;
     if qty <= 0 {
         if kot.is_some() {
+            crate::auth::can(&tx, "kot_cancel")?;
             tx.execute("UPDATE hrc_order_lines SET void=1 WHERE id=?1", params![line_id]).map_err(e)?;
             db::audit(&tx, "kot_item_cancelled", &format!("order {order_id} line {line_id}"))?;
         } else {
@@ -396,7 +397,9 @@ pub fn send_kot_tx(tx: &Transaction, order_id: i64) -> Res<Option<Kot>> {
     for (id, ..) in &new {
         tx.execute("UPDATE hrc_order_lines SET kot_id=?1 WHERE id=?2", params![kot_id, id]).map_err(e)?;
     }
-    Ok(Some(Kot { no, table: order_label(tx, order_id)?, created_at: now, lines: new.into_iter().map(|(_, n, q, note)| (n, q, note)).collect() }))
+    let k = Kot { no, table: order_label(tx, order_id)?, created_at: now, lines: new.into_iter().map(|(_, n, q, note)| (n, q, note)).collect() };
+    log_kot(tx, &k)?;
+    Ok(Some(k))
 }
 
 pub fn send_kot(conn: &mut Connection, order_id: i64) -> Res<Option<Kot>> {
@@ -407,6 +410,23 @@ pub fn send_kot(conn: &mut Connection, order_id: i64) -> Res<Option<Kot>> {
     }
     tx.commit().map_err(e)?;
     Ok(kot)
+}
+
+/// Keeps every KOT (table, room and counter) for the KOT register.
+pub fn log_kot(tx: &Connection, k: &Kot) -> Res<()> {
+    let items = k.lines.iter().map(|(n, q, note)| if note.is_empty() { format!("{q} x {n}") } else { format!("{q} x {n} ({note})") }).collect::<Vec<_>>().join(", ");
+    let qty: i64 = k.lines.iter().map(|l| l.1).sum();
+    tx.execute("INSERT INTO kot_log(no, place, created_at, items, qty, user) VALUES (?1,?2,?3,?4,?5,?6)", params![k.no, k.table, k.created_at, items, qty, db::current_user()]).map_err(e)?;
+    Ok(())
+}
+
+/// KOTs between two days, newest first: (no, place, time, items, qty, user).
+pub fn list_kots(conn: &Connection, from: &str, to: &str) -> Res<Vec<(i64, String, String, String, i64, String)>> {
+    let mut st = conn
+        .prepare("SELECT no, place, created_at, items, qty, user FROM kot_log WHERE substr(created_at,1,10) BETWEEN ?1 AND ?2 ORDER BY id DESC LIMIT 1000")
+        .map_err(e)?;
+    let rows = st.query_map(params![from, to], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?))).map_err(e)?.collect::<Result<Vec<_>, _>>().map_err(e)?;
+    Ok(rows)
 }
 
 /// Queues a KOT for the kitchen WhatsApp number, if one is set.
@@ -460,6 +480,10 @@ pub fn bill_order(conn: &mut Connection, input: BillOrderInput) -> Res<BillSumma
 
 pub fn cancel_order(conn: &mut Connection, order_id: i64, reason: &str) -> Res<()> {
     let tx = conn.transaction().map_err(e)?;
+    crate::auth::can(&tx, "order_cancel")?;
+    if reason.trim().len() < 3 {
+        return Err("Write a reason for cancelling".into());
+    }
     ensure_open(&tx, order_id)?;
     tx.execute("UPDATE hrc_orders SET status='cancelled', closed_at=?1, updated_at=?1 WHERE id=?2", params![now_iso(), order_id]).map_err(e)?;
     db::audit(&tx, "order_cancelled", &format!("order {order_id}: {}", reason.trim()))?;
@@ -968,6 +992,7 @@ pub fn counter_kot(conn: &mut Connection, lines: &[db::NewLine], customer: &str)
     let place = if customer.is_empty() || customer == "Walk-in Customer" { "Counter".to_string() } else { format!("Counter - {customer}") };
     let k = Kot { no, table: place.clone(), created_at: now_iso(), lines: rows.clone() };
     queue_kitchen_whatsapp(&tx, &k)?;
+    log_kot(&tx, &k)?;
     db::audit(&tx, "counter_kot", &format!("#{no}"))?;
     let s = db::get_settings(&tx)?;
     tx.commit().map_err(e)?;

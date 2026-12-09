@@ -1,10 +1,11 @@
 import { Cake, FileDown, IndianRupee, Plus, Search, UserRound } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import { Badge, Button, Card, Input, Segmented } from '../components/ui'
-import { v3, type CashMode, type Customer, type CustomerInput } from '../lib/api'
+import { v3, type CashMode, type Customer, type CustomerInput, type Settings } from '../lib/api'
 import { cn, inr } from '../lib/utils'
 import { Field } from './Setup'
-import type { NavOpts } from '../lib/nav'
+import type { Go, NavOpts } from '../lib/nav'
+import { BillView } from '../components/BillView'
 import { downloadPdf } from '../lib/print'
 
 const TABS = ['Customers', 'Dues'] as const
@@ -12,7 +13,7 @@ const empty: CustomerInput = { phone: '', name: '', address: '', gstin: '', birt
 const todayMD = () => { const d = new Date(); return `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }
 
 /** Customer records built automatically from bills (by mobile number), plus dues. */
-export function Customers({ notify, initial }: { notify: (m: string) => void; initial?: NavOpts }) {
+export function Customers({ notify, initial, settings, go }: { notify: (m: string) => void; initial?: NavOpts; settings: Settings; go: Go }) {
   const [tab, setTab] = useState<(typeof TABS)[number]>(initial?.tab === 'Dues' ? 'Dues' : 'Customers')
   return (
     <div className="flex flex-col gap-5">
@@ -23,12 +24,13 @@ export function Customers({ notify, initial }: { notify: (m: string) => void; in
         </div>
         <Segmented options={TABS} value={tab} onChange={setTab} className="ml-auto min-w-[260px]" />
       </header>
-      {tab === 'Customers' ? <CustomerList notify={notify} /> : <Dues notify={notify} />}
+      {tab === 'Customers' ? <CustomerList notify={notify} settings={settings} go={go} /> : <Dues notify={notify} />}
     </div>
   )
 }
 
-function CustomerList({ notify }: { notify: (m: string) => void }) {
+function CustomerList({ notify, settings, go }: { notify: (m: string) => void; settings: Settings; go: Go }) {
+  const [view, setView] = useState<string | null>(null)
   const [q, setQ] = useState('')
   const [rows, setRows] = useState<Customer[]>([])
   const [sel, setSel] = useState<CustomerInput | null>(null)
@@ -116,7 +118,7 @@ function CustomerList({ notify }: { notify: (m: string) => void }) {
                 <p className="mb-2 text-xs font-bold text-muted-foreground uppercase">Recent bills</p>
                 {bills.map((b) => (
                   <div key={b.no} className="flex items-center gap-2 py-1.5 text-sm">
-                    <span className="font-semibold">{b.no}</span><span className="text-muted-foreground">{b.day}</span>
+                    <button className="cursor-pointer font-semibold text-primary hover:underline" onClick={() => setView(b.no)}>{b.no}</button><span className="text-muted-foreground">{b.day}</span>
                     <Badge tone="neutral" className="ml-auto">{b.mode === 'Credit' ? 'Due' : b.mode}</Badge>
                     <span className="num w-20 text-right font-semibold">{inr(b.total)}</span>
                     <Button variant="ghost" size="icon" aria-label={`Download PDF ${b.no}`} title="Download PDF" onClick={() => downloadPdf(b.no).then((p) => notify(`PDF saved: ${p}`)).catch((e) => notify(String(e)))}><FileDown className="size-4" /></Button>
@@ -127,6 +129,7 @@ function CustomerList({ notify }: { notify: (m: string) => void }) {
           </Card>
         )}
       </aside>
+      {view && <BillView no={view} settings={settings} notify={notify} onClose={() => setView(null)} onEdit={(no) => go('billing', { edit: no })} />}
     </div>
   )
 }

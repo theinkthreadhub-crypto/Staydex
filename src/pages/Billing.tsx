@@ -8,6 +8,8 @@ import { catColor, type Category, type Item } from '../data/sample'
 import { computeTotals, isDesktop, v2, v3, type Customer, type OrderView, type Settings, type TableView } from '../lib/api'
 import { printBill } from '../lib/print'
 import { cn, inr } from '../lib/utils'
+import type { Go } from '../lib/nav'
+import { PRESETS } from '../components/DateRange'
 
 const colorOf = (cat: string) => catColor[cat as Category] ?? 'var(--c-indigo)'
 
@@ -24,6 +26,9 @@ type Props = {
   onTableOpened: () => void
   onSaved: () => Promise<void>
   notify: (msg: string) => void
+  /** load this saved bill for editing */
+  editNo?: string | null
+  go?: Go
 }
 
 const since = (iso: string | null) => {
@@ -32,7 +37,8 @@ const since = (iso: string | null) => {
   return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${m % 60}m`
 }
 
-export function Billing({ items, nextNo, online, focusSignal, horeca, settings, openTableId, onTableOpened, onSaved, notify }: Props) {
+export function Billing({ items, nextNo, online, focusSignal, horeca, settings, openTableId, onTableOpened, onSaved, notify, editNo, go }: Props) {
+  const [editing, setEditing] = useState<{ no: string; reason: string } | null>(null)
   const [lines, setLines] = useState<Line[]>([])
   const [saving, setSaving] = useState(false)
   const [query, setQuery] = useState('')
@@ -119,6 +125,7 @@ export function Billing({ items, nextNo, online, focusSignal, horeca, settings, 
 
   // Charge: first ask what to do with this bill (WhatsApp, KOT, print)
   const save = async () => {
+    if (editing) return saveEdit()
     if (!lines.length) return notify('Add an item first')
     if (saving) return
     const p = payPayload(pay, totals.total)
@@ -150,6 +157,52 @@ export function Billing({ items, nextNo, online, focusSignal, horeca, settings, 
       setSaving(false)
       searchRef.current?.focus()
     }
+  }
+
+  // Edit a saved bill: load its items, customer, discount and payment into the cart
+  useEffect(() => {
+    if (!editNo) return
+    v3.billDetail(editNo).then((d) => {
+      if (d.cancelled) return notify(`${editNo} is cancelled and cannot be edited`)
+      setLines(d.lines.map((l) => {
+        const it = items.find((x) => x.id === l.item_id)
+        const base: Item = it ?? { id: l.item_id, code: '', name: l.name, hsn: '', price: l.price, gst: l.gst, stock: 0, cat: 'Main Course', kind: 'service', track_stock: false }
+        return { item: { ...base, name: l.name, price: l.price, gst: l.gst }, qty: l.qty }
+      }).reduce<Line[]>((acc, l) => { const f = acc.find((x) => x.item.id === l.item.id); if (f) f.qty += l.qty; else acc.push(l); return acc }, []))
+      setCustomer(d.customer === 'Walk-in Customer' ? '' : d.customer)
+      setPhone(d.phone.replace(/^91(?=\d{10}$)/, ''))
+      setDiscount(d.discount ? { kind: '₹', value: String(d.discount / 100) } : noDiscount)
+      const parts = d.payments
+      if (parts.length > 1) setPay({ mode: parts[0][0] as PayState['mode'], split: true, parts: parts.map(([m, a]) => ({ mode: m as PayState['mode'], amount: String(a / 100) })) })
+      else setPay(newPay((parts[0]?.[0] ?? 'Cash') as PayState['mode']))
+      setSent(Object.fromEntries(d.lines.map((l) => [l.item_id, 9999])))
+      setEditing({ no: editNo, reason: '' })
+    }).catch((e) => notify(String(e)))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editNo])
+
+  const saveEdit = async () => {
+    if (!editing) return
+    if (!lines.length) return notify('Add an item, or cancel the bill from the bill register')
+    const p = payPayload(pay, totals.total)
+    if (p.error) return notify(p.error)
+    if (editing.reason.trim().length < 3) return notify('Write why the bill is being changed')
+    setSaving(true)
+    try {
+      const bill = await v3.editBill({ no: editing.no, customer, phone, mode: p.mode, split: p.split, discount: totals.discount, reason: editing.reason, lines: lines.map((l) => ({ item_id: l.item.id, qty: l.qty })) })
+      notify(`${bill.no} updated · ${inr(bill.total)}`)
+      setLastNo(bill.no)
+      if (settings.print_auto_bill === '1' && isDesktop) print(bill.no)
+      stopEdit()
+      await onSaved()
+    } catch (err) {
+      notify(String(err).replace(/^Error: /, ''))
+    } finally {
+      setSaving(false)
+    }
+  }
+  const stopEdit = () => {
+    setEditing(null); setLines([]); setSent({}); setDiscount(noDiscount); setCustomer(''); setPhone(''); setPay(newPay('UPI'))
   }
 
   useEffect(() => {
@@ -235,8 +288,8 @@ export function Billing({ items, nextNo, online, focusSignal, horeca, settings, 
         <section className="animate-pop flex min-w-0 flex-[999_1_560px] flex-col gap-5">
           <div className="flex flex-wrap items-end gap-4">
             <div>
-              <p className="text-sm font-semibold text-muted-foreground">{nextNo} · {new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}</p>
-              <h1 className="mt-1 text-[34px] leading-tight font-extrabold tracking-[-0.035em]">{horeca ? 'Counter bill' : 'New Bill'}</h1>
+              <p className="text-sm font-semibold text-muted-foreground">{editing ? 'Change items, customer, discount or payment, then press Update bill' : `${nextNo} · ${new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}`}</p>
+              <h1 className="mt-1 text-[34px] leading-tight font-extrabold tracking-[-0.035em]">{editing ? `Edit ${editing.no}` : horeca ? 'Counter bill' : 'New Bill'}</h1>
             </div>
             <p className="ml-auto text-[13px] font-semibold text-muted-foreground">{online ? 'Online — syncing instantly' : 'Offline — will sync automatically'}</p>
           </div>
@@ -378,9 +431,16 @@ export function Billing({ items, nextNo, online, focusSignal, horeca, settings, 
               </div>
             )}
 
+            {editing && (
+              <div className="mt-4 flex flex-col gap-2 rounded-2xl border-2 border-warning/50 bg-warning-soft p-3">
+                <p className="text-sm font-bold">Editing {editing.no}</p>
+                <Input placeholder="Reason for change (required)" value={editing.reason} onChange={(e) => setEditing({ ...editing, reason: e.target.value })} />
+              </div>
+            )}
             <Button size="lg" onClick={save} disabled={saving} className="mt-4 w-full">
-              Charge {inr(totals.total)} <Kbd className="bg-white/20 text-white">F10</Kbd>
+              {editing ? <>Update bill {inr(totals.total)}</> : <>Charge {inr(totals.total)}</>} <Kbd className="bg-white/20 text-white">F10</Kbd>
             </Button>
+            {editing && <Button variant="ghost" className="mt-2 w-full" onClick={() => { const n = editing.no; stopEdit(); go?.('reports', { tab: 'Bill register', search: n, open: n, range: PRESETS[5].get() }) }}>Stop editing</Button>}
             <div className={cn('mt-2 grid gap-2', horeca ? 'grid-cols-3' : 'grid-cols-2')}>
               {horeca && <Button variant="secondary" disabled={!unsent.length} onClick={() => sendKot()} title="Send to kitchen (F4)"><ChefHat className="size-4" aria-hidden /> KOT{unsent.length ? ` (${unsent.reduce((s, l) => s + l.qty, 0)})` : ''}</Button>}
               <Button variant="secondary" disabled={!lastNo} onClick={() => lastNo && print(lastNo).then(() => notify(`Printing ${lastNo}`))}><Printer className="size-4" aria-hidden /> Print last</Button>

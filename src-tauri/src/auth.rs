@@ -59,7 +59,7 @@ pub fn create_user(conn: &Connection, phone: &str, name: &str, role: &str, pin: 
     if name.trim().is_empty() {
         return Err("Name is required".into());
     }
-    if !["owner", "manager", "cashier"].contains(&role) {
+    if !ROLES.contains(&role) {
         return Err("Invalid role".into());
     }
     let now = now_iso();
@@ -167,4 +167,82 @@ mod tests {
         }
         assert!(login(&c, "9876543210", "1234").unwrap_err().contains("Too many"));
     }
+}
+
+// ---------------------------------------------------------------- roles and permissions
+
+/// All roles. The owner can always do everything.
+pub const ROLES: &[&str] = &["owner", "manager", "cashier", "waiter"];
+
+/// Every permission: (key, what it allows).
+pub const PERMS: &[(&str, &str)] = &[
+    ("billing", "Make and settle bills"),
+    ("discount", "Give discount"),
+    ("due", "Give due (credit)"),
+    ("kot_cancel", "Remove items after KOT"),
+    ("order_cancel", "Cancel a running table order"),
+    ("bill_edit", "Edit a saved bill"),
+    ("bill_cancel", "Cancel a saved bill"),
+    ("reprint", "Reprint / download bills"),
+    ("reports", "Reports and Day Book"),
+    ("customers", "Customers and dues"),
+    ("bookings", "Bookings"),
+    ("accounts", "Income and expenses"),
+    ("staff", "Staff and salary"),
+    ("menu", "Menu and prices"),
+    ("settings", "Settings and backup"),
+];
+
+/// Starting permissions per role (the owner changes them in Settings → Users).
+pub fn default_perms(role: &str) -> Vec<&'static str> {
+    match role {
+        "owner" => PERMS.iter().map(|p| p.0).collect(),
+        "manager" => vec!["billing", "discount", "due", "kot_cancel", "order_cancel", "bill_edit", "bill_cancel", "reprint", "reports", "customers", "bookings", "accounts", "staff", "menu"],
+        "cashier" => vec!["billing", "discount", "due", "reprint", "customers", "bookings"],
+        "waiter" => vec![],
+        _ => vec![],
+    }
+}
+
+/// Permissions of a role: saved list (settings key perm_<role>) or the defaults.
+pub fn perms_of(conn: &Connection, role: &str) -> Res<Vec<String>> {
+    if role == "owner" {
+        return Ok(PERMS.iter().map(|p| p.0.to_string()).collect());
+    }
+    let saved: Option<String> = conn
+        .query_row("SELECT value FROM settings WHERE key = ?1", params![format!("perm_{role}")], |r| r.get(0))
+        .optional()
+        .map_err(e)?;
+    Ok(match saved {
+        Some(v) => v.split(',').map(str::trim).filter(|k| PERMS.iter().any(|p| p.0 == *k)).map(String::from).collect(),
+        None => default_perms(role).into_iter().map(String::from).collect(),
+    })
+}
+
+/// Errors unless the signed-in user's role has `perm`.
+pub fn can(conn: &Connection, perm: &str) -> Res<()> {
+    let role = current_role();
+    #[cfg(test)]
+    if role.is_empty() {
+        return Ok(());
+    }
+    if perms_of(conn, &role)?.iter().any(|p| p == perm) {
+        return Ok(());
+    }
+    let what = PERMS.iter().find(|p| p.0 == perm).map(|p| p.1).unwrap_or(perm);
+    Err(format!("Your role ({role}) is not allowed: {what}. Ask the owner."))
+}
+
+/// Saves a role's permissions (owner only, checked by the caller).
+pub fn set_perms(conn: &Connection, role: &str, perms: &[String]) -> Res<()> {
+    if role == "owner" || !ROLES.contains(&role) {
+        return Err("The owner always has every permission".into());
+    }
+    let list: Vec<&str> = perms.iter().map(String::as_str).filter(|k| PERMS.iter().any(|p| p.0 == *k)).collect();
+    conn.execute(
+        "INSERT INTO settings(key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        params![format!("perm_{role}"), list.join(",")],
+    )
+    .map_err(e)?;
+    db::audit(conn, "permissions_changed", &format!("{role}: {}", list.join(",")))
 }

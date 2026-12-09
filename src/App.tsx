@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { Toast } from './components/Toast'
 import { TopNav, type Page, type Tab } from './components/TopNav'
 import type { Go, NavOpts } from './lib/nav'
+import { loadPerms, usePerms } from './lib/perms'
 import type { Item } from './data/sample'
 import { api, isDesktop, v2, type BillSummary, type Edition, type Settings as S, type Stats, type User } from './lib/api'
 import { Accounts } from './pages/Accounts'
@@ -133,22 +134,24 @@ export default function App() {
   }, [phase, horeca])
 
   const role = user?.role ?? ''
-  const [tabs, more] = useMemo(() => {
+  const can = usePerms()
+  useEffect(() => { if (phase === 'app') loadPerms() }, [phase, user])
+  const [tabs, more] = ((): [Tab[], Tab[]] => {
     const t: Tab[] = [{ id: 'dashboard', label: 'Overview' }]
     if (horeca) t.push({ id: 'tables', label: 'Tables', badge: qrCount })
     if (edition === 'hotel') t.push({ id: 'rooms', label: 'Rooms' })
-    t.push({ id: 'billing', label: horeca ? 'Counter' : 'Billing' })
-    if (horeca) t.push({ id: 'bookings', label: 'Bookings' })
-    else t.push({ id: 'menu', label: 'Items' })
-    t.push({ id: 'reports', label: 'Reports' })
-    t.push({ id: 'settings', label: 'Settings' })
+    if (can('billing')) t.push({ id: 'billing', label: horeca ? 'Counter' : 'Billing' })
+    if (horeca) { if (can('bookings')) t.push({ id: 'bookings', label: 'Bookings' }) }
+    else if (can('menu')) t.push({ id: 'menu', label: 'Items' })
+    if (can('reports')) t.push({ id: 'reports', label: 'Reports' })
+    if (can('settings') || role === 'owner') t.push({ id: 'settings', label: 'Settings' })
     const m: Tab[] = []
-    if (horeca) m.push({ id: 'menu', label: 'Menu' })
-    m.push({ id: 'customers', label: 'Customers' })
-    m.push({ id: 'accounts', label: 'Income & expenses' })
-    if (role !== 'cashier') m.push({ id: 'staff', label: 'Staff & salary' })
+    if (horeca && can('menu')) m.push({ id: 'menu', label: 'Menu' })
+    if (can('customers')) m.push({ id: 'customers', label: 'Customers' })
+    if (can('accounts')) m.push({ id: 'accounts', label: 'Income & expenses' })
+    if (can('staff')) m.push({ id: 'staff', label: 'Staff & salary' })
     return [t, m]
-  }, [horeca, edition, qrCount, role])
+  })()
 
   const openTableFromBooking = useCallback(async (tableId: number) => {
     try {
@@ -221,11 +224,11 @@ export default function App() {
       />
       <main className="mx-auto max-w-[1400px] px-6 pt-8 pb-16">
         {page === 'dashboard' && <Dashboard stats={stats} bills={bills} settings={{ ...settings, owner_name: user?.name ?? settings.owner_name }} horeca={horeca} onNewBill={openBilling} onOpenTable={(id) => { setOpenTableId(id); setPage('billing') }} onTables={() => setPage('tables')} go={go} />}
-        {page === 'billing' && <Billing items={sellable} nextNo={nextNo} online={online} focusSignal={focusSearch} horeca={horeca} settings={settings} openTableId={openTableId} onTableOpened={() => setOpenTableId(null)} onSaved={refresh} notify={notify} />}
+        {page === 'billing' && <Billing editNo={nav.opts.edit ?? null} key={nav.opts.edit ? `e${nav.key}` : 'billing'} go={go} items={sellable} nextNo={nextNo} online={online} focusSignal={focusSearch} horeca={horeca} settings={settings} openTableId={openTableId} onTableOpened={() => setOpenTableId(null)} onSaved={refresh} notify={notify} />}
         {page === 'tables' && <Tables items={items} settings={settings} notify={notify} onChanged={refresh} onQrCount={setQrCount} />}
         {page === 'rooms' && <Rooms items={items} settings={settings} prefill={prefill} notify={notify} onChanged={() => { setPrefill(null); refresh() }} />}
         {page === 'bookings' && <Bookings edition={edition} notify={notify} onCheckIn={(p) => { setPrefill(p); setPage('rooms') }} onOpenTable={openTableFromBooking} />}
-        {page === 'customers' && <Customers key={nav.key} initial={nav.opts} notify={notify} />}
+        {page === 'customers' && <Customers key={nav.key} initial={nav.opts} notify={notify} settings={settings} go={go} />}
         {page === 'accounts' && <Accounts key={nav.key} initial={nav.opts} role={role} notify={notify} />}
         {page === 'staff' && <Staff notify={notify} />}
         {page === 'menu' && <Menu items={items} edition={edition} notify={notify} onChanged={refresh} />}

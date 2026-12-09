@@ -2,6 +2,7 @@ import { ChevronRight, Download, FileDown, FileText, MessageCircle, Printer, Sea
 import { useEffect, useMemo, useState } from 'react'
 import { Badge, Button, Card, Input, Segmented } from '../components/ui'
 import { Clickable } from '../components/Clickable'
+import { BillView } from '../components/BillView'
 import { v2, v3, type BillRow, type DayBook3, type Edition, type ReportRow, type Settings } from '../lib/api'
 import { downloadPdf, printA4, printBill } from '../lib/print'
 import { hourName, REPORTS, weekdayName, type ReportDef } from '../lib/reportCatalog'
@@ -10,7 +11,7 @@ import { cn, inr } from '../lib/utils'
 import { DateRange, PRESETS, type Range } from '../components/DateRange'
 import type { Go, NavOpts } from '../lib/nav'
 
-const TABS = ['Day Book', 'Reports', 'Bill register'] as const
+const TABS = ['Day Book', 'Reports', 'Bill register', 'KOT register'] as const
 
 export function Reports({ edition, role, settings, notify, initial = {}, go }: { edition: Edition; role: string; settings: Settings; notify: (m: string) => void; initial?: NavOpts; go: Go }) {
   const [tab, setTab] = useState<(typeof TABS)[number]>(TABS.find((t) => t === initial.tab) ?? 'Day Book')
@@ -27,12 +28,13 @@ export function Reports({ edition, role, settings, notify, initial = {}, go }: {
           <p className="text-sm font-semibold text-muted-foreground">{catalog.length} reports + Day Book + Bill register · any date range</p>
           <h1 className="mt-1 text-[34px] leading-tight font-extrabold tracking-[-0.035em]">Reports</h1>
         </div>
-        <Segmented options={TABS} value={tab} onChange={setTab} className="ml-auto min-w-[360px]" />
+        <Segmented options={TABS} value={tab} onChange={setTab} className="ml-auto min-w-[480px]" />
       </header>
       <DateRange value={range} onChange={setRange} />
       {tab === 'Day Book' && <DayBookView range={range} role={role} notify={notify} open={open} go={(p, o) => go(p, { range, ...o })} />}
       {tab === 'Reports' && <ReportView key={filter.report} range={range} catalog={catalog} role={role} notify={notify} initial={filter.report} />}
-      {tab === 'Bill register' && <BillRegister key={`${filter.search}|${filter.mode}|${filter.source}`} range={range} settings={settings} notify={notify} initial={filter} />}
+      {tab === 'Bill register' && <BillRegister key={`${filter.search}|${filter.mode}|${filter.source}`} range={range} settings={settings} notify={notify} initial={filter} go={go} />}
+      {tab === 'KOT register' && <KotRegister range={range} notify={notify} />}
     </div>
   )
 }
@@ -196,10 +198,12 @@ function ReportView({ range, catalog, role, notify, initial }: { range: Range; c
   )
 }
 
-const MODE_F = ['', 'Cash', 'UPI', 'Card', 'Credit'] as const
+const MODE_F = ['', 'Cash', 'UPI', 'Card', 'Credit', 'Cancelled'] as const
 const SRC_F = ['', 'counter', 'table', 'room'] as const
 
-function BillRegister({ range, settings, notify, initial = {} }: { range: Range; settings: Settings; notify: (m: string) => void; initial?: NavOpts }) {
+function BillRegister({ range, settings, notify, initial = {}, go }: { range: Range; settings: Settings; notify: (m: string) => void; initial?: NavOpts; go: Go }) {
+  const [view, setView] = useState<string | null>(initial.open ?? null)
+  const [reload, setReload] = useState(0)
   const print = (no: string, a4: boolean) => (a4 ? printA4(no) : printBill(no, settings)).then(() => notify(`Printing ${no}`)).catch((e) => notify(String(e)))
   const [search, setSearch] = useState(initial.search ?? '')
   const [mode, setMode] = useState(initial.mode ?? '')
@@ -210,7 +214,7 @@ function BillRegister({ range, settings, notify, initial = {} }: { range: Range;
   useEffect(() => {
     const t = setTimeout(() => v2.billRegister(range.from, range.to, search, 100, page * 100, mode, source).then(setRows).catch((e) => notify(String(e))), 200)
     return () => clearTimeout(t)
-  }, [range, search, mode, source, page, notify])
+  }, [range, search, mode, source, page, notify, reload])
   const chip = (on: boolean, label: string, f: () => void) => <button key={label} onClick={f} className={cn('h-8 cursor-pointer rounded-full px-3 text-xs font-semibold', on ? 'bg-foreground text-background' : 'bg-muted text-muted-foreground')}>{label}</button>
   const where = (s: string) => ({ table: 'Dine-in', room: 'Room', counter: 'Counter' })[s] ?? s
   return (
@@ -232,12 +236,12 @@ function BillRegister({ range, settings, notify, initial = {} }: { range: Range;
           <thead><tr className="bg-muted text-left text-xs text-muted-foreground"><th className="px-3 py-2.5">Bill</th><th className="px-3">Date & time</th><th className="px-3">Customer</th><th className="px-3">Where</th><th className="px-3">Mode</th><th className="px-3">Cashier</th><th className="px-3 text-right">GST</th><th className="px-3 text-right">Total</th><th className="px-3" /></tr></thead>
           <tbody>
             {rows.map((b) => (
-              <tr key={b.no} className="border-t">
-                <td className="px-3 py-2.5 font-semibold">{b.no}</td>
+              <tr key={b.no} className={cn('cursor-pointer border-t hover:bg-muted/60', b.mode === 'Cancelled' && 'text-muted-foreground line-through decoration-1')} onClick={(e) => { if (!(e.target as HTMLElement).closest('button')) setView(b.no) }} title="Open bill detail">
+                <td className="px-3 py-2.5 font-semibold text-primary">{b.no}</td>
                 <td className="px-3 text-muted-foreground">{new Date(b.created_at).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: 'numeric', minute: '2-digit' })}</td>
                 <td className="px-3">{b.customer}{b.phone && <span className="text-muted-foreground"> · {b.phone.replace(/^91/, '')}</span>}</td>
                 <td className="px-3">{where(b.source)}</td>
-                <td className="px-3"><Badge tone={b.mode.includes('Credit') ? 'warning' : 'success'}>{b.mode.replace(/Credit/g, 'Due')}</Badge></td>
+                <td className="px-3"><Badge tone={b.mode === 'Cancelled' ? 'danger' : b.mode.includes('Credit') ? 'warning' : 'success'}>{b.mode.replace(/Credit/g, 'Due')}</Badge></td>
                 <td className="px-3 text-muted-foreground">{b.user || '—'}</td>
                 <td className="px-3 text-right">{inr(b.gst, 2)}</td>
                 <td className="px-3 text-right font-bold">{inr(b.total)}</td>
@@ -251,6 +255,41 @@ function BillRegister({ range, settings, notify, initial = {} }: { range: Range;
           </tbody>
         </table>
         {!rows.length && <p className="py-12 text-center text-sm text-muted-foreground">No bills match.</p>}
+      </div>
+      {view && <BillView no={view} settings={settings} notify={notify} onClose={() => setView(null)} onEdit={(no) => go('billing', { edit: no })} onChanged={() => setReload((n) => n + 1)} />}
+    </Card>
+  )
+}
+
+function KotRegister({ range, notify }: { range: Range; notify: (m: string) => void }) {
+  const [rows, setRows] = useState<[number, string, string, string, number, string][]>([])
+  const [q, setQ] = useState('')
+  useEffect(() => { v3.listKots(range.from, range.to).then(setRows).catch((e) => notify(String(e))) }, [range, notify])
+  const shown = rows.filter((r) => !q || `${r[0]} ${r[1]} ${r[3]}`.toLowerCase().includes(q.toLowerCase()))
+  const reprint = (no: number) => v3.printKot(no).then(() => notify(`Printing KOT #${no}`)).catch((e) => notify(String(e)))
+  return (
+    <Card className="p-4">
+      <div className="mb-3 flex flex-wrap items-center gap-3">
+        <Input aria-label="Search KOTs" placeholder="Search KOT no., table or item" value={q} onChange={(e) => setQ(e.target.value)} className="max-w-[380px]" />
+        <p className="ml-auto text-sm text-muted-foreground"><b className="text-foreground">{shown.length}</b> KOTs · <b className="text-foreground">{shown.reduce((s, r) => s + r[4], 0)}</b> items</p>
+      </div>
+      <div className="overflow-x-auto">
+        <table className="num w-full min-w-[720px] text-sm">
+          <thead><tr className="bg-muted text-left text-xs text-muted-foreground"><th className="px-3 py-2.5">KOT</th><th className="px-3">Time</th><th className="px-3">Table / place</th><th className="px-3">Items</th><th className="px-3">By</th><th className="px-3" /></tr></thead>
+          <tbody>
+            {shown.map(([no, place, at, items, , user], i) => (
+              <tr key={`${no}-${i}`} className="border-t align-top">
+                <td className="px-3 py-2.5 font-extrabold">#{no}</td>
+                <td className="px-3 py-2.5 whitespace-nowrap text-muted-foreground">{new Date(at).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: 'numeric', minute: '2-digit' })}</td>
+                <td className="px-3 py-2.5 font-semibold">{place}</td>
+                <td className="px-3 py-2.5">{items}</td>
+                <td className="px-3 py-2.5 text-muted-foreground">{user || '—'}</td>
+                <td className="px-2 py-1"><Button variant="ghost" size="icon" aria-label={`Reprint KOT ${no}`} title="Reprint KOT" onClick={() => reprint(no)}><Printer className="size-4" /></Button></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {!shown.length && <p className="py-12 text-center text-sm text-muted-foreground">No KOTs in this period.</p>}
       </div>
     </Card>
   )
