@@ -24,7 +24,7 @@ pub fn lan_ip() -> Option<String> {
 
 pub async fn serve(db: Db) {
     let app = Router::new()
-        .route("/", get(|| async { Html("<p style='font-family:sans-serif'>Setu ordering. Scan the QR code on your table.</p>") }))
+        .route("/", get(|| async { Html("<p style='font-family:sans-serif'>HoReCa One ordering. Scan the QR code on your table.</p>") }))
         .route("/t/:token", get(page))
         .route("/api/menu/:token", get(menu))
         .route("/api/order/:token", post(order))

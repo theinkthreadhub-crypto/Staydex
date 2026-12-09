@@ -60,7 +60,7 @@ Style name to give an AI or a designer: **"Apple / iOS-inspired soft UI: bento c
 
 Accents: `--c-blue` #007aff · `--c-green` #34c759 · `--c-orange` #ff9500 · `--c-pink` #ff2d55 ·
 `--c-purple` #af52de · `--c-teal` #30b0c7 · `--c-indigo` #5856d6 (dark: #0a84ff #30d158 #ff9f0a #ff375f #bf5af2 #40c8e0 #5e5ce6).
-Logo tile: gradient #0a84ff → #5e5ce6 with a white letter.
+Logo: the HoReCa One icon (`public/horeca-icon.png`, orange and white mark on near-black), 36 px in the top bar, 56 px on Login/Setup, radius as the icon tile. Product name in the UI: **HoReCa One**.
 
 ### Type — Plus Jakarta Sans (variable), fallback system-ui, letter-spacing −0.011em, tabular numbers
 

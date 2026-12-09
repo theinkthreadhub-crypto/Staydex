@@ -57,7 +57,7 @@ jobs:
           $ver = (Get-Content src-tauri/tauri.conf.json | ConvertFrom-Json).version
           New-Item -ItemType Directory -Force out | Out-Null
           $exe = Get-ChildItem src-tauri/target/release/bundle/nsis/*.exe | Select-Object -First 1
-          Copy-Item $exe.FullName "out/Setu-Setup-$ver.exe"
+          Copy-Item $exe.FullName "out/HoReCa-One-Setup-$ver.exe"
           Remove-Item src-tauri/target/release/bundle/nsis/*.exe
 
       - name: Build installer (full offline, WebView2 included)
@@ -68,12 +68,12 @@ jobs:
         run: |
           $ver = (Get-Content src-tauri/tauri.conf.json | ConvertFrom-Json).version
           $exe = Get-ChildItem src-tauri/target/release/bundle/nsis/*.exe | Select-Object -First 1
-          Copy-Item $exe.FullName "out/Setu-Setup-$ver-Offline.exe"
+          Copy-Item $exe.FullName "out/HoReCa-One-Setup-$ver-Offline.exe"
           Get-ChildItem out | Format-Table Name, Length
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Setu-Windows-Installers
+          name: HoReCa-One-Windows-Installers
           path: out/*.exe
           retention-days: 30
 

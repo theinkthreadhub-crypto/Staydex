@@ -1205,19 +1205,19 @@ pub fn list_backups(dir: &Path) -> Vec<BackupFile> {
 pub fn restore_from(conn: &mut Connection, file: &Path, safety_dir: &Path) -> Res<String> {
     {
         let src = Connection::open_with_flags(file, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(|_| "This file cannot be opened".to_string())?;
-        let ok: String = src.query_row("PRAGMA quick_check", [], |r| r.get(0)).map_err(|_| "This is not a Setu backup file".to_string())?;
+        let ok: String = src.query_row("PRAGMA quick_check", [], |r| r.get(0)).map_err(|_| "This is not a HoReCa One backup file".to_string())?;
         if ok != "ok" {
             return Err("The backup file is damaged".into());
         }
         let tables: i64 = src
             .query_row("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('bills','settings','items')", [], |r| r.get(0))
-            .map_err(|_| "This is not a Setu backup file".to_string())?;
+            .map_err(|_| "This is not a HoReCa One backup file".to_string())?;
         if tables != 3 {
-            return Err("This is not a Setu backup file".into());
+            return Err("This is not a HoReCa One backup file".into());
         }
         let version: i64 = src.query_row("PRAGMA user_version", [], |r| r.get(0)).map_err(e)?;
         if version as usize > MIGRATIONS.len() {
-            return Err("This backup is from a newer Setu version. Update Setu first.".into());
+            return Err("This backup is from a newer version. Update HoReCa One first.".into());
         }
     }
     let safety = safety_dir.join(format!("setu-before-restore-{}.db", chrono::Local::now().format("%Y-%m-%d-%H%M%S")));

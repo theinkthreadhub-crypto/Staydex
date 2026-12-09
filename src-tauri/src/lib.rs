@@ -353,7 +353,7 @@ fn bill_register(db: State<Db>, from: String, to: String, search: String, mode: 
 #[tauri::command]
 fn export_csv(app: tauri::AppHandle, name: String, content: String) -> Res<String> {
     let safe: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == ' ' { c } else { '-' }).take(80).collect();
-    let dir = downloads(&app)?.join("Setu");
+    let dir = downloads(&app)?.join("HoReCa One");
     std::fs::create_dir_all(&dir).map_err(db::e)?;
     let path = dir.join(format!("{}.csv", safe.trim()));
     // UTF-8 BOM so Excel shows ₹ correctly
@@ -365,7 +365,7 @@ fn export_csv(app: tauri::AppHandle, name: String, content: String) -> Res<Strin
 #[tauri::command]
 fn save_download(app: tauri::AppHandle, name: String, bytes: Vec<u8>, open: bool) -> Res<String> {
     let safe: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == ' ' || c == '.' { c } else { '-' }).take(90).collect();
-    let dir = downloads(&app)?.join("Setu");
+    let dir = downloads(&app)?.join("HoReCa One");
     std::fs::create_dir_all(&dir).map_err(db::e)?;
     let path = dir.join(safe.trim());
     std::fs::write(&path, bytes).map_err(db::e)?;
@@ -499,7 +499,7 @@ fn wa_retry(db: State<Db>, id: i64) -> Res<()> {
 fn wa_test(db: State<Db>, to: String) -> Res<()> {
     let c = lock(&db)?;
     let shop = db::get_settings(&c)?.get("shop_name").cloned().unwrap_or_default();
-    db::wa_queue(&c, &horeca::clean_phone(&to), &format!("Test message from {shop} (Setu). WhatsApp is connected."), "test")
+    db::wa_queue(&c, &horeca::clean_phone(&to), &format!("Test message from {shop} (HoReCa One). WhatsApp is connected."), "test")
 }
 
 // ---------------------------------------------------------------- printing
@@ -979,5 +979,5 @@ pub fn run() {
             backup_info, backup_now, set_backup_dir, restore_backup, pick_path
         ])
         .run(tauri::generate_context!())
-        .expect("Setu failed to start");
+        .expect("HoReCa One failed to start");
 }

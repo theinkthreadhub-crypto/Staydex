@@ -118,7 +118,7 @@ mod os {
             if OpenPrinterW(name.as_ptr(), &mut h, std::ptr::null()) == 0 {
                 return Err(format!("Printer \"{printer}\" not found"));
             }
-            let mut doc = wide("Setu");
+            let mut doc = wide("HoReCa One");
             let mut dtype = wide("RAW");
             let info = DOC_INFO_1W { pDocName: doc.as_mut_ptr(), pOutputFile: std::ptr::null_mut(), pDatatype: dtype.as_mut_ptr() };
             let result = (|| {
@@ -703,7 +703,7 @@ pub fn kot_lines_doc(s: &HashMap<String, String>, kot_no: i64, place: &str, crea
 pub fn test_doc(conn: &Connection, width: u32) -> Res<Doc> {
     let s = db::get_settings(conn)?;
     let w = cols(width);
-    let mut l = vec![c(s.get("shop_name").cloned().unwrap_or_else(|| "Setu".into()), true, true), c(format!("Test print - {width} mm paper"), false, false), Ln::Sep];
+    let mut l = vec![c(s.get("shop_name").cloned().unwrap_or_else(|| "HoReCa One".into()), true, true), c(format!("Test print - {width} mm paper"), false, false), Ln::Sep];
     l.push(t(format!("{w} characters per line:")));
     l.push(t("1234567890".repeat(5).chars().take(w).collect::<String>()));
     l.push(pair("Left text", "Right"));

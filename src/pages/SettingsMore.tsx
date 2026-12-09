@@ -214,11 +214,11 @@ export function Backup({ role, notify }: { role: string; notify: (m: string) => 
   const restore = (path: string) => run(async () => {
     if (!confirm(`Restore data from\n${path}?\n\nAll current data will be replaced by this backup. A copy of the current data is saved first.`)) return
     const safety = await v3.restoreBackup(path)
-    alert(`Data restored.\n\nYour previous data was saved as:\n${safety}\n\nSetu will now reload.`)
+    alert(`Data restored.\n\nYour previous data was saved as:\n${safety}\n\nHoReCa One will now reload.`)
     window.location.reload()
   })
   const restoreFile = () => run(async () => {
-    const p = await pickFile({ filters: [{ name: 'Setu backup', extensions: ['db'] }], title: 'Choose a Setu backup file' })
+    const p = await pickFile({ filters: [{ name: 'HoReCa One backup', extensions: ['db'] }], title: 'Choose a backup file' })
     if (p) await restore(p)
   })
 
@@ -306,14 +306,14 @@ export function Import({ edition, role, notify, onChanged }: { edition: Edition;
         <Toggle checked={incl} onChange={setIncl} label="Prices in the file include GST" hint="Turn on if your menu card prices already include GST" />
         <div className="flex flex-wrap gap-2">
           <Button disabled={!can || busy} onClick={() => run(edition === 'retail' ? 'Items' : 'Menu', (p) => v3.importItems(p, kind, incl))}><Upload className="size-4" aria-hidden /> Choose file and upload</Button>
-          <Button variant="secondary" onClick={() => template(edition === 'retail' ? 'Setu items template' : 'Setu menu template', edition === 'retail' ? GOODS_TEMPLATE : MENU_TEMPLATE)}><Download className="size-4" aria-hidden /> Template</Button>
+          <Button variant="secondary" onClick={() => template(edition === 'retail' ? 'Items template' : 'Menu template', edition === 'retail' ? GOODS_TEMPLATE : MENU_TEMPLATE)}><Download className="size-4" aria-hidden /> Template</Button>
         </div>
       </Block>
       <Block icon={<History className="size-5" aria-hidden />} title="Old bills (from another software)" text="One row per item, rows with the same Bill No make one bill. Or one row per bill with Bill No, Date and Total. Bills are saved as OLD-<number>, appear in reports and customer history, and do not change stock. Uploading the same file again skips bills already added.">
         <Toggle checked={billIncl} onChange={setBillIncl} label="Rates in the file include GST" />
         <div className="flex flex-wrap gap-2">
           <Button disabled={role !== 'owner' || busy} onClick={() => run('Old bills', (p) => v3.importBills(p, billIncl))}><Upload className="size-4" aria-hidden /> Choose file and upload</Button>
-          <Button variant="secondary" onClick={() => template('Setu old bills template', BILLS_TEMPLATE)}><Download className="size-4" aria-hidden /> Template</Button>
+          <Button variant="secondary" onClick={() => template('Old bills template', BILLS_TEMPLATE)}><Download className="size-4" aria-hidden /> Template</Button>
         </div>
         {role !== 'owner' && <p className="text-xs text-muted-foreground">Only the owner can upload old bills.</p>}
       </Block>

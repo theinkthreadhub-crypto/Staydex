@@ -29,9 +29,9 @@ export function TopNav({ shopName, userName, role, tabs, more, page, onNavigate,
     <header className="sticky top-0 z-30 border-b bg-glass backdrop-blur-xl backdrop-saturate-150">
       <div className="mx-auto flex max-w-[1400px] flex-wrap items-center gap-x-4 gap-y-3 px-6 py-3">
         <div className="flex items-center gap-2.5">
-          <div className="flex size-9 items-center justify-center rounded-[11px] bg-gradient-to-br from-[#0a84ff] to-[#5e5ce6] text-[17px] font-extrabold text-white shadow-[0_6px_14px_-6px_#0a84ff]">S</div>
+          <img src="/horeca-icon.png" alt="" className="size-9 rounded-[11px] shadow-[0_6px_14px_-6px_rgba(0,0,0,.5)]" />
           <div className="flex flex-col leading-tight">
-            <span className="text-[17px] font-bold tracking-tight">Setu</span>
+            <span className="text-[17px] font-bold tracking-tight">HoReCa One</span>
             <span className="max-w-[160px] truncate text-[11px] font-semibold text-muted-foreground">{shopName}</span>
           </div>
         </div>

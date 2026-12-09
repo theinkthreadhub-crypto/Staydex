@@ -112,7 +112,7 @@ function WhatsApp({ settings, role, notify, onSaved }: { settings: S; role: stri
           </div>
           <Badge tone={state === 'open' ? 'success' : state === 'off' ? 'neutral' : 'warning'} className="ml-auto">{stateText}</Badge>
         </div>
-        {st && !st.available && <p className="rounded-xl bg-warning-soft p-3 text-sm font-medium text-warning">The WhatsApp engine is not installed on this PC. Reinstall Setu with the full installer.</p>}
+        {st && !st.available && <p className="rounded-xl bg-warning-soft p-3 text-sm font-medium text-warning">The WhatsApp engine is not installed on this PC. Reinstall HoReCa One with the full installer.</p>}
         {state === 'open' && <p className="text-sm">Linked number: <b>+{st?.me}</b></p>}
         {state === 'qr' && qrImg && (
           <div className="flex flex-col items-center gap-3 rounded-2xl bg-muted p-4">
@@ -189,7 +189,7 @@ function QrOrdering({ notify }: { notify: (m: string) => void }) {
           <p className="text-sm text-muted-foreground">
             {lan?.running ? <>Guests connected to the shop Wi-Fi scan the table QR and order from their phone. No internet needed. Server: <b className="text-foreground">{base || 'no network found'}</b></> : 'Starting…'}
           </p>
-          <p className="mt-1 text-xs text-muted-foreground">On first start Windows may ask to allow Setu on private networks: choose Allow. Keep this PC's IP fixed in the router so printed QR codes keep working. Ordering over mobile data (cloud) comes with Setu Cloud.</p>
+          <p className="mt-1 text-xs text-muted-foreground">On first start Windows may ask to allow HoReCa One on private networks: choose Allow. Keep this PC's IP fixed in the router so printed QR codes keep working. Ordering over mobile data (cloud) comes with HoReCa One Cloud.</p>
         </div>
         <Button variant="secondary" onClick={() => window.print()}><Printer className="size-4" aria-hidden /> Print QR cards</Button>
       </Card>

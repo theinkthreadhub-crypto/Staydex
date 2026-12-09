@@ -201,7 +201,7 @@ export default function App() {
 
   if (phase === 'loading') return <Toast message={toast} />
   if (phase === 'setup') return (<><Setup onDone={onSetup} /><Toast message={toast} /></>)
-  if (phase === 'login') return (<><Login shopName={settings.shop_name ?? 'Setu'} onLogin={onLogin} /><Toast message={toast} /></>)
+  if (phase === 'login') return (<><Login shopName={settings.shop_name ?? 'HoReCa One'} onLogin={onLogin} /><Toast message={toast} /></>)
 
   const sellable = items.filter((i) => (horeca ? i.kind === 'menu' : i.kind !== 'menu'))
 

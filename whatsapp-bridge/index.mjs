@@ -45,7 +45,7 @@ async function start() {
     auth: state,
     logger,
     printQRInTerminal: false,
-    browser: ['Setu', 'Desktop', '1.0'],
+    browser: ['HoReCa One', 'Desktop', '1.0'],
     markOnlineOnConnect: false,
     syncFullHistory: false,
     generateHighQualityLinkPreview: false,
