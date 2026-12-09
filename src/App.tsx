@@ -1,16 +1,20 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Toast } from './components/Toast'
-import { TopNav, type Page } from './components/TopNav'
+import { TopNav, type Page, type Tab } from './components/TopNav'
 import type { Item } from './data/sample'
 import { api, isDesktop, v2, type BillSummary, type Edition, type Settings as S, type Stats, type User } from './lib/api'
+import { Accounts } from './pages/Accounts'
 import { Billing } from './pages/Billing'
+import { Bookings } from './pages/Bookings'
+import { Customers } from './pages/Customers'
 import { Dashboard } from './pages/Dashboard'
 import { Login } from './pages/Login'
 import { Menu } from './pages/Menu'
 import { Reports } from './pages/Reports'
-import { Rooms } from './pages/Rooms'
+import { Rooms, type CheckInPrefill } from './pages/Rooms'
 import { Settings } from './pages/Settings'
 import { Setup, type SetupValues } from './pages/Setup'
+import { Staff } from './pages/Staff'
 import { Tables } from './pages/Tables'
 
 type Phase = 'loading' | 'setup' | 'login' | 'app'
@@ -30,6 +34,7 @@ export default function App() {
   const [toast, setToast] = useState<string | null>(null)
   const [focusSearch, setFocusSearch] = useState(0)
   const [qrCount, setQrCount] = useState(0)
+  const [prefill, setPrefill] = useState<CheckInPrefill | null>(null)
 
   const edition = (settings.edition as Edition) || 'retail'
   const horeca = edition !== 'retail'
@@ -123,16 +128,32 @@ export default function App() {
     return () => clearInterval(t)
   }, [phase, horeca])
 
-  const tabs = useMemo(() => {
-    const t: { id: Page; label: string; badge?: number }[] = [{ id: 'dashboard', label: 'Overview' }]
+  const role = user?.role ?? ''
+  const [tabs, more] = useMemo(() => {
+    const t: Tab[] = [{ id: 'dashboard', label: 'Overview' }]
     if (horeca) t.push({ id: 'tables', label: 'Tables', badge: qrCount })
     if (edition === 'hotel') t.push({ id: 'rooms', label: 'Rooms' })
     t.push({ id: 'billing', label: horeca ? 'Counter' : 'Billing' })
-    t.push({ id: 'menu', label: horeca ? 'Menu' : 'Items' })
+    if (horeca) t.push({ id: 'bookings', label: 'Bookings' })
+    else t.push({ id: 'menu', label: 'Items' })
     t.push({ id: 'reports', label: 'Reports' })
     t.push({ id: 'settings', label: 'Settings' })
-    return t
-  }, [horeca, edition, qrCount])
+    const m: Tab[] = []
+    if (horeca) m.push({ id: 'menu', label: 'Menu' })
+    m.push({ id: 'customers', label: 'Customers' })
+    m.push({ id: 'accounts', label: 'Income & expenses' })
+    if (role !== 'cashier') m.push({ id: 'staff', label: 'Staff & salary' })
+    return [t, m]
+  }, [horeca, edition, qrCount, role])
+
+  const openTableFromBooking = useCallback(async (tableId: number) => {
+    try {
+      await v2.openTable(tableId, 2)
+      setPage('tables')
+    } catch (err) {
+      notify(String(err))
+    }
+  }, [notify])
 
   const toggleDark = () => {
     const next = !dark
@@ -182,6 +203,7 @@ export default function App() {
         userName={user?.name ?? ''}
         role={user?.role ?? ''}
         tabs={tabs}
+        more={more}
         page={page}
         onNavigate={setPage}
         online={online}
@@ -195,12 +217,16 @@ export default function App() {
       />
       <main className="mx-auto max-w-[1400px] px-6 pt-8 pb-16">
         {page === 'dashboard' && <Dashboard stats={stats} bills={bills} settings={{ ...settings, owner_name: user?.name ?? settings.owner_name }} onNewBill={openBilling} />}
-        {page === 'billing' && <Billing items={sellable} nextNo={nextNo} online={online} focusSignal={focusSearch} onSaved={refresh} notify={notify} />}
-        {page === 'tables' && <Tables items={items} notify={notify} onChanged={refresh} onQrCount={setQrCount} />}
-        {page === 'rooms' && <Rooms items={items} notify={notify} onChanged={refresh} />}
+        {page === 'billing' && <Billing items={sellable} nextNo={nextNo} online={online} focusSignal={focusSearch} horeca={horeca} settings={settings} onSaved={refresh} notify={notify} />}
+        {page === 'tables' && <Tables items={items} settings={settings} notify={notify} onChanged={refresh} onQrCount={setQrCount} />}
+        {page === 'rooms' && <Rooms items={items} settings={settings} prefill={prefill} notify={notify} onChanged={() => { setPrefill(null); refresh() }} />}
+        {page === 'bookings' && <Bookings edition={edition} notify={notify} onCheckIn={(p) => { setPrefill(p); setPage('rooms') }} onOpenTable={openTableFromBooking} />}
+        {page === 'customers' && <Customers notify={notify} />}
+        {page === 'accounts' && <Accounts role={role} notify={notify} />}
+        {page === 'staff' && <Staff notify={notify} />}
         {page === 'menu' && <Menu items={items} edition={edition} notify={notify} onChanged={refresh} />}
-        {page === 'reports' && <Reports edition={edition} role={user?.role ?? ''} notify={notify} />}
-        {page === 'settings' && <Settings settings={settings} edition={edition} role={user?.role ?? ''} notify={notify} onSaved={loadSettings} />}
+        {page === 'reports' && <Reports edition={edition} role={role} settings={settings} notify={notify} />}
+        {page === 'settings' && <Settings settings={settings} edition={edition} role={role} notify={notify} onSaved={loadSettings} onChanged={refresh} />}
       </main>
       <Toast message={toast} />
     </div>

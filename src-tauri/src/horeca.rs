@@ -363,7 +363,7 @@ fn next_seq(tx: &Transaction, key: &str) -> Res<i64> {
     Ok(n)
 }
 
-fn order_label(tx: &Connection, order_id: i64) -> Res<String> {
+pub fn order_label(tx: &Connection, order_id: i64) -> Res<String> {
     tx.query_row(
         "SELECT COALESCE('Table ' || t.name, 'Room ' || r.no) FROM hrc_orders o
          LEFT JOIN hrc_tables t ON t.id=o.table_id LEFT JOIN hrc_stays s ON s.id=o.stay_id LEFT JOIN hrc_rooms r ON r.id=s.room_id
@@ -426,6 +426,8 @@ pub struct BillOrderInput {
     pub discount: i64,
     pub customer: String,
     pub phone: String,
+    #[serde(default)]
+    pub split: Vec<db::Pay>,
 }
 
 /// Turns an open order into a final bill. Unsent lines are sent to the kitchen first.
@@ -440,7 +442,7 @@ pub fn bill_order(conn: &mut Connection, input: BillOrderInput) -> Res<BillSumma
         .map(|l| PricedLine { item_id: l.item_id, name: l.name, qty: l.qty, price: l.price, gst: l.gst, track_stock: false })
         .collect();
     let phone = clean_phone(&input.phone);
-    let (bill_id, bill) = insert_bill(&tx, &input.customer, &phone, &input.mode, "table", &lines, input.discount)?;
+    let (bill_id, bill) = insert_bill(&tx, &input.customer, &phone, &input.mode, "table", &lines, input.discount, &input.split)?;
     tx.execute(
         "UPDATE hrc_orders SET status='billed', bill_id=?1, closed_at=?2, updated_at=?2, customer=?3, phone=?4 WHERE id=?5",
         params![bill_id, now_iso(), bill.customer, phone, input.order_id],
@@ -488,8 +490,18 @@ pub fn bill_text(conn: &Connection, bill_id: i64) -> Res<String> {
     if round_off != 0 {
         t.push_str(&format!("Round off ₹{}\n", rupees(round_off)));
     }
-    t.push_str(&format!("*Total ₹{}* · {mode}\n\nThank you for visiting!", rupees(total)));
+    t.push_str(&format!("*Total ₹{}* · {}\n\nThank you for visiting!", rupees(total), pay_label(conn, bill_id, &mode)?));
     Ok(t)
+}
+
+/// "UPI" or "Cash ₹500 + Credit ₹500" for split bills.
+pub fn pay_label(conn: &Connection, bill_id: i64, mode: &str) -> Res<String> {
+    let mut st = conn.prepare("SELECT mode, amount FROM bill_payments WHERE bill_id=?1 ORDER BY amount DESC").map_err(e)?;
+    let parts: Vec<(String, i64)> = st.query_map(params![bill_id], |r| Ok((r.get(0)?, r.get(1)?))).map_err(e)?.collect::<Result<_, _>>().map_err(e)?;
+    if parts.is_empty() {
+        return Ok(mode.to_string());
+    }
+    Ok(parts.iter().map(|(m, a)| format!("{} ₹{}", if m == "Credit" { "Due" } else { m.as_str() }, rupees(*a))).collect::<Vec<_>>().join(" + "))
 }
 
 fn queue_bill_whatsapp(tx: &Transaction, bill_id: i64, phone: &str) -> Res<()> {
@@ -796,6 +808,8 @@ pub struct CheckOut {
     pub nights: i64,
     pub mode: String,
     pub discount: i64,
+    #[serde(default)]
+    pub split: Vec<db::Pay>,
 }
 
 /// Final hotel bill: room nights + all room-service orders, in one transaction. Room becomes 'cleaning'.
@@ -822,7 +836,7 @@ pub fn check_out(conn: &mut Connection, c: CheckOut) -> Res<BillSummary> {
             lines.push(PricedLine { item_id: l.item_id, name: l.name, qty: l.qty, price: l.price, gst: l.gst, track_stock: false });
         }
     }
-    let (bill_id, bill) = insert_bill(&tx, &guest, &phone, &c.mode, "room", &lines, c.discount)?;
+    let (bill_id, bill) = insert_bill(&tx, &guest, &phone, &c.mode, "room", &lines, c.discount, &c.split)?;
     let now = now_iso();
     for oid in &orders {
         tx.execute("UPDATE hrc_orders SET status='billed', bill_id=?1, closed_at=?2, updated_at=?2 WHERE id=?3", params![bill_id, now, oid]).map_err(e)?;
@@ -876,7 +890,7 @@ mod tests {
         // sent line cannot be edited, only voided
         assert!(set_line_qty(&mut c, v.lines[0].id, 3).is_err());
         let it_c01 = item(&c, "C01"); add_item(&mut c, o, it_c01, 2, "less sugar").unwrap();
-        let bill = bill_order(&mut c, BillOrderInput { order_id: o, mode: "UPI".into(), discount: 0, customer: "".into(), phone: "98765 43210".into() }).unwrap();
+        let bill = bill_order(&mut c, BillOrderInput { order_id: o, mode: "UPI".into(), discount: 0, customer: "".into(), phone: "98765 43210".into(), split: vec![] }).unwrap();
         // 240 + 4×40 + 2×20 = 440, GST 5% = 22 → 462
         assert_eq!(bill.total, 46200);
         let kots: i64 = c.query_row("SELECT COUNT(*) FROM hrc_kots", [], |r| r.get(0)).unwrap();
@@ -916,7 +930,7 @@ mod tests {
         assert!(check_in(&mut c, CheckIn { room_id: r101, guest: "X".into(), phone: "".into(), id_proof: "".into(), guests: 1, nights: 1, advance: 0 }).is_err());
         let o = room_service_order(&mut c, s).unwrap();
         let it_c02 = item(&c, "C02"); add_item(&mut c, o, it_c02, 2, "").unwrap();
-        let bill = check_out(&mut c, CheckOut { stay_id: s, nights: 2, mode: "Card".into(), discount: 0 }).unwrap();
+        let bill = check_out(&mut c, CheckOut { stay_id: s, nights: 2, mode: "Card".into(), discount: 0, split: vec![] }).unwrap();
         // 2 × 2200 + 2 × 90 = 4580, GST 5% = 229 → 4809
         assert_eq!(bill.total, 480900);
         let room = list_rooms(&c).unwrap().into_iter().find(|r| r.id == r101).unwrap();

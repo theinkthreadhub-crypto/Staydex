@@ -1,48 +1,16 @@
-import { Download, Search, Send } from 'lucide-react'
+import { Download, FileText, MessageCircle, Printer, Search, Send } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { Badge, Button, Card, Input, Segmented } from '../components/ui'
-import { v2, ymdLocal, type BillRow, type DayBook, type Edition, type ReportRow } from '../lib/api'
+import { v2, v3, type BillRow, type DayBook3, type Edition, type ReportRow, type Settings } from '../lib/api'
+import { printA4, printBill } from '../lib/print'
 import { hourName, REPORTS, weekdayName, type ReportDef } from '../lib/reportCatalog'
 import { cn, inr } from '../lib/utils'
 
-type Range = { from: string; to: string }
-const today = () => ymdLocal(new Date())
-const shift = (days: number) => { const d = new Date(); d.setDate(d.getDate() + days); return ymdLocal(d) }
-const monthStart = () => { const d = new Date(); return ymdLocal(new Date(d.getFullYear(), d.getMonth(), 1)) }
-const PRESETS: { label: string; get: () => Range }[] = [
-  { label: 'Today', get: () => ({ from: today(), to: today() }) },
-  { label: 'Yesterday', get: () => ({ from: shift(-1), to: shift(-1) }) },
-  { label: 'Last 7 days', get: () => ({ from: shift(-6), to: today() }) },
-  { label: 'This month', get: () => ({ from: monthStart(), to: today() }) },
-  { label: 'Last 30 days', get: () => ({ from: shift(-29), to: today() }) },
-]
-
-/** From → To date picker with quick presets. */
-function DateRange({ value, onChange }: { value: Range; onChange: (r: Range) => void }) {
-  return (
-    <div className="flex flex-wrap items-center gap-2">
-      {PRESETS.map((p) => {
-        const r = p.get()
-        const on = r.from === value.from && r.to === value.to
-        return (
-          <button key={p.label} onClick={() => onChange(r)} className={cn('h-9 cursor-pointer rounded-full px-3.5 text-[13px] font-semibold', on ? 'bg-foreground text-background' : 'bg-card text-muted-foreground shadow-soft')}>
-            {p.label}
-          </button>
-        )
-      })}
-      <label className="flex items-center gap-2 rounded-full bg-card px-3 py-1 text-[13px] font-semibold shadow-soft">
-        From <input type="date" value={value.from} max={value.to} onChange={(e) => e.target.value && onChange({ ...value, from: e.target.value })} className="bg-transparent font-semibold focus:outline-none" />
-      </label>
-      <label className="flex items-center gap-2 rounded-full bg-card px-3 py-1 text-[13px] font-semibold shadow-soft">
-        To <input type="date" value={value.to} min={value.from} onChange={(e) => e.target.value && onChange({ ...value, to: e.target.value })} className="bg-transparent font-semibold focus:outline-none" />
-      </label>
-    </div>
-  )
-}
+import { DateRange, PRESETS, type Range } from '../components/DateRange'
 
 const TABS = ['Day Book', 'Reports', 'Bill register'] as const
 
-export function Reports({ edition, role, notify }: { edition: Edition; role: string; notify: (m: string) => void }) {
+export function Reports({ edition, role, settings, notify }: { edition: Edition; role: string; settings: Settings; notify: (m: string) => void }) {
   const [tab, setTab] = useState<(typeof TABS)[number]>('Day Book')
   const [range, setRange] = useState<Range>(PRESETS[0].get())
   const catalog = useMemo(() => REPORTS.filter((r) => (edition === 'hotel' ? true : edition === 'restaurant' ? !r.hotelOnly : !r.hotelOnly && !r.horecaOnly)), [edition])
@@ -58,15 +26,15 @@ export function Reports({ edition, role, notify }: { edition: Edition; role: str
       </header>
       <DateRange value={range} onChange={setRange} />
       {tab === 'Day Book' && <DayBookView range={range} role={role} notify={notify} />}
-      {tab === 'Reports' && <ReportView range={range} catalog={catalog} notify={notify} />}
-      {tab === 'Bill register' && <BillRegister range={range} notify={notify} />}
+      {tab === 'Reports' && <ReportView range={range} catalog={catalog} role={role} notify={notify} />}
+      {tab === 'Bill register' && <BillRegister range={range} settings={settings} notify={notify} />}
     </div>
   )
 }
 
 function DayBookView({ range, role, notify }: { range: Range; role: string; notify: (m: string) => void }) {
-  const [d, setD] = useState<DayBook | null>(null)
-  useEffect(() => { v2.dayBook(range.from, range.to).then(setD).catch((e) => notify(String(e))) }, [range, notify])
+  const [d, setD] = useState<DayBook3 | null>(null)
+  useEffect(() => { v3.dayBook(range.from, range.to).then(setD).catch((e) => notify(String(e))) }, [range, notify])
   if (!d) return null
   const send = async () => {
     try {
@@ -101,10 +69,16 @@ function DayBookView({ range, role, notify }: { range: Range; role: string; noti
         {stat('Sales', inr(d.sales), `${d.bills} bill${d.bills === 1 ? "" : "s"}`)}
         {stat('Taxable value', inr(d.taxable), `Discount ${inr(d.discount)}`)}
         {stat('GST', inr(d.gst), 'CGST + SGST')}
-        {stat('Credit outstanding', inr(d.credit_outstanding), 'All customers')}
+        {stat('Due outstanding', inr(d.credit_outstanding), 'All customers')}
+        {stat('Other income', inr(d.income), 'Party booking, dues received…')}
+        {stat('Expenses', inr(d.expense), 'Incl. salary and advances')}
+        {stat('Cash in hand', inr(d.cash_in_hand), 'Cash sales + cash income − cash expenses')}
+        {stat('Net received', inr(d.net), 'Sales − due given + income − expenses')}
       </div>
       <div className="grid grid-cols-[repeat(auto-fit,minmax(260px,1fr))] gap-4">
-        {list('Payments', d.by_mode, ([m, n, a]) => [`${m} · ${n} bill${n === 1 ? "" : "s"}`, inr(a)])}
+        {list('Payments', d.by_mode, ([m, n, a]) => [`${m === 'Credit' ? 'Due (credit)' : m} · ${n} bill${n === 1 ? "" : "s"}`, inr(a)])}
+        {list('Other income', d.income_by, ([c, n, a]) => [`${c} · ${n}`, inr(a)])}
+        {list('Expenses', d.expense_by, ([c, n, a]) => [`${c} · ${n}`, inr(a)])}
         {list('Where sold', d.by_source, ([s, n, a]) => [`${where(s)} · ${n} bill${n === 1 ? "" : "s"}`, inr(a)])}
         {list('Top items', d.top_items, ([name, q, a]) => [`${q} × ${name}`, inr(a)])}
         <Card className="p-5">
@@ -116,6 +90,7 @@ function DayBookView({ range, role, notify }: { range: Range; role: string; noti
             ['Cancelled items / orders', `${d.cancelled_items} / ${d.cancelled_orders}`],
             ['Check-ins / check-outs', `${d.check_ins} / ${d.check_outs}`],
             ['Tables open now', String(d.open_tables)],
+            ['Bookings (tables & rooms)', String(d.reservations)],
           ].map(([a, b]) => <div key={a} className="flex border-t py-2 text-sm first:border-0"><span>{a}</span><b className="num ml-auto">{b}</b></div>)}
           {(d.cancelled_items > 0 || d.cancelled_orders > 0) && <Badge tone="warning" className="mt-2">Check cancellations</Badge>}
         </Card>
@@ -127,7 +102,7 @@ function DayBookView({ range, role, notify }: { range: Range; role: string; noti
 const measureLabel: Record<string, string> = { sales: 'Sales', bills: 'Bills', avg: 'Average bill', discount: 'Discount', gst: 'GST', qty: 'Quantity' }
 const money = new Set(['sales', 'avg', 'discount', 'gst'])
 
-function ReportView({ range, catalog, notify }: { range: Range; catalog: ReportDef[]; notify: (m: string) => void }) {
+function ReportView({ range, catalog, role, notify }: { range: Range; catalog: ReportDef[]; role: string; notify: (m: string) => void }) {
   const [sel, setSel] = useState<ReportDef>(catalog[0])
   const [q, setQ] = useState('')
   const [rows, setRows] = useState<ReportRow[]>([])
@@ -147,6 +122,16 @@ function ReportView({ range, catalog, notify }: { range: Range; catalog: ReportD
     try {
       const path = await v2.exportCsv(`${sel.name} ${range.from} to ${range.to}`, [head.join(','), ...lines].join('\n'))
       notify(`Saved to ${path}`)
+    } catch (err) {
+      notify(String(err))
+    }
+  }
+  const sendWa = async () => {
+    const period = range.from === range.to ? range.from : `${range.from} to ${range.to}`
+    const top = rows.slice(0, 30).map((r) => `${keyLabel(r.key) || '—'}: ${fmt(val(r))}`)
+    const text = [`*${sel.name}*`, period, '', ...top, rows.length > 30 ? `…and ${rows.length - 30} more` : '', '', sel.measure === 'avg' ? '' : `*Total: ${fmt(total)}*`].filter((l, i, a) => l || a[i - 1]).join('\n')
+    try {
+      notify(`Report queued for WhatsApp to ${await v3.waSendText('', text)}`)
     } catch (err) {
       notify(String(err))
     }
@@ -177,7 +162,10 @@ function ReportView({ range, catalog, notify }: { range: Range; catalog: ReportD
             <h2 className="text-xl font-extrabold tracking-tight">{sel.name}</h2>
             <p className="text-sm text-muted-foreground">Total {measureLabel[sel.measure].toLowerCase()}: <b className="text-foreground">{sel.measure === 'avg' ? '—' : fmt(total)}</b> · {rows.length} {rows.length === 1 ? "row" : "rows"}</p>
           </div>
-          <Button variant="secondary" className="ml-auto" onClick={exportCsv} disabled={!rows.length}><Download className="size-4" aria-hidden /> Export to Excel (CSV)</Button>
+          <div className="ml-auto flex gap-2">
+            {role !== 'cashier' && <Button variant="secondary" onClick={sendWa} disabled={!rows.length}><MessageCircle className="size-4" aria-hidden /> WhatsApp to owner</Button>}
+            <Button variant="secondary" onClick={exportCsv} disabled={!rows.length}><Download className="size-4" aria-hidden /> Excel (CSV)</Button>
+          </div>
         </div>
         <div className="mt-4 flex flex-col">
           {rows.length === 0 && <p className="py-12 text-center text-sm text-muted-foreground">No sales in this period.</p>}
@@ -194,7 +182,8 @@ function ReportView({ range, catalog, notify }: { range: Range; catalog: ReportD
   )
 }
 
-function BillRegister({ range, notify }: { range: Range; notify: (m: string) => void }) {
+function BillRegister({ range, settings, notify }: { range: Range; settings: Settings; notify: (m: string) => void }) {
+  const print = (no: string, a4: boolean) => (a4 ? printA4(no) : printBill(no, settings)).then(() => notify(`Printing ${no}`)).catch((e) => notify(String(e)))
   const [search, setSearch] = useState('')
   const [rows, setRows] = useState<BillRow[]>([])
   const [page, setPage] = useState(0)
@@ -215,7 +204,7 @@ function BillRegister({ range, notify }: { range: Range; notify: (m: string) => 
       </div>
       <div className="overflow-x-auto">
         <table className="num w-full min-w-[820px] text-sm">
-          <thead><tr className="bg-muted text-left text-xs text-muted-foreground"><th className="px-3 py-2.5">Bill</th><th className="px-3">Date & time</th><th className="px-3">Customer</th><th className="px-3">Where</th><th className="px-3">Mode</th><th className="px-3">Cashier</th><th className="px-3 text-right">GST</th><th className="px-3 text-right">Total</th></tr></thead>
+          <thead><tr className="bg-muted text-left text-xs text-muted-foreground"><th className="px-3 py-2.5">Bill</th><th className="px-3">Date & time</th><th className="px-3">Customer</th><th className="px-3">Where</th><th className="px-3">Mode</th><th className="px-3">Cashier</th><th className="px-3 text-right">GST</th><th className="px-3 text-right">Total</th><th className="px-3" /></tr></thead>
           <tbody>
             {rows.map((b) => (
               <tr key={b.no} className="border-t">
@@ -223,10 +212,14 @@ function BillRegister({ range, notify }: { range: Range; notify: (m: string) => 
                 <td className="px-3 text-muted-foreground">{new Date(b.created_at).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: 'numeric', minute: '2-digit' })}</td>
                 <td className="px-3">{b.customer}{b.phone && <span className="text-muted-foreground"> · {b.phone.replace(/^91/, '')}</span>}</td>
                 <td className="px-3">{where(b.source)}</td>
-                <td className="px-3"><Badge tone={b.mode === 'Credit' ? 'warning' : 'success'}>{b.mode}</Badge></td>
+                <td className="px-3"><Badge tone={b.mode.includes('Credit') ? 'warning' : 'success'}>{b.mode.replace(/Credit/g, 'Due')}</Badge></td>
                 <td className="px-3 text-muted-foreground">{b.user || '—'}</td>
                 <td className="px-3 text-right">{inr(b.gst, 2)}</td>
                 <td className="px-3 text-right font-bold">{inr(b.total)}</td>
+                <td className="px-2 whitespace-nowrap">
+                  <Button variant="ghost" size="icon" aria-label={`Print ${b.no}`} title="Print bill" onClick={() => print(b.no, false)}><Printer className="size-4" /></Button>
+                  <Button variant="ghost" size="icon" aria-label={`A4 invoice ${b.no}`} title="A4 invoice" onClick={() => print(b.no, true)}><FileText className="size-4" /></Button>
+                </td>
               </tr>
             ))}
           </tbody>

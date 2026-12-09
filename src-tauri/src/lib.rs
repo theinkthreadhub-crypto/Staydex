@@ -1,11 +1,14 @@
 pub mod auth;
+pub mod biz;
 pub mod db;
 pub mod horeca;
+pub mod importer;
 pub mod lan;
+pub mod print;
 pub mod reports;
 pub mod wa;
 
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -22,6 +25,16 @@ type Res<T> = Result<T, String>;
 fn lock<'a>(db: &'a State<Db>) -> Res<MutexGuard<'a, Connection>> {
     db.0.lock().map_err(|_| "Database is busy, please try again".to_string())
 }
+
+fn require_manager() -> Res<()> {
+    if !["owner", "manager"].contains(&auth::current_role().as_str()) {
+        return Err("Only the owner or a manager can do this".into());
+    }
+    Ok(())
+}
+
+/// App data folder (database, default backups, WhatsApp login).
+struct AppDir(std::path::PathBuf);
 
 fn require_owner() -> Res<()> {
     if auth::current_role() != "owner" {
@@ -396,9 +409,377 @@ fn wa_test(db: State<Db>, to: String) -> Res<()> {
     db::wa_queue(&c, &horeca::clean_phone(&to), &format!("Test message from {shop} (Setu). WhatsApp is connected."), "test")
 }
 
+// ---------------------------------------------------------------- printing
+
+#[tauri::command]
+async fn list_printers() -> Vec<print::PrinterInfo> {
+    print::list_printers()
+}
+
+/// Prints a bill on the bill printer. The database is unlocked before the printer is contacted.
+#[tauri::command]
+async fn print_bill(db: State<'_, Db>, no: String) -> Res<()> {
+    let job = { let c = lock(&db)?; print::bill_job(&c, &no)? };
+    print::run_job(job)
+}
+
+#[tauri::command]
+async fn print_kot(db: State<'_, Db>, kot_no: i64) -> Res<()> {
+    let job = { let c = lock(&db)?; print::kot_job(&c, kot_no)? };
+    print::run_job(job)
+}
+
+#[tauri::command]
+fn latest_kot_no(db: State<Db>) -> Res<Option<i64>> {
+    let c = lock(&db)?;
+    c.query_row("SELECT MAX(no) FROM hrc_kots", [], |r| r.get(0)).map_err(db::e)
+}
+
+#[tauri::command]
+async fn print_order(db: State<'_, Db>, order_id: i64, discount: i64) -> Res<()> {
+    let job = { let c = lock(&db)?; print::order_job(&c, order_id, discount)? };
+    print::run_job(job)
+}
+
+#[tauri::command]
+async fn print_test(db: State<'_, Db>, printer: String, width: u32) -> Res<()> {
+    let bytes = { let c = lock(&db)?; print::test_doc(&c, width)?.escpos() };
+    print::send(&printer, &bytes)
+}
+
+/// Paper preview for Settings → Printing: the latest bill (or a test page) and the latest KOT.
+#[tauri::command]
+fn print_preview(db: State<Db>, kind: String) -> Res<String> {
+    let c = lock(&db)?;
+    let s = db::get_settings(&c)?;
+    match kind.as_str() {
+        "kot" => {
+            let last: Option<i64> = c.query_row("SELECT MAX(no) FROM hrc_kots", [], |r| r.get(0)).map_err(db::e)?;
+            match last {
+                Some(n) => Ok(print::kot_doc(&c, n)?.preview()),
+                None => Ok("No KOT yet. Send a KOT from Tables to see it here.".into()),
+            }
+        }
+        _ => {
+            let last: Option<String> = c.query_row("SELECT no FROM bills WHERE deleted_at IS NULL ORDER BY id DESC LIMIT 1", [], |r| r.get(0)).optional().map_err(db::e)?;
+            match last {
+                Some(no) => Ok(print::bill_doc(&print::bill_detail(&c, &no)?).preview()),
+                None => Ok(print::test_doc(&c, if s.get("print_bill_width").map(String::as_str) == Some("58") { 58 } else { 80 })?.preview()),
+            }
+        }
+    }
+}
+
+#[tauri::command]
+fn bill_detail(db: State<Db>, no: String) -> Res<print::BillDetail> {
+    let c = lock(&db)?;
+    print::bill_detail(&c, &no)
+}
+
+// ---------------------------------------------------------------- customers
+
+#[tauri::command]
+fn list_customers(db: State<Db>, search: String, limit: i64, offset: i64) -> Res<Vec<biz::Customer>> {
+    let c = lock(&db)?;
+    biz::list_customers(&c, &search, limit, offset)
+}
+
+#[tauri::command]
+fn find_customer(db: State<Db>, phone: String) -> Res<Option<biz::Customer>> {
+    let c = lock(&db)?;
+    biz::find_customer(&c, &phone)
+}
+
+#[tauri::command]
+fn save_customer(db: State<Db>, input: biz::CustomerInput) -> Res<()> {
+    let c = lock(&db)?;
+    biz::save_customer(&c, input)
+}
+
+#[tauri::command]
+fn customer_bills(db: State<Db>, phone: String) -> Res<Vec<biz::CustomerBill>> {
+    let c = lock(&db)?;
+    biz::customer_bills(&c, &phone)
+}
+
+#[tauri::command]
+fn list_dues(db: State<Db>) -> Res<Vec<(String, i64)>> {
+    let c = lock(&db)?;
+    biz::list_dues(&c)
+}
+
+#[tauri::command]
+fn receive_due(db: State<Db>, customer: String, amount: i64, mode: String) -> Res<i64> {
+    let mut c = lock(&db)?;
+    biz::receive_due(&mut c, &customer, amount, &mode)
+}
+
+// ---------------------------------------------------------------- reservations
+
+#[tauri::command]
+fn save_reservation(db: State<Db>, input: biz::ResvInput) -> Res<i64> {
+    let c = lock(&db)?;
+    biz::save_reservation(&c, input)
+}
+
+#[tauri::command]
+fn list_reservations(db: State<Db>, from: String, to: String) -> Res<Vec<biz::Reservation>> {
+    let c = lock(&db)?;
+    biz::list_reservations(&c, &from, &to)
+}
+
+#[tauri::command]
+fn set_reservation_status(db: State<Db>, id: i64, status: String) -> Res<()> {
+    let c = lock(&db)?;
+    biz::set_reservation_status(&c, id, &status)
+}
+
+// ---------------------------------------------------------------- cash book
+
+#[tauri::command]
+fn add_cash(db: State<Db>, input: biz::CashInput) -> Res<i64> {
+    let c = lock(&db)?;
+    biz::add_cash(&c, input)
+}
+
+#[tauri::command]
+fn list_cash(db: State<Db>, from: String, to: String) -> Res<Vec<biz::CashEntry>> {
+    let c = lock(&db)?;
+    biz::list_cash(&c, &from, &to)
+}
+
+#[tauri::command]
+fn delete_cash(db: State<Db>, id: i64) -> Res<()> {
+    require_manager()?;
+    let c = lock(&db)?;
+    biz::delete_cash(&c, id)
+}
+
+// ---------------------------------------------------------------- staff and salary (owner / manager)
+
+#[tauri::command]
+fn list_employees(db: State<Db>) -> Res<Vec<biz::Employee>> {
+    require_manager()?;
+    let c = lock(&db)?;
+    biz::list_employees(&c)
+}
+
+#[tauri::command]
+fn save_employee(db: State<Db>, input: biz::Employee) -> Res<i64> {
+    require_manager()?;
+    let c = lock(&db)?;
+    biz::save_employee(&c, input)
+}
+
+#[tauri::command]
+fn get_attendance(db: State<Db>, day: String) -> Res<Vec<(i64, String)>> {
+    require_manager()?;
+    let c = lock(&db)?;
+    biz::get_attendance(&c, &day)
+}
+
+#[tauri::command]
+fn mark_attendance(db: State<Db>, day: String, marks: Vec<(i64, String)>) -> Res<()> {
+    require_manager()?;
+    let mut c = lock(&db)?;
+    biz::mark_attendance(&mut c, &day, marks)
+}
+
+#[tauri::command]
+fn add_advance(db: State<Db>, employee_id: i64, amount: i64, mode: String, note: String) -> Res<()> {
+    require_manager()?;
+    let mut c = lock(&db)?;
+    biz::add_advance(&mut c, employee_id, amount, &mode, &note)
+}
+
+#[tauri::command]
+fn salary_sheet(db: State<Db>, month: String) -> Res<Vec<biz::SalaryRow>> {
+    require_manager()?;
+    let c = lock(&db)?;
+    biz::salary_sheet(&c, &month)
+}
+
+#[tauri::command]
+fn pay_salary(db: State<Db>, employee_id: i64, month: String, bonus: i64, deduction: i64, mode: String) -> Res<i64> {
+    require_manager()?;
+    let mut c = lock(&db)?;
+    biz::pay_salary(&mut c, employee_id, &month, bonus, deduction, &mode)
+}
+
+// ---------------------------------------------------------------- bulk upload
+
+/// Reads an Excel/CSV file chosen in the file picker and adds or updates items.
+#[tauri::command]
+async fn import_items(db: State<'_, Db>, path: String, kind: String, price_incl_gst: bool) -> Res<importer::ImportResult> {
+    require_manager()?;
+    let bytes = std::fs::read(&path).map_err(|err| format!("Cannot read the file: {err}"))?;
+    let rows = importer::read_table(&bytes, &path)?;
+    let mut c = lock(&db)?;
+    importer::import_items(&mut c, rows, &kind, price_incl_gst)
+}
+
+#[tauri::command]
+async fn import_bills(db: State<'_, Db>, path: String, rates_incl_gst: bool) -> Res<importer::ImportResult> {
+    require_owner()?;
+    let bytes = std::fs::read(&path).map_err(|err| format!("Cannot read the file: {err}"))?;
+    let rows = importer::read_table(&bytes, &path)?;
+    let mut c = lock(&db)?;
+    importer::import_bills(&mut c, rows, rates_incl_gst)
+}
+
+// ---------------------------------------------------------------- backup and restore
+
+#[derive(Serialize)]
+struct BackupInfo {
+    default_dir: String,
+    extra_dir: String,
+    drives: Vec<String>,
+    backups: Vec<db::BackupFile>,
+    db_size: u64,
+}
+
+fn drives() -> Vec<String> {
+    if cfg!(windows) {
+        ('C'..='Z').map(|l| format!("{l}:\\")).filter(|d| std::path::Path::new(d).exists()).collect()
+    } else {
+        let mut v = vec![];
+        for base in ["/media", "/mnt", "/run/media"] {
+            if let Ok(rd) = std::fs::read_dir(base) {
+                v.extend(rd.filter_map(|d| d.ok()).map(|d| d.path().to_string_lossy().to_string()));
+            }
+        }
+        v
+    }
+}
+
+#[tauri::command]
+fn backup_info(db: State<Db>, dir: State<AppDir>) -> Res<BackupInfo> {
+    let c = lock(&db)?;
+    let extra = db::get_settings(&c)?.get("backup_dir").cloned().unwrap_or_default();
+    let default_dir = dir.0.join("backups");
+    let mut backups = db::list_backups(&default_dir);
+    if !extra.is_empty() {
+        backups.extend(db::list_backups(std::path::Path::new(&extra)));
+        backups.sort_by(|a, b| b.modified.cmp(&a.modified));
+    }
+    let len = |n: &str| std::fs::metadata(dir.0.join(n)).map(|m| m.len()).unwrap_or(0);
+    let db_size = len("setu.db") + len("setu.db-wal");
+    Ok(BackupInfo { default_dir: default_dir.to_string_lossy().to_string(), extra_dir: extra, drives: drives(), backups, db_size })
+}
+
+/// Saves a backup now — to the app folder and to the chosen backup folder (another drive, pen drive).
+#[tauri::command]
+async fn backup_now(db: State<'_, Db>, dir: State<'_, AppDir>) -> Res<Vec<String>> {
+    let c = lock(&db)?;
+    let name = format!("setu-{}.db", chrono::Local::now().format("%Y-%m-%d-%H%M"));
+    let mut targets = vec![dir.0.join("backups")];
+    if let Some(x) = db::get_settings(&c)?.get("backup_dir").filter(|x| !x.is_empty()) {
+        targets.push(std::path::PathBuf::from(x));
+    }
+    let mut saved = vec![];
+    for t in targets {
+        let path = t.join(&name);
+        db::backup_to(&c, &path)?;
+        saved.push(path.to_string_lossy().to_string());
+    }
+    db::audit(&c, "backup", &saved.join(", "))?;
+    Ok(saved)
+}
+
+/// Chooses the extra backup folder. A small test file checks that Setu can write there.
+#[tauri::command]
+fn set_backup_dir(db: State<Db>, path: String) -> Res<String> {
+    require_manager()?;
+    let mut c = lock(&db)?;
+    let p = path.trim();
+    if !p.is_empty() {
+        let dir = std::path::Path::new(p);
+        let dir = if dir.file_name().map(|n| n == "Setu Backup").unwrap_or(false) { dir.to_path_buf() } else { dir.join("Setu Backup") };
+        std::fs::create_dir_all(&dir).map_err(|err| format!("Cannot use this folder: {err}"))?;
+        let test = dir.join(".setu-write-test");
+        std::fs::write(&test, b"ok").map_err(|err| format!("Cannot write to this folder: {err}"))?;
+        let _ = std::fs::remove_file(test);
+        let s = dir.to_string_lossy().to_string();
+        db::save_settings(&mut c, HashMap::from([("backup_dir".to_string(), s.clone())]))?;
+        return Ok(s);
+    }
+    db::save_settings(&mut c, HashMap::from([("backup_dir".to_string(), String::new())]))?;
+    Ok(String::new())
+}
+
+#[tauri::command]
+async fn restore_backup(db: State<'_, Db>, dir: State<'_, AppDir>, path: String) -> Res<String> {
+    require_owner()?;
+    let mut c = lock(&db)?;
+    db::restore_from(&mut c, std::path::Path::new(&path), &dir.0.join("backups"))
+}
+
+// ---------------------------------------------------------------- WhatsApp reports
+
+/// Sends any text (a report) on WhatsApp. Empty number = owner's login mobile.
+#[tauri::command]
+fn wa_send_text(db: State<Db>, to: String, text: String) -> Res<String> {
+    let c = lock(&db)?;
+    let to = if auth::normalize_phone(&to).is_ok() {
+        to
+    } else {
+        c.query_row("SELECT phone FROM users WHERE role='owner' AND active=1 ORDER BY id LIMIT 1", [], |r| r.get::<_, String>(0)).map_err(|_| "No owner mobile number found".to_string())?
+    };
+    if text.trim().is_empty() || text.len() > 60_000 {
+        return Err("Nothing to send".into());
+    }
+    db::wa_queue(&c, &horeca::clean_phone(&to), &text, "report")?;
+    Ok(to)
+}
+
+/// Background jobs, once a minute: daily backups (app folder + chosen folder) and the automatic Day Book on WhatsApp.
+fn start_scheduler(db_path: std::path::PathBuf, backup_dir: std::path::PathBuf) {
+    std::thread::spawn(move || {
+        let conn = match db::open(&db_path) {
+            Ok(c) => c,
+            Err(err) => return eprintln!("scheduler: {err}"),
+        };
+        let mut backed_up_on = String::new();
+        loop {
+            let today = db::today();
+            let s = db::get_settings(&conn).unwrap_or_default();
+            if backed_up_on != today {
+                if let Err(err) = db::daily_backup(&conn, &backup_dir) {
+                    eprintln!("backup failed: {err}");
+                }
+                if let Some(x) = s.get("backup_dir").filter(|x| !x.is_empty()) {
+                    // a pen drive may be unplugged: try again later
+                    if db::daily_backup(&conn, std::path::Path::new(x)).is_err() {
+                        std::thread::sleep(std::time::Duration::from_secs(60));
+                        continue;
+                    }
+                }
+                backed_up_on = today.clone();
+            }
+            if s.get("wa_daybook_auto").map(String::as_str) == Some("1") {
+                let at = s.get("wa_daybook_time").cloned().unwrap_or_else(|| "22:00".into());
+                let now = chrono::Local::now().format("%H:%M").to_string();
+                if now >= at && s.get("wa_daybook_last") != Some(&today) {
+                    match reports::send_day_book(&conn, &today, &today) {
+                        Ok(_) => {
+                            let _ = conn.execute(
+                                "INSERT INTO settings(key,value) VALUES ('wa_daybook_last',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                                [&today],
+                            );
+                        }
+                        Err(err) => eprintln!("auto day book: {err}"),
+                    }
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_secs(60));
+        }
+    });
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             // Data lives in: C:\Users\<name>\AppData\Roaming\in.setu.business\
             let dir = app.path().app_data_dir()?;
@@ -419,14 +800,9 @@ pub fn run() {
             app.manage(Db(shared));
             app.manage(Wa(bridge));
 
-            // Backup runs on its own thread and connection, so the app opens instantly and billing never waits
-            let backup_dir = dir.join("backups");
-            std::thread::spawn(move || {
-                let result = db::open(&db_path).and_then(|c| db::daily_backup(&c, &backup_dir));
-                if let Err(err) = result {
-                    eprintln!("backup failed: {err}");
-                }
-            });
+            // Backups and the automatic Day Book run on their own thread and connection, so billing never waits
+            start_scheduler(db_path, dir.join("backups"));
+            app.manage(AppDir(dir));
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -443,7 +819,14 @@ pub fn run() {
             bill_order, cancel_order, list_qr_requests, accept_qr_request, reject_qr_request, lan_info,
             list_rooms, check_in, room_service_order, check_out, set_room_status,
             run_report, day_book, send_day_book, bill_register, export_csv,
-            wa_status, wa_start, wa_stop, wa_logout, wa_recent, wa_retry, wa_test
+            wa_status, wa_start, wa_stop, wa_logout, wa_recent, wa_retry, wa_test, wa_send_text,
+            list_printers, print_bill, print_kot, print_order, latest_kot_no, print_test, print_preview, bill_detail,
+            list_customers, find_customer, save_customer, customer_bills, list_dues, receive_due,
+            save_reservation, list_reservations, set_reservation_status,
+            add_cash, list_cash, delete_cash,
+            list_employees, save_employee, get_attendance, mark_attendance, add_advance, salary_sheet, pay_salary,
+            import_items, import_bills,
+            backup_info, backup_now, set_backup_dir, restore_backup
         ])
         .run(tauri::generate_context!())
         .expect("Setu failed to start");

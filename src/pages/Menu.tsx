@@ -6,7 +6,7 @@ import { v2, type Edition } from '../lib/api'
 import { inr } from '../lib/utils'
 import { Field } from './Setup'
 
-const GST = ['0', '5', '12', '18'] as const
+const GST = ['0', '5', '12', '18', '28', '40'] as const
 
 /** Add and edit menu items (or goods for retail). */
 export function Menu({ items, edition, notify, onChanged }: { items: Item[]; edition: Edition; notify: (m: string) => void; onChanged: () => void }) {

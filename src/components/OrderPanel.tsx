@@ -1,11 +1,12 @@
-import { ChefHat, ChevronLeft, Minus, Plus, Search, X } from 'lucide-react'
+import { ChefHat, ChevronLeft, Minus, Plus, Printer, Search, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
-import { catColor, type Category, type Item, type PaymentMode } from '../data/sample'
-import { computeTotals, v2, type OrderView } from '../lib/api'
+import { catColor, type Category, type Item } from '../data/sample'
+import { computeTotals, invokeRaw, v2, v3, type OrderView, type Settings } from '../lib/api'
+import { printBill } from '../lib/print'
 import { cn, inr } from '../lib/utils'
-import { Badge, Button, Card, Input, Kbd, Segmented } from './ui'
+import { CustomerHint, DiscountInput, discountPaise, newPay, noDiscount, payPayload, PayBox, useCustomerLookup, type Discount, type PayState } from './PayBox'
+import { Badge, Button, Card, Input, Kbd } from './ui'
 
-const MODES = ['Cash', 'UPI', 'Card', 'Credit'] as const satisfies readonly PaymentMode[]
 const colorOf = (cat: string) => catColor[cat as Category] ?? 'var(--c-indigo)'
 
 type Props = {
@@ -13,6 +14,7 @@ type Props = {
   items: Item[]
   title: string
   canBill: boolean // room-service orders are billed at check-out
+  settings: Settings
   onChange: (o: OrderView) => void
   onClose: () => void
   onBilled: () => void
@@ -20,14 +22,15 @@ type Props = {
 }
 
 /** Order screen for a table or room service: pick menu items, send KOT, take payment. */
-export function OrderPanel({ order, items, title, canBill, onChange, onClose, onBilled, notify }: Props) {
+export function OrderPanel({ order, items, title, canBill, settings, onChange, onClose, onBilled, notify }: Props) {
   const [query, setQuery] = useState('')
   const [cat, setCat] = useState('All')
   const [hi, setHi] = useState(0)
-  const [mode, setMode] = useState<PaymentMode>('UPI')
-  const [discountRs, setDiscountRs] = useState('')
+  const [pay, setPay] = useState<PayState>(newPay('UPI'))
+  const [discount, setDiscount] = useState<Discount>(noDiscount)
   const [customer, setCustomer] = useState(order.customer)
   const [phone, setPhone] = useState(order.phone.replace(/^91/, ''))
+  const known = useCustomerLookup(phone, customer, setCustomer)
   const [busy, setBusy] = useState(false)
   const searchRef = useRef<HTMLInputElement>(null)
 
@@ -40,7 +43,10 @@ export function OrderPanel({ order, items, title, canBill, onChange, onClose, on
     return menu.filter((i) => (cat === 'All' || i.cat === cat) && (!q || i.name.toLowerCase().includes(q) || i.code.toLowerCase().includes(q)))
   }, [menu, query, cat])
 
-  const totals = computeTotals(order.lines.map((l) => ({ price: l.price, qty: l.qty, gst: l.gst })), Math.round((parseFloat(discountRs) || 0) * 100))
+  const priced = order.lines.map((l) => ({ price: l.price, qty: l.qty, gst: l.gst }))
+  const totals = computeTotals(priced, discountPaise(discount, priced.reduce((s, l) => s + l.price * l.qty, 0)))
+  const autoKot = settings.print_auto_kot === '1'
+  const printKot = (no: number) => v3.printKot(no).catch((err) => notify(`KOT saved, but printing failed: ${String(err).replace(/^Error: /, '')}`))
   const unsent = order.lines.filter((l) => l.kot_no === null).length
 
   const run = async <T,>(fn: () => Promise<T>): Promise<T | undefined> => {
@@ -67,13 +73,24 @@ export function OrderPanel({ order, items, title, canBill, onChange, onClose, on
       const k = await v2.sendKot(order.id)
       onChange(await v2.getOrder(order.id))
       notify(k ? `KOT #${k.no} sent to kitchen · ${k.lines.length} items` : 'Nothing new to send')
+      if (k && autoKot) printKot(k.no)
     })
 
   const bill = () =>
     run(async () => {
       if (!order.lines.length) return notify('Add an item first')
-      const b = await v2.billOrder({ order_id: order.id, mode, discount: totals.discount, customer, phone })
+      const p = payPayload(pay, totals.total)
+      if (p.error) return notify(p.error)
+      const unsentBefore = order.lines.some((l) => l.kot_no === null)
+      const lastKot = Math.max(0, ...order.lines.map((l) => l.kot_no ?? 0))
+      const b = await v3.billOrder({ order_id: order.id, mode: p.mode, split: p.split, discount: totals.discount, customer, phone })
       notify(`${b.no} saved · ${inr(b.total)}${phone.length === 10 ? ' · WhatsApp queued' : ''}`)
+      if (unsentBefore && autoKot) {
+        // items not yet sent went to the kitchen with the bill: print that KOT too
+        const latest = await invokeRaw<number | null>('latest_kot_no').catch(() => null)
+        if (latest && latest > lastKot) printKot(latest)
+      }
+      if (settings.print_auto_bill === '1') printBill(b.no, settings).catch((err) => notify(`Saved, but printing failed: ${String(err).replace(/^Error: /, '')}`))
       onBilled()
     })
 
@@ -190,26 +207,32 @@ export function OrderPanel({ order, items, title, canBill, onChange, onClose, on
           <Button size="lg" variant="secondary" disabled={busy || !unsent} onClick={kot} className="mt-4 w-full">
             <ChefHat className="size-5" aria-hidden /> Send KOT to kitchen <Kbd className="bg-card">F4</Kbd>
           </Button>
+          <div className="mt-2 grid grid-cols-2 gap-2">
+            <Button variant="ghost" size="sm" disabled={busy || !order.lines.some((l) => l.kot_no !== null)} onClick={() => { const n = Math.max(...order.lines.map((l) => l.kot_no ?? 0)); printKot(n).then(() => notify(`Printing KOT #${n}`)) }}><Printer className="size-4" aria-hidden /> Reprint last KOT</Button>
+            {canBill && <Button variant="ghost" size="sm" disabled={busy || !order.lines.length} onClick={() => v3.printOrder(order.id, totals.discount).then(() => notify('Pre-bill printing')).catch((err) => notify(String(err)))}><Printer className="size-4" aria-hidden /> Print pre-bill</Button>}
+          </div>
 
           {canBill && (
             <>
               <div className="mt-4 grid grid-cols-2 gap-2">
+                <Input aria-label="WhatsApp number" placeholder="Mobile (WhatsApp)" inputMode="numeric" value={phone} onChange={(e) => setPhone(e.target.value.replace(/\D/g, '').slice(0, 10))} />
                 <Input aria-label="Customer name" placeholder="Customer name" value={customer} onChange={(e) => setCustomer(e.target.value)} />
-                <Input aria-label="WhatsApp number" placeholder="WhatsApp no." inputMode="numeric" value={phone} onChange={(e) => setPhone(e.target.value.replace(/\D/g, '').slice(0, 10))} />
               </div>
+              <div className="mt-1.5 min-h-4"><CustomerHint c={known} /></div>
               <div className="mt-3 flex flex-col gap-2 rounded-2xl bg-muted p-4 text-sm">
                 <Row label="Subtotal" value={inr(totals.sub, 2)} />
                 <div className="flex items-center">
                   <label htmlFor="odisc">Discount</label>
-                  <input id="odisc" inputMode="decimal" value={discountRs} onChange={(e) => setDiscountRs(e.target.value.replace(/[^\d.]/g, ''))} placeholder="₹ 0" className="num ml-auto h-8 w-24 rounded-lg bg-card px-2.5 text-right font-semibold focus:ring-4 focus:ring-primary/25 focus:outline-none" />
+                  <DiscountInput id="odisc" value={discount} onChange={setDiscount} />
                 </div>
+                {totals.discount > 0 && <Row label={discount.kind === '%' ? `${discount.value}% off` : 'Discount'} value={`− ${inr(totals.discount, 2)}`} />}
                 <Row label="GST" value={inr(totals.gst, 2)} />
               </div>
               <div className="mt-4 flex items-baseline">
                 <span className="text-[15px] font-semibold text-muted-foreground">Total</span>
                 <span className="num ml-auto text-[40px] leading-none font-extrabold tracking-[-0.04em]">{inr(totals.total)}</span>
               </div>
-              <Segmented options={MODES} value={mode} onChange={setMode} className="mt-4" />
+              <div className="mt-4"><PayBox value={pay} onChange={setPay} total={totals.total} customer={customer} /></div>
               <Button size="lg" disabled={busy || !order.lines.length} onClick={bill} className="mt-4 w-full">
                 Settle {inr(totals.total)} <Kbd className="bg-white/20 text-white">F10</Kbd>
               </Button>

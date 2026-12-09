@@ -3,15 +3,15 @@ import { useCallback, useEffect, useState } from 'react'
 import { OrderPanel } from '../components/OrderPanel'
 import { Badge, Button, Card } from '../components/ui'
 import type { Item } from '../data/sample'
-import { v2, type OrderView, type QrRequest, type TableView } from '../lib/api'
+import { v2, v3, type OrderView, type QrRequest, type Settings, type TableView } from '../lib/api'
 import { cn, inr } from '../lib/utils'
 
-type Props = { items: Item[]; notify: (m: string) => void; onChanged: () => void; onQrCount: (n: number) => void }
+type Props = { items: Item[]; settings: Settings; notify: (m: string) => void; onChanged: () => void; onQrCount: (n: number) => void }
 
 const minutesSince = (iso: string | null) => (iso ? Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60000)) : 0)
 
 /** Floor plan, QR order inbox and the table order screen. */
-export function Tables({ items, notify, onChanged, onQrCount }: Props) {
+export function Tables({ items, settings, notify, onChanged, onQrCount }: Props) {
   const [tables, setTables] = useState<TableView[]>([])
   const [qr, setQr] = useState<QrRequest[]>([])
   const [order, setOrder] = useState<OrderView | null>(null)
@@ -47,6 +47,7 @@ export function Tables({ items, notify, onChanged, onQrCount }: Props) {
       if (accept) {
         const k = await v2.acceptQr(r.id)
         notify(k ? `Table ${r.table}: KOT #${k.no} sent to kitchen` : `Table ${r.table}: order accepted`)
+        if (k && settings.print_auto_kot === '1') v3.printKot(k.no).catch((err) => notify(`KOT saved, but printing failed: ${String(err).replace(/^Error: /, '')}`))
       } else {
         await v2.rejectQr(r.id)
         notify(`Table ${r.table}: QR order rejected`)
@@ -64,6 +65,7 @@ export function Tables({ items, notify, onChanged, onQrCount }: Props) {
         items={items}
         title={`Table ${order.table}`}
         canBill
+        settings={settings}
         onChange={setOrder}
         onClose={() => { setOrder(null); refresh() }}
         onBilled={() => { setOrder(null); refresh(); onChanged() }}

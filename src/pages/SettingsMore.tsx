@@ -1,0 +1,334 @@
+import { Download, FileSpreadsheet, FolderOpen, HardDrive, History, Printer, RefreshCw, ScanSearch, Upload } from 'lucide-react'
+import { useCallback, useEffect, useState, type ReactNode } from 'react'
+import { Badge, Button, Card, Input, Segmented } from '../components/ui'
+import { pickFile, v2, v3, type BackupInfo, type Edition, type ImportResult, type Printer as PrinterT, type Settings as S } from '../lib/api'
+import { cn } from '../lib/utils'
+import { Field } from './Setup'
+
+export function Toggle({ checked, onChange, label, hint }: { checked: boolean; onChange: (v: boolean) => void; label: string; hint?: string }) {
+  return (
+    <label className="flex cursor-pointer items-start gap-3 py-1.5">
+      <button
+        role="switch"
+        aria-checked={checked}
+        onClick={() => onChange(!checked)}
+        className={cn('relative mt-0.5 h-6 w-10 shrink-0 cursor-pointer rounded-full transition-colors', checked ? 'bg-success' : 'bg-muted-foreground/30')}
+      >
+        <span className={cn('absolute top-0.5 size-5 rounded-full bg-white shadow transition-all', checked ? 'left-[18px]' : 'left-0.5')} />
+      </button>
+      <span className="flex flex-col">
+        <span className="text-sm font-semibold">{label}</span>
+        {hint && <span className="text-xs text-muted-foreground">{hint}</span>}
+      </span>
+    </label>
+  )
+}
+
+// ================================================================ printing
+
+const NETWORK = '__network'
+
+function PrinterPick({ label, printers, value, onChange, allowSame }: { label: string; printers: PrinterT[]; value: string; onChange: (v: string) => void; allowSame?: boolean }) {
+  const isNet = value.startsWith('IP:')
+  const known = printers.some((p) => p.name === value)
+  return (
+    <Field label={label}>
+      <select
+        value={isNet ? NETWORK : value}
+        onChange={(e) => onChange(e.target.value === NETWORK ? 'IP:' : e.target.value)}
+        className="h-11 cursor-pointer rounded-xl bg-muted px-3 text-sm"
+      >
+        <option value="">{allowSame ? 'Same as bill printer' : 'Choose a printer…'}</option>
+        {printers.map((p) => (
+          <option key={p.name} value={p.name}>{p.name}{p.kind === 'thermal' ? ` · thermal ${p.width} mm` : p.kind === 'page' ? ' · A4 / page' : ''}{p.is_default ? ' · default' : ''}</option>
+        ))}
+        {value && !isNet && !known && <option value={value}>{value} (not found now)</option>}
+        <option value={NETWORK}>Network / LAN printer (IP address)…</option>
+      </select>
+      {isNet && <Input aria-label={`${label} IP address`} placeholder="192.168.1.50 (port 9100)" value={value.slice(3)} onChange={(e) => onChange(`IP:${e.target.value.trim()}`)} />}
+    </Field>
+  )
+}
+
+export function Printing({ settings, role, notify, onSaved }: { settings: S; role: string; notify: (m: string) => void; onSaved: () => void }) {
+  const keys = ['print_bill_printer', 'print_bill_width', 'print_bill_copies', 'print_bill_format', 'print_kot_printer', 'print_kot_width', 'print_kot_copies', 'print_kot_big', 'print_auto_bill', 'print_auto_kot', 'print_cut', 'print_drawer', 'print_gst_breakup', 'print_show_cashier', 'print_upi_qr', 'upi_id', 'print_header', 'print_footer'] as const
+  type K = (typeof keys)[number]
+  const defaults: Record<K, string> = {
+    print_bill_printer: '', print_bill_width: '80', print_bill_copies: '1', print_bill_format: 'thermal', print_kot_printer: '', print_kot_width: '80', print_kot_copies: '1', print_kot_big: '1',
+    print_auto_bill: '0', print_auto_kot: '0', print_cut: '1', print_drawer: '0', print_gst_breakup: '1', print_show_cashier: '1', print_upi_qr: '0', upi_id: '', print_header: '', print_footer: 'Thank you! Please visit again.',
+  }
+  const [f, setF] = useState<Record<K, string>>(() => Object.fromEntries(keys.map((k) => [k, settings[k] ?? defaults[k]])) as Record<K, string>)
+  const [printers, setPrinters] = useState<PrinterT[]>([])
+  const [preview, setPreview] = useState({ bill: '', kot: '' })
+  const [scanning, setScanning] = useState(false)
+  const can = role !== 'cashier'
+  const set = (k: K, v: string) => setF((x) => ({ ...x, [k]: v }))
+  const on = (k: K) => f[k] === '1'
+
+  const loadPreview = useCallback(() => {
+    Promise.all([v3.printPreview('bill'), v3.printPreview('kot')]).then(([bill, kot]) => setPreview({ bill, kot })).catch(() => {})
+  }, [])
+
+  const scan = useCallback(async (auto: boolean, quiet = false) => {
+    setScanning(true)
+    try {
+      const p = await v3.listPrinters()
+      setPrinters(p)
+      if (auto) {
+        const thermal = p.filter((x) => x.kind === 'thermal')
+        const pick = thermal[0] ?? p.find((x) => x.is_default)
+        if (!pick) return quiet ? undefined : notify('No printer found. Connect the printer, install its driver, then try again.')
+        setF((x) => ({ ...x, print_bill_printer: pick.name, print_bill_width: String(pick.width), print_kot_printer: thermal[1]?.name ?? '', print_kot_width: String((thermal[1] ?? pick).width), print_bill_format: pick.kind === 'page' ? 'a4' : 'thermal' }))
+        notify(thermal.length ? `Found ${pick.name} (${pick.width} mm)${thermal[1] ? ` and ${thermal[1].name} for KOT` : ''}. Press Save.` : `No thermal printer found; using ${pick.name}. Press Save.`)
+      }
+    } catch (err) {
+      notify(String(err))
+    } finally {
+      setScanning(false)
+    }
+  }, [notify])
+
+  useEffect(() => {
+    scan(!settings.print_bill_printer, true)
+    loadPreview()
+  }, [scan, loadPreview, settings.print_bill_printer])
+
+  const save = async () => {
+    try {
+      await v2.saveSettingsAny(f)
+      notify('Printing settings saved')
+      onSaved()
+      loadPreview()
+    } catch (err) {
+      notify(String(err))
+    }
+  }
+  const test = async (printer: string, width: string) => {
+    try {
+      await v3.printTest(printer || f.print_bill_printer, Number(width))
+      notify('Test page sent to the printer')
+    } catch (err) {
+      notify(String(err))
+    }
+  }
+
+  return (
+    <div className="flex flex-wrap items-start gap-5">
+      <div className="flex min-w-0 flex-[999_1_520px] flex-col gap-5">
+        <Card className="flex flex-col gap-4 p-6">
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="flex size-10 items-center justify-center rounded-xl bg-[var(--c-indigo)] text-white"><Printer className="size-5" aria-hidden /></span>
+            <div className="min-w-0 flex-1">
+              <h2 className="text-lg font-extrabold">Printers</h2>
+              <p className="text-sm text-muted-foreground">{printers.length} found on this PC · thermal 58 mm / 80 mm, USB or network</p>
+            </div>
+            <Button variant="secondary" disabled={scanning || !can} onClick={() => scan(true)}>{scanning ? <RefreshCw className="size-4 animate-spin" aria-hidden /> : <ScanSearch className="size-4" aria-hidden />} Auto-detect</Button>
+          </div>
+
+          <div className="grid gap-4 rounded-2xl bg-muted/50 p-4 sm:grid-cols-2">
+            <div className="flex flex-col gap-3">
+              <p className="text-sm font-extrabold">Bill printer</p>
+              <PrinterPick label="Printer" printers={printers} value={f.print_bill_printer} onChange={(v) => set('print_bill_printer', v)} />
+              <Field label="Bill format"><Segmented options={['Thermal', 'A4 invoice'] as const} value={f.print_bill_format === 'a4' ? 'A4 invoice' : 'Thermal'} onChange={(v) => set('print_bill_format', v === 'A4 invoice' ? 'a4' : 'thermal')} /></Field>
+              {f.print_bill_format !== 'a4' && <Field label="Paper width"><Segmented options={['58 mm', '80 mm'] as const} value={f.print_bill_width === '58' ? '58 mm' : '80 mm'} onChange={(v) => set('print_bill_width', v.slice(0, 2))} /></Field>}
+              <Field label="Copies"><Segmented options={['1', '2', '3'] as const} value={(['1', '2', '3'].includes(f.print_bill_copies) ? f.print_bill_copies : '1') as '1'} onChange={(v) => set('print_bill_copies', v)} /></Field>
+              <Button variant="secondary" size="sm" disabled={!f.print_bill_printer} onClick={() => test(f.print_bill_printer, f.print_bill_width)}>Test print</Button>
+            </div>
+            <div className="flex flex-col gap-3">
+              <p className="text-sm font-extrabold">KOT printer (kitchen)</p>
+              <PrinterPick label="Printer" printers={printers} value={f.print_kot_printer} onChange={(v) => set('print_kot_printer', v)} allowSame />
+              {f.print_kot_printer && <Field label="Paper width"><Segmented options={['58 mm', '80 mm'] as const} value={f.print_kot_width === '58' ? '58 mm' : '80 mm'} onChange={(v) => set('print_kot_width', v.slice(0, 2))} /></Field>}
+              <Field label="Copies"><Segmented options={['1', '2', '3'] as const} value={(['1', '2', '3'].includes(f.print_kot_copies) ? f.print_kot_copies : '1') as '1'} onChange={(v) => set('print_kot_copies', v)} /></Field>
+              <Button variant="secondary" size="sm" disabled={!(f.print_kot_printer || f.print_bill_printer)} onClick={() => test(f.print_kot_printer, f.print_kot_printer ? f.print_kot_width : f.print_bill_width)}>Test print</Button>
+            </div>
+          </div>
+
+          <div className="grid gap-x-6 sm:grid-cols-2">
+            <Toggle checked={on('print_auto_bill')} onChange={(v) => set('print_auto_bill', v ? '1' : '0')} label="Print bill automatically" hint="Right after the bill is saved" />
+            <Toggle checked={on('print_auto_kot')} onChange={(v) => set('print_auto_kot', v ? '1' : '0')} label="Print KOT automatically" hint="When a KOT is sent or a QR order accepted" />
+            <Toggle checked={on('print_kot_big')} onChange={(v) => set('print_kot_big', v ? '1' : '0')} label="Large text on KOT" hint="Easier to read in the kitchen" />
+            <Toggle checked={on('print_gst_breakup')} onChange={(v) => set('print_gst_breakup', v ? '1' : '0')} label="CGST / SGST break-up" hint="Rate-wise tax lines on the bill" />
+            <Toggle checked={on('print_cut')} onChange={(v) => set('print_cut', v ? '1' : '0')} label="Cut paper after printing" hint="For printers with an auto-cutter" />
+            <Toggle checked={on('print_drawer')} onChange={(v) => set('print_drawer', v ? '1' : '0')} label="Open cash drawer on cash bills" hint="Drawer connected to the printer" />
+            <Toggle checked={on('print_show_cashier')} onChange={(v) => set('print_show_cashier', v ? '1' : '0')} label="Show cashier name" />
+            <Toggle checked={on('print_upi_qr')} onChange={(v) => set('print_upi_qr', v ? '1' : '0')} label="UPI QR on UPI bills" hint="Customer scans; the amount is filled in" />
+          </div>
+          {on('print_upi_qr') && <Field label="Your UPI ID"><Input value={f.upi_id} placeholder="shopname@okaxis" onChange={(e) => set('upi_id', e.target.value.trim())} /></Field>}
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Extra header lines (FSSAI no., website…)">
+              <textarea value={f.print_header} rows={3} onChange={(e) => set('print_header', e.target.value)} className="rounded-xl bg-muted p-3 text-sm focus:bg-card focus:ring-4 focus:ring-primary/25 focus:outline-none" />
+            </Field>
+            <Field label="Footer">
+              <textarea value={f.print_footer} rows={3} onChange={(e) => set('print_footer', e.target.value)} className="rounded-xl bg-muted p-3 text-sm focus:bg-card focus:ring-4 focus:ring-primary/25 focus:outline-none" />
+            </Field>
+          </div>
+          <p className="text-xs text-muted-foreground">Business name, address, phone and GSTIN come from Settings → Business. Thermal printers print English letters; item names typed in Hindi print as “?”.</p>
+          <Button size="lg" disabled={!can} onClick={save}>Save printing settings</Button>
+        </Card>
+      </div>
+      <Card className="flex min-w-0 flex-[1_1_340px] max-w-[460px] flex-col gap-3 p-6">
+        <div className="flex items-center"><h2 className="text-lg font-extrabold">Paper preview</h2><Button variant="ghost" size="sm" className="ml-auto" onClick={loadPreview}><RefreshCw className="size-4" aria-hidden /> Refresh</Button></div>
+        <p className="text-xs text-muted-foreground">Last bill, exactly as it prints at the saved width.</p>
+        <pre className="overflow-x-auto rounded-xl bg-white p-3 text-[10.5px] leading-[1.45] text-black shadow-inner" style={{ fontFamily: "ui-monospace, 'Cascadia Mono', Consolas, 'DejaVu Sans Mono', 'Liberation Mono', monospace" }}>{preview.bill || '…'}</pre>
+        <p className="text-xs text-muted-foreground">Last KOT</p>
+        <pre className="overflow-x-auto rounded-xl bg-white p-3 text-[10.5px] leading-[1.45] text-black shadow-inner" style={{ fontFamily: "ui-monospace, 'Cascadia Mono', Consolas, 'DejaVu Sans Mono', 'Liberation Mono', monospace" }}>{preview.kot || '…'}</pre>
+      </Card>
+    </div>
+  )
+}
+
+// ================================================================ backup and restore
+
+const size = (b: number) => (b > 1e9 ? `${(b / 1e9).toFixed(2)} GB` : b > 1e6 ? `${(b / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1e3))} KB`)
+
+export function Backup({ role, notify }: { role: string; notify: (m: string) => void }) {
+  const [info, setInfo] = useState<BackupInfo | null>(null)
+  const [busy, setBusy] = useState(false)
+  const load = useCallback(() => v3.backupInfo().then(setInfo).catch((e) => notify(String(e))), [notify])
+  useEffect(() => { load() }, [load])
+  const owner = role === 'owner'
+  const can = role !== 'cashier'
+
+  const run = async (fn: () => Promise<void>) => {
+    setBusy(true)
+    try { await fn() } catch (err) { notify(String(err)) } finally { setBusy(false) }
+  }
+  const choose = (path: string) => run(async () => {
+    const dir = await v3.setBackupDir(path)
+    notify(dir ? `Backups will also be saved in ${dir}` : 'Extra backup folder removed')
+    load()
+  })
+  const browse = () => run(async () => {
+    const p = await pickFile({ directory: true, title: 'Choose a folder for backups' })
+    if (p) {
+      const dir = await v3.setBackupDir(p)
+      notify(`Backups will also be saved in ${dir}`)
+      load()
+    }
+  })
+  const restore = (path: string) => run(async () => {
+    if (!confirm(`Restore data from\n${path}?\n\nAll current data will be replaced by this backup. A copy of the current data is saved first.`)) return
+    const safety = await v3.restoreBackup(path)
+    alert(`Data restored.\n\nYour previous data was saved as:\n${safety}\n\nSetu will now reload.`)
+    window.location.reload()
+  })
+  const restoreFile = () => run(async () => {
+    const p = await pickFile({ filters: [{ name: 'Setu backup', extensions: ['db'] }], title: 'Choose a Setu backup file' })
+    if (p) await restore(p)
+  })
+
+  return (
+    <div className="flex flex-wrap items-start gap-5">
+      <Card className="flex min-w-0 flex-[1_1_380px] max-w-[520px] flex-col gap-4 p-6">
+        <div className="flex items-center gap-3">
+          <span className="flex size-10 items-center justify-center rounded-xl bg-[var(--c-green)] text-white"><HardDrive className="size-5" aria-hidden /></span>
+          <div><h2 className="text-lg font-extrabold">Backup</h2><p className="text-sm text-muted-foreground">Data size {info ? size(info.db_size) : '…'} · daily backup is automatic</p></div>
+        </div>
+        <div className="rounded-2xl bg-muted p-4 text-sm">
+          <p className="font-semibold">1. On this PC (always)</p>
+          <p className="mt-0.5 break-all text-xs text-muted-foreground">{info?.default_dir}</p>
+          <p className="mt-3 font-semibold">2. Second copy on another drive or pen drive</p>
+          <p className="mt-0.5 break-all text-xs text-muted-foreground">{info?.extra_dir || 'Not set — choose a drive below (recommended: D: drive or a pen drive)'}</p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            {info?.drives.filter((d) => !d.toUpperCase().startsWith('C:')).map((d) => (
+              <Button key={d} size="sm" variant={info.extra_dir.toUpperCase().startsWith(d.toUpperCase()) ? 'primary' : 'secondary'} disabled={!can || busy} onClick={() => choose(d)}><HardDrive className="size-4" aria-hidden /> {d}</Button>
+            ))}
+            <Button size="sm" variant="secondary" disabled={!can || busy} onClick={browse}><FolderOpen className="size-4" aria-hidden /> Choose folder…</Button>
+            {info?.extra_dir && <Button size="sm" variant="ghost" disabled={!can || busy} onClick={() => choose('')}>Remove</Button>}
+          </div>
+        </div>
+        <Button size="lg" disabled={busy} onClick={() => run(async () => { const p = await v3.backupNow(); notify(`Backup saved: ${p.join(' and ')}`); load() })}>
+          {busy ? <RefreshCw className="size-4 animate-spin" aria-hidden /> : <Download className="size-4" aria-hidden />} Backup now
+        </Button>
+        <p className="text-xs text-muted-foreground">The last 7 daily backups are kept in each folder. Keep the second copy on a different drive, so a disk failure cannot take both.</p>
+      </Card>
+      <Card className="min-w-0 flex-[999_1_460px] p-6">
+        <div className="mb-3 flex items-center gap-2">
+          <History className="size-5 text-primary" aria-hidden /><h2 className="text-lg font-extrabold">Restore</h2>
+          <Button variant="secondary" size="sm" className="ml-auto" disabled={!owner || busy} onClick={restoreFile}><Upload className="size-4" aria-hidden /> Restore from file…</Button>
+        </div>
+        {!owner && <p className="mb-2 text-sm text-muted-foreground">Only the owner can restore data.</p>}
+        {info?.backups.map((b) => (
+          <div key={b.path} className="flex items-center gap-3 border-t py-3 text-sm">
+            <div className="min-w-0 flex-1">
+              <p className="font-semibold">{b.modified.replace('T', ' · ')}</p>
+              <p className="truncate text-xs text-muted-foreground" title={b.path}>{b.path}</p>
+            </div>
+            <Badge tone="neutral">{size(b.size)}</Badge>
+            <Button size="sm" variant="secondary" disabled={!owner || busy} onClick={() => restore(b.path)}>Restore</Button>
+          </div>
+        ))}
+        {info && !info.backups.length && <p className="py-6 text-center text-sm text-muted-foreground">No backups yet. The first one is made automatically today.</p>}
+      </Card>
+    </div>
+  )
+}
+
+// ================================================================ bulk upload
+
+const MENU_TEMPLATE = 'Code,Item Name,Category,Price,GST %,Veg/Non-veg,Stock,HSN\nC01,Masala Chai,Beverages,20,5,Veg,,\nS01,Paneer Tikka,Starters,240,5,Veg,,\nM01,Butter Chicken,Main Course,320,5,Non-veg,,\n'
+const GOODS_TEMPLATE = 'Code,Item Name,Category,Price,GST %,Stock,HSN\nR101,Basmati Rice 5kg,Grocery,540,5,40,1006\nG201,Ghee 1L,Dairy,620,12,20,0405\n'
+const BILLS_TEMPLATE = 'Bill No,Date,Time,Customer,Mobile,Payment,Item,Qty,Rate,GST %\n1001,15-03-2025,13:30,Asha,9000000001,UPI,Masala Chai,2,20,5\n1001,15-03-2025,13:30,Asha,9000000001,UPI,Samosa,3,15,5\n1002,15-03-2025,14:05,,,Cash,Veg Thali,1,180,5\n'
+
+export function Import({ edition, role, notify, onChanged }: { edition: Edition; role: string; notify: (m: string) => void; onChanged: () => void }) {
+  const [incl, setIncl] = useState(edition !== 'retail')
+  const [billIncl, setBillIncl] = useState(false)
+  const [result, setResult] = useState<{ what: string; r: ImportResult } | null>(null)
+  const [busy, setBusy] = useState(false)
+  const kind = edition === 'retail' ? 'goods' : 'menu'
+  const run = async (what: string, fn: (path: string) => Promise<ImportResult>) => {
+    try {
+      const path = await pickFile({ filters: [{ name: 'Excel or CSV', extensions: ['xlsx', 'xls', 'xlsm', 'ods', 'csv'] }], title: `Choose the ${what} file` })
+      if (!path) return
+      setBusy(true)
+      const r = await fn(path)
+      setResult({ what, r })
+      notify(`${what}: ${r.added} added${r.updated ? `, ${r.updated} updated` : ''}${r.skipped ? `, ${r.skipped} skipped` : ''}`)
+      onChanged()
+    } catch (err) {
+      notify(String(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+  const template = async (name: string, content: string) => {
+    try { notify(`Template saved: ${await v2.exportCsv(name, content)}`) } catch (err) { notify(String(err)) }
+  }
+  const can = role !== 'cashier'
+  return (
+    <div className="flex flex-wrap items-start gap-5">
+      <Block icon={<FileSpreadsheet className="size-5" aria-hidden />} title={edition === 'retail' ? 'Items (bulk upload)' : 'Menu (bulk upload)'} text="Excel (.xlsx, .xls) or CSV. Columns can be in any order: Item Name and Price are needed; Code, Category, GST %, Veg/Non-veg, Stock and HSN are optional. Existing items (same code or name) are updated.">
+        <Toggle checked={incl} onChange={setIncl} label="Prices in the file include GST" hint="Turn on if your menu card prices already include GST" />
+        <div className="flex flex-wrap gap-2">
+          <Button disabled={!can || busy} onClick={() => run(edition === 'retail' ? 'Items' : 'Menu', (p) => v3.importItems(p, kind, incl))}><Upload className="size-4" aria-hidden /> Choose file and upload</Button>
+          <Button variant="secondary" onClick={() => template(edition === 'retail' ? 'Setu items template' : 'Setu menu template', edition === 'retail' ? GOODS_TEMPLATE : MENU_TEMPLATE)}><Download className="size-4" aria-hidden /> Template</Button>
+        </div>
+      </Block>
+      <Block icon={<History className="size-5" aria-hidden />} title="Old bills (from another software)" text="One row per item, rows with the same Bill No make one bill. Or one row per bill with Bill No, Date and Total. Bills are saved as OLD-<number>, appear in reports and customer history, and do not change stock. Uploading the same file again skips bills already added.">
+        <Toggle checked={billIncl} onChange={setBillIncl} label="Rates in the file include GST" />
+        <div className="flex flex-wrap gap-2">
+          <Button disabled={role !== 'owner' || busy} onClick={() => run('Old bills', (p) => v3.importBills(p, billIncl))}><Upload className="size-4" aria-hidden /> Choose file and upload</Button>
+          <Button variant="secondary" onClick={() => template('Setu old bills template', BILLS_TEMPLATE)}><Download className="size-4" aria-hidden /> Template</Button>
+        </div>
+        {role !== 'owner' && <p className="text-xs text-muted-foreground">Only the owner can upload old bills.</p>}
+      </Block>
+      {result && (
+        <Card className="w-full p-6">
+          <h2 className="text-lg font-extrabold">{result.what}: upload result</h2>
+          <div className="mt-2 flex gap-2"><Badge tone="success">{result.r.added} added</Badge><Badge tone="primary">{result.r.updated} updated</Badge><Badge tone={result.r.skipped ? 'warning' : 'neutral'}>{result.r.skipped} skipped</Badge></div>
+          {result.r.errors.length > 0 && <ul className="mt-3 list-disc pl-5 text-sm text-danger">{result.r.errors.map((e) => <li key={e}>{e}</li>)}</ul>}
+        </Card>
+      )}
+    </div>
+  )
+}
+
+function Block({ icon, title, text, children }: { icon: ReactNode; title: string; text: string; children: ReactNode }) {
+  return (
+    <Card className="flex min-w-0 flex-[1_1_420px] flex-col gap-3 p-6">
+      <div className="flex items-center gap-3"><span className="flex size-10 items-center justify-center rounded-xl bg-[var(--c-green)] text-white">{icon}</span><h2 className="text-lg font-extrabold">{title}</h2></div>
+      <p className="text-sm text-muted-foreground">{text}</p>
+      {children}
+    </Card>
+  )
+}

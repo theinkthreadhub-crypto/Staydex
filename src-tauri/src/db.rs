@@ -215,6 +215,112 @@ const MIGRATIONS: &[&str] = &[
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
      );",
+    // v3 — split payments, customers, reservations, cash book, staff and salary
+    "ALTER TABLE bills ADD COLUMN split INTEGER NOT NULL DEFAULT 0;      -- 1 = paid in parts, see bill_payments
+     CREATE TABLE bill_payments (
+        id      INTEGER PRIMARY KEY,
+        bill_id INTEGER NOT NULL REFERENCES bills(id),
+        mode    TEXT NOT NULL CHECK (mode IN ('Cash','UPI','Card','Credit')),
+        amount  INTEGER NOT NULL CHECK (amount > 0)
+     );
+     CREATE INDEX idx_pay_bill ON bill_payments(bill_id);
+     CREATE INDEX idx_bills_phone ON bills(phone) WHERE phone != '';
+     CREATE TABLE customers (
+        id          INTEGER PRIMARY KEY,
+        uid         TEXT NOT NULL UNIQUE,
+        phone       TEXT NOT NULL UNIQUE,         -- 10 digits
+        name        TEXT NOT NULL DEFAULT '',
+        address     TEXT NOT NULL DEFAULT '',
+        gstin       TEXT NOT NULL DEFAULT '',
+        birthday    TEXT NOT NULL DEFAULT '',     -- MM-DD
+        anniversary TEXT NOT NULL DEFAULT '',     -- MM-DD
+        notes       TEXT NOT NULL DEFAULT '',
+        created_at  TEXT NOT NULL,
+        updated_at  TEXT NOT NULL,
+        deleted_at  TEXT
+     );
+     CREATE INDEX idx_customers_name ON customers(name);
+     CREATE TABLE reservations (
+        id         INTEGER PRIMARY KEY,
+        uid        TEXT NOT NULL UNIQUE,
+        kind       TEXT NOT NULL CHECK (kind IN ('table','room')),
+        guest      TEXT NOT NULL,
+        phone      TEXT NOT NULL DEFAULT '',
+        party      INTEGER NOT NULL DEFAULT 2,
+        table_id   INTEGER REFERENCES hrc_tables(id),
+        room_id    INTEGER REFERENCES hrc_rooms(id),
+        start_at   TEXT NOT NULL,                 -- YYYY-MM-DDTHH:MM
+        nights     INTEGER NOT NULL DEFAULT 1,
+        advance    INTEGER NOT NULL DEFAULT 0,
+        note       TEXT NOT NULL DEFAULT '',
+        status     TEXT NOT NULL DEFAULT 'booked' CHECK (status IN ('booked','arrived','cancelled','no_show')),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+     );
+     CREATE INDEX idx_resv_start ON reservations(start_at);
+     CREATE TABLE cashbook (
+        id         INTEGER PRIMARY KEY,
+        uid        TEXT NOT NULL UNIQUE,
+        day        TEXT NOT NULL,
+        kind       TEXT NOT NULL CHECK (kind IN ('income','expense')),
+        category   TEXT NOT NULL,
+        amount     INTEGER NOT NULL CHECK (amount > 0),
+        mode       TEXT NOT NULL CHECK (mode IN ('Cash','UPI','Card','Bank')),
+        note       TEXT NOT NULL DEFAULT '',
+        ref        TEXT NOT NULL DEFAULT '',      -- e.g. salary:12:2026-12
+        user       TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        deleted_at TEXT
+     );
+     CREATE INDEX idx_cashbook_day ON cashbook(day) WHERE deleted_at IS NULL;
+     CREATE TABLE employees (
+        id         INTEGER PRIMARY KEY,
+        uid        TEXT NOT NULL UNIQUE,
+        name       TEXT NOT NULL,
+        phone      TEXT NOT NULL DEFAULT '',
+        job        TEXT NOT NULL DEFAULT '',
+        pay_type   TEXT NOT NULL DEFAULT 'monthly' CHECK (pay_type IN ('monthly','daily')),
+        salary     INTEGER NOT NULL DEFAULT 0,    -- paise per month, or per day
+        joined     TEXT NOT NULL DEFAULT '',
+        active     INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+     );
+     CREATE TABLE attendance (
+        employee_id INTEGER NOT NULL REFERENCES employees(id),
+        day         TEXT NOT NULL,
+        status      TEXT NOT NULL CHECK (status IN ('P','A','H','L')),  -- present, absent, half day, paid leave
+        PRIMARY KEY (employee_id, day)
+     ) WITHOUT ROWID;
+     CREATE TABLE emp_advances (
+        id          INTEGER PRIMARY KEY,
+        employee_id INTEGER NOT NULL REFERENCES employees(id),
+        day         TEXT NOT NULL,
+        amount      INTEGER NOT NULL CHECK (amount > 0),
+        note        TEXT NOT NULL DEFAULT '',
+        created_at  TEXT NOT NULL
+     );
+     CREATE TABLE salaries (
+        id          INTEGER PRIMARY KEY,
+        employee_id INTEGER NOT NULL REFERENCES employees(id),
+        month       TEXT NOT NULL,                -- YYYY-MM
+        paid_days   REAL NOT NULL,
+        gross       INTEGER NOT NULL,
+        bonus       INTEGER NOT NULL DEFAULT 0,
+        deduction   INTEGER NOT NULL DEFAULT 0,
+        advance     INTEGER NOT NULL DEFAULT 0,
+        net         INTEGER NOT NULL,
+        mode        TEXT NOT NULL,
+        paid_at     TEXT NOT NULL,
+        UNIQUE (employee_id, month)
+     );
+     -- phone numbers on older bills: keep the last 10 digits, then build customer records from them
+     UPDATE bills SET phone = substr(phone, -10) WHERE length(phone) > 10;
+     INSERT OR IGNORE INTO customers(uid, phone, name, created_at, updated_at)
+        SELECT lower(hex(randomblob(16))), phone,
+               COALESCE((SELECT customer FROM bills b2 WHERE b2.phone = b.phone AND customer != 'Walk-in Customer' ORDER BY id DESC LIMIT 1), ''),
+               MIN(created_at), MAX(created_at)
+        FROM bills b WHERE phone != '' AND length(phone) = 10 GROUP BY phone;",
 ];
 
 #[cfg(test)]
@@ -342,8 +448,8 @@ pub fn save_item(conn: &Connection, it: ItemInput) -> Res<Item> {
     if it.price < 0 || it.price > 100_000_000 {
         return Err("Price is out of range".into());
     }
-    if ![0, 5, 12, 18, 28].contains(&it.gst) {
-        return Err("GST must be 0, 5, 12, 18 or 28".into());
+    if !crate::importer::GST_RATES.contains(&it.gst) {
+        return Err("GST must be 0, 3, 5, 12, 18, 28 or 40".into());
     }
     let kind = if it.kind == "menu" { "menu" } else { "goods" };
     let track = if kind == "menu" { 0 } else { 1 };
@@ -430,6 +536,59 @@ pub struct NewBill {
     pub mode: String,
     pub discount: i64, // paise
     pub lines: Vec<NewLine>,
+    #[serde(default)]
+    pub split: Vec<Pay>,
+}
+
+/// One part of a split payment (paise).
+#[derive(Deserialize, Serialize, Debug, Clone)]
+pub struct Pay {
+    pub mode: String,
+    pub amount: i64,
+}
+
+pub const MODES: [&str; 4] = ["Cash", "UPI", "Card", "Credit"];
+
+/// Last 10 digits of a phone number, or empty.
+pub fn phone10(p: &str) -> String {
+    let d: String = p.chars().filter(|c| c.is_ascii_digit()).collect();
+    if d.len() >= 10 { d[d.len() - 10..].to_string() } else { String::new() }
+}
+
+/// Split payment: every part except the last is taken as entered; the last part gets the rest of the bill.
+/// Returns (primary mode, parts) — parts is empty for a single-mode bill.
+pub fn settle_parts(mode: &str, split: &[Pay], total: i64) -> Res<(String, Vec<Pay>)> {
+    if split.len() < 2 {
+        let m = split.first().map(|p| p.mode.as_str()).unwrap_or(mode);
+        if !MODES.contains(&m) {
+            return Err("Invalid payment mode".into());
+        }
+        return Ok((m.to_string(), vec![]));
+    }
+    let (fixed, last) = split.split_at(split.len() - 1);
+    if fixed.iter().any(|p| p.amount < 0) {
+        return Err("Payment amounts cannot be negative".into());
+    }
+    let rest = total - fixed.iter().map(|p| p.amount).sum::<i64>();
+    if rest < 0 {
+        return Err(format!("Payment parts are ₹{:.2} more than the bill", -rest as f64 / 100.0));
+    }
+    let mut merged: Vec<Pay> = vec![];
+    for p in fixed.iter().cloned().chain(std::iter::once(Pay { mode: last[0].mode.clone(), amount: rest })).filter(|p| p.amount > 0) {
+        if !MODES.contains(&p.mode.as_str()) {
+            return Err("Invalid payment mode".into());
+        }
+        match merged.iter_mut().find(|m| m.mode == p.mode) {
+            Some(m) => m.amount += p.amount,
+            None => merged.push(p),
+        }
+    }
+    merged.sort_by(|a, b| b.amount.cmp(&a.amount));
+    match merged.len() {
+        0 => Ok((mode.to_string(), vec![])),
+        1 => Ok((merged[0].mode.clone(), vec![])),
+        _ => Ok((merged[0].mode.clone(), merged)),
+    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -498,24 +657,31 @@ pub fn insert_bill(
     source: &str,
     lines: &[PricedLine],
     discount: i64,
+    split: &[Pay],
 ) -> Res<(i64, BillSummary)> {
     if lines.is_empty() {
         return Err("The bill has no items".into());
     }
-    if !["Cash", "UPI", "Card", "Credit"].contains(&mode) {
-        return Err("Invalid payment mode".into());
-    }
     let t = compute_totals(&lines.iter().map(|l| (l.price, l.qty, l.gst)).collect::<Vec<_>>(), discount);
+    let (mode, parts) = settle_parts(mode, split, t.total)?;
+    let mode = mode.as_str();
     let no = next_no(tx)?;
     let now = now_iso();
     let customer = if customer.trim().is_empty() { "Walk-in Customer".to_string() } else { customer.trim().to_string() };
+    let phone = phone10(phone);
     tx.execute(
-        "INSERT INTO bills(uid, no, customer, mode, subtotal, discount, gst, round_off, total, day, created_at, updated_at, phone, source, user)
-         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?11,?12,?13,?14)",
-        params![uid(), no, customer, mode, t.subtotal, t.discount, t.gst, t.round_off, t.total, today(), now, phone.trim(), source, current_user()],
+        "INSERT INTO bills(uid, no, customer, mode, subtotal, discount, gst, round_off, total, day, created_at, updated_at, phone, source, user, split)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?11,?12,?13,?14,?15)",
+        params![uid(), no, customer, mode, t.subtotal, t.discount, t.gst, t.round_off, t.total, today(), now, phone, source, current_user(), !parts.is_empty() as i64],
     )
     .map_err(e)?;
     let bill_id = tx.last_insert_rowid();
+    for p in &parts {
+        tx.execute("INSERT INTO bill_payments(bill_id, mode, amount) VALUES (?1,?2,?3)", params![bill_id, p.mode, p.amount]).map_err(e)?;
+    }
+    if !phone.is_empty() {
+        upsert_customer(tx, &phone, &customer)?;
+    }
     for l in lines {
         tx.execute(
             "INSERT INTO bill_lines(bill_id, item_id, name, qty, price, gst, amount) VALUES (?1,?2,?3,?4,?5,?6,?7)",
@@ -527,15 +693,33 @@ pub fn insert_bill(
                 .map_err(e)?;
         }
     }
-    if mode == "Credit" {
+    let due = if parts.is_empty() { if mode == "Credit" { t.total } else { 0 } } else { parts.iter().filter(|p| p.mode == "Credit").map(|p| p.amount).sum() };
+    if due > 0 && customer == "Walk-in Customer" {
+        return Err("Enter the customer's name for a due (credit) bill".into());
+    }
+    if due > 0 {
         tx.execute(
             "INSERT INTO credit_balances(customer, amount, updated_at) VALUES (?1, ?2, ?3)
              ON CONFLICT(customer) DO UPDATE SET amount = amount + excluded.amount, updated_at = excluded.updated_at",
-            params![customer, t.total, now],
+            params![customer, due, now],
         )
         .map_err(e)?;
     }
-    Ok((bill_id, BillSummary { no, customer, mode: mode.to_string(), total: t.total, created_at: now, synced: false }))
+    Ok((bill_id, BillSummary { no, customer, mode: if parts.is_empty() { mode.to_string() } else { "Split".into() }, total: t.total, created_at: now, synced: false }))
+}
+
+/// Adds the customer on first bill; keeps the saved name unless a real name is given.
+pub fn upsert_customer(conn: &Connection, phone: &str, name: &str) -> Res<()> {
+    let name = if name == "Walk-in Customer" { "" } else { name };
+    let now = now_iso();
+    conn.execute(
+        "INSERT INTO customers(uid, phone, name, created_at, updated_at) VALUES (?1,?2,?3,?4,?4)
+         ON CONFLICT(phone) DO UPDATE SET name = CASE WHEN excluded.name != '' THEN excluded.name ELSE name END,
+                                          updated_at = excluded.updated_at, deleted_at = NULL",
+        params![uid(), phone, name, now],
+    )
+    .map_err(e)?;
+    Ok(())
 }
 
 /// Counter bill. One bill = one transaction: bill + lines + stock + credit. A power cut never leaves a half-saved bill.
@@ -552,7 +736,7 @@ pub fn save_bill(conn: &mut Connection, input: NewBill) -> Res<BillSummary> {
         let item = get_item(&tx, l.item_id)?;
         lines.push(PricedLine { item_id: item.id, name: item.name, qty: l.qty, price: item.price, gst: item.gst, track_stock: item.track_stock });
     }
-    let (_, bill) = insert_bill(&tx, &input.customer, input.phone.as_deref().unwrap_or(""), &input.mode, "counter", &lines, input.discount)?;
+    let (_, bill) = insert_bill(&tx, &input.customer, input.phone.as_deref().unwrap_or(""), &input.mode, "counter", &lines, input.discount, &input.split)?;
     tx.commit().map_err(e)?;
     Ok(bill)
 }
@@ -626,7 +810,7 @@ pub fn stats(conn: &Connection) -> Res<Stats> {
         .map_err(e)?;
 
     let mut st = conn
-        .prepare("SELECT name FROM items WHERE stock <= 6 AND deleted_at IS NULL ORDER BY stock")
+        .prepare("SELECT name FROM items WHERE stock <= 6 AND deleted_at IS NULL AND track_stock = 1 AND kind = 'goods' ORDER BY stock")
         .map_err(e)?;
     let low_stock = st.query_map([], |r| r.get(0)).map_err(e)?.collect::<Result<Vec<String>, _>>().map_err(e)?;
 
@@ -641,7 +825,13 @@ pub fn stats(conn: &Connection) -> Res<Stats> {
     }
 
     let mut st = conn
-        .prepare("SELECT mode, COALESCE(SUM(total),0) FROM bills WHERE day >= ?1 AND deleted_at IS NULL GROUP BY mode")
+        .prepare(
+            "SELECT k, COALESCE(SUM(amt),0) FROM (
+                SELECT mode AS k, total AS amt FROM bills WHERE day >= ?1 AND deleted_at IS NULL AND split=0
+                UNION ALL
+                SELECT p.mode, p.amount FROM bill_payments p JOIN bills b ON b.id=p.bill_id WHERE b.day >= ?1 AND b.deleted_at IS NULL AND b.split=1
+             ) GROUP BY k",
+        )
         .map_err(e)?;
     let from = (chrono::Local::now() - chrono::Duration::days(29)).format("%Y-%m-%d").to_string();
     let mix = st
@@ -695,6 +885,81 @@ pub fn daily_backup(conn: &Connection, dir: &Path) -> Res<Option<String>> {
         let _ = std::fs::remove_file(old.path());
     }
     Ok(Some(target.to_string_lossy().to_string()))
+}
+
+/// Copies the live database to a file safely (online backup API, .part then rename).
+pub fn backup_to(conn: &Connection, target: &Path) -> Res<()> {
+    if let Some(dir) = target.parent() {
+        std::fs::create_dir_all(dir).map_err(|err| format!("Cannot write to {}: {err}", dir.display()))?;
+    }
+    let part = target.with_extension("db.part");
+    let _ = std::fs::remove_file(&part);
+    let mut dst = Connection::open(&part).map_err(|err| format!("Cannot write to {}: {err}", part.display()))?;
+    let backup = rusqlite::backup::Backup::new(conn, &mut dst).map_err(e)?;
+    backup.run_to_completion(1024, std::time::Duration::from_millis(1), None).map_err(e)?;
+    drop(backup);
+    drop(dst);
+    std::fs::rename(&part, target).map_err(e)
+}
+
+#[derive(Serialize, Debug)]
+pub struct BackupFile {
+    pub path: String,
+    pub name: String,
+    pub size: u64,
+    pub modified: String,
+}
+
+pub fn list_backups(dir: &Path) -> Vec<BackupFile> {
+    let mut out: Vec<BackupFile> = std::fs::read_dir(dir)
+        .map(|rd| {
+            rd.filter_map(|f| f.ok())
+                .filter(|f| {
+                    let n = f.file_name().to_string_lossy().to_string();
+                    n.starts_with("setu-") && n.ends_with(".db")
+                })
+                .filter_map(|f| {
+                    let m = f.metadata().ok()?;
+                    let modified: chrono::DateTime<chrono::Local> = m.modified().ok()?.into();
+                    Some(BackupFile {
+                        path: f.path().to_string_lossy().to_string(),
+                        name: f.file_name().to_string_lossy().to_string(),
+                        size: m.len(),
+                        modified: modified.format("%Y-%m-%dT%H:%M").to_string(),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    out.sort_by(|a, b| b.modified.cmp(&a.modified));
+    out
+}
+
+/// Replaces the live data with a backup file. The current data is saved first (setu-before-restore-….db).
+pub fn restore_from(conn: &mut Connection, file: &Path, safety_dir: &Path) -> Res<String> {
+    {
+        let src = Connection::open_with_flags(file, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(|_| "This file cannot be opened".to_string())?;
+        let ok: String = src.query_row("PRAGMA quick_check", [], |r| r.get(0)).map_err(|_| "This is not a Setu backup file".to_string())?;
+        if ok != "ok" {
+            return Err("The backup file is damaged".into());
+        }
+        let tables: i64 = src
+            .query_row("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('bills','settings','items')", [], |r| r.get(0))
+            .map_err(|_| "This is not a Setu backup file".to_string())?;
+        if tables != 3 {
+            return Err("This is not a Setu backup file".into());
+        }
+        let version: i64 = src.query_row("PRAGMA user_version", [], |r| r.get(0)).map_err(e)?;
+        if version as usize > MIGRATIONS.len() {
+            return Err("This backup is from a newer Setu version. Update Setu first.".into());
+        }
+    }
+    let safety = safety_dir.join(format!("setu-before-restore-{}.db", chrono::Local::now().format("%Y-%m-%d-%H%M%S")));
+    backup_to(conn, &safety)?;
+    conn.restore(rusqlite::DatabaseName::Main, file, None::<fn(rusqlite::backup::Progress)>).map_err(|err| format!("Restore failed: {err}"))?;
+    migrate(conn)?;
+    audit(conn, "restored", &file.to_string_lossy())?;
+    Ok(safety.to_string_lossy().to_string())
 }
 
 /// Append-only audit log for sensitive actions.
@@ -790,6 +1055,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn backup_and_restore() {
+        let dir = std::env::temp_dir().join(format!("setu-test-{}", uid()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut conn = open(&dir.join("live.db")).unwrap();
+        seed_items(&mut conn).unwrap();
+        let id: i64 = conn.query_row("SELECT id FROM items WHERE code='R101'", [], |r| r.get(0)).unwrap();
+        save_bill(&mut conn, NewBill { customer: "".into(), phone: None, mode: "Cash".into(), discount: 0, lines: vec![NewLine { item_id: id, qty: 1 }], split: vec![] }).unwrap();
+        let file = dir.join("copy").join("setu-test.db");
+        backup_to(&conn, &file).unwrap();
+        assert_eq!(list_backups(&dir.join("copy")).len(), 1);
+        // more bills after the backup, then restore: back to one bill
+        save_bill(&mut conn, NewBill { customer: "".into(), phone: None, mode: "Cash".into(), discount: 0, lines: vec![NewLine { item_id: id, qty: 1 }], split: vec![] }).unwrap();
+        let safety = restore_from(&mut conn, &file, &dir.join("safety")).unwrap();
+        let n: i64 = conn.query_row("SELECT COUNT(*) FROM bills", [], |r| r.get(0)).unwrap();
+        assert_eq!(n, 1);
+        assert!(std::path::Path::new(&safety).exists());
+        // a random file is refused
+        std::fs::write(dir.join("junk.db"), b"not a database").unwrap();
+        assert!(restore_from(&mut conn, &dir.join("junk.db"), &dir.join("safety")).is_err());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn totals_match_ui() {
         // 3× Basmati (540, 5%) + Ghee (620, 12%) + Surf (398, 18%)
         let lines = [(54000, 3, 5), (62000, 1, 12), (39800, 1, 18)];
@@ -810,7 +1098,7 @@ mod tests {
         let id: i64 = conn.query_row("SELECT id FROM items WHERE code='R101'", [], |r| r.get(0)).unwrap();
         let b = save_bill(
             &mut conn,
-            NewBill { customer: "".into(), phone: None, mode: "UPI".into(), discount: 0, lines: vec![NewLine { item_id: id, qty: 2 }] },
+            NewBill { customer: "".into(), phone: None, mode: "UPI".into(), discount: 0, lines: vec![NewLine { item_id: id, qty: 2 }], split: vec![] },
         )
         .unwrap();
         assert_eq!(b.no, "INV-00001");
@@ -820,14 +1108,14 @@ mod tests {
         // unknown item → nothing is saved
         let err = save_bill(
             &mut conn,
-            NewBill { customer: "X".into(), phone: None, mode: "UPI".into(), discount: 0, lines: vec![NewLine { item_id: 99999, qty: 1 }] },
+            NewBill { customer: "X".into(), phone: None, mode: "UPI".into(), discount: 0, lines: vec![NewLine { item_id: 99999, qty: 1 }], split: vec![] },
         );
         assert!(err.is_err());
         let bills: i64 = conn.query_row("SELECT COUNT(*) FROM bills", [], |r| r.get(0)).unwrap();
         assert_eq!(bills, 1);
         assert_eq!(peek_next_no(&conn).unwrap(), "INV-00002");
         // credit bill → added to credit_balances
-        save_bill(&mut conn, NewBill { customer: "Sharma Traders".into(), phone: None, mode: "Credit".into(), discount: 0, lines: vec![NewLine { item_id: id, qty: 1 }] }).unwrap();
+        save_bill(&mut conn, NewBill { customer: "Sharma Traders".into(), phone: None, mode: "Credit".into(), discount: 0, lines: vec![NewLine { item_id: id, qty: 1 }], split: vec![] }).unwrap();
         let st = stats(&conn).unwrap();
         assert_eq!(st.credit_total, 56700); // 540 + 5% GST = 567
         assert_eq!(st.credit_customers, 1);

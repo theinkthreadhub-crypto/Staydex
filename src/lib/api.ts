@@ -142,6 +142,7 @@ export type ItemInput = { id?: number; name: string; cat: string; price: number;
 
 const desktopOnly = <T,>(): Promise<T> => Promise.reject(new Error('Available in the Setu desktop app'))
 const call = <T,>(cmd: string, args?: Record<string, unknown>): Promise<T> => (isDesktop ? invoke<T>(cmd, args) : desktopOnly<T>())
+export const invokeRaw = call
 
 export const v2 = {
   saveSettingsAny: (values: Settings): Promise<void> => api.saveSettings(values),
@@ -194,3 +195,82 @@ export const v2 = {
 }
 
 export const ymdLocal = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+
+// ------------------------------------------------------------------ v0.3: printing, payments, customers, bookings, accounts, staff, import, backup
+
+export type Pay = { mode: PaymentMode; amount: number }
+export type Printer = { name: string; is_default: boolean; kind: 'thermal' | 'page' | 'unknown'; width: 58 | 80 }
+export type BillDetail = {
+  no: string; created_at: string; customer: string; phone: string; customer_gstin: string; customer_address: string; place: string; user: string
+  lines: { name: string; qty: number; price: number; gst: number; amount: number }[]
+  subtotal: number; discount: number; gst: number; round_off: number; total: number
+  gst_rows: { rate: number; taxable: number; tax: number }[]; payments: [string, number][]; shop: Settings
+}
+export type Customer = { id: number; phone: string; name: string; address: string; gstin: string; birthday: string; anniversary: string; notes: string; visits: number; spent: number; last_visit: string | null; due: number }
+export type CustomerInput = { phone: string; name: string; address: string; gstin: string; birthday: string; anniversary: string; notes: string }
+export type Reservation = { id: number; kind: 'table' | 'room'; guest: string; phone: string; party: number; table_id: number | null; room_id: number | null; place: string; start_at: string; nights: number; advance: number; note: string; status: 'booked' | 'arrived' | 'cancelled' | 'no_show' }
+export type ResvInput = { id?: number; kind: 'table' | 'room'; guest: string; phone: string; party: number; table_id: number | null; room_id: number | null; start_at: string; nights: number; advance: number; note: string }
+export type CashMode = 'Cash' | 'UPI' | 'Card' | 'Bank'
+export type CashEntry = { id: number; day: string; kind: 'income' | 'expense'; category: string; amount: number; mode: CashMode; note: string; user: string; created_at: string; auto: boolean }
+export type Employee = { id?: number; name: string; phone: string; job: string; pay_type: 'monthly' | 'daily'; salary: number; joined: string; active: boolean }
+export type SalaryRow = { employee_id: number; name: string; phone: string; pay_type: 'monthly' | 'daily'; rate: number; days_in_month: number; present: number; absent: number; half: number; leave: number; unmarked: number; paid_days: number; gross: number; advance: number; paid: [number, string] | null }
+export type ImportResult = { added: number; updated: number; skipped: number; errors: string[] }
+export type BackupFile = { path: string; name: string; size: number; modified: string }
+export type BackupInfo = { default_dir: string; extra_dir: string; drives: string[]; backups: BackupFile[]; db_size: number }
+export type DayBook3 = DayBook & { income: number; expense: number; income_by: [string, number, number][]; expense_by: [string, number, number][]; cash_in_hand: number; net: number; reservations: number }
+
+export const v3 = {
+  saveBill: (bill: NewBill & { split: Pay[] }): Promise<BillSummary> => (isDesktop ? invoke('save_bill', { bill }) : api.saveBill(bill)),
+  billOrder: (input: { order_id: number; mode: PaymentMode; discount: number; customer: string; phone: string; split: Pay[] }): Promise<BillSummary> => call('bill_order', { input }),
+  checkOut: (input: { stay_id: number; nights: number; mode: PaymentMode; discount: number; split: Pay[] }): Promise<BillSummary> => call('check_out', { input }),
+
+  listPrinters: (): Promise<Printer[]> => call('list_printers'),
+  printBill: (no: string): Promise<void> => call('print_bill', { no }),
+  printKot: (kotNo: number): Promise<void> => call('print_kot', { kotNo }),
+  printTest: (printer: string, width: number): Promise<void> => call('print_test', { printer, width }),
+  printOrder: (orderId: number, discount: number): Promise<void> => call('print_order', { orderId, discount }),
+  printPreview: (kind: 'bill' | 'kot'): Promise<string> => call('print_preview', { kind }),
+  billDetail: (no: string): Promise<BillDetail> => call('bill_detail', { no }),
+
+  listCustomers: (search: string, limit = 100, offset = 0): Promise<Customer[]> => call('list_customers', { search, limit, offset }),
+  findCustomer: (phone: string): Promise<Customer | null> => (isDesktop ? invoke('find_customer', { phone }) : delay(null)),
+  saveCustomer: (input: CustomerInput): Promise<void> => call('save_customer', { input }),
+  customerBills: (phone: string): Promise<{ no: string; day: string; total: number; mode: string }[]> => call('customer_bills', { phone }),
+  listDues: (): Promise<[string, number][]> => call('list_dues'),
+  receiveDue: (customer: string, amount: number, mode: CashMode): Promise<number> => call('receive_due', { customer, amount, mode }),
+
+  saveReservation: (input: ResvInput): Promise<number> => call('save_reservation', { input }),
+  listReservations: (from: string, to: string): Promise<Reservation[]> => call('list_reservations', { from, to }),
+  setReservationStatus: (id: number, status: Reservation['status']): Promise<void> => call('set_reservation_status', { id, status }),
+
+  addCash: (input: { kind: 'income' | 'expense'; category: string; amount: number; mode: CashMode; note: string; day?: string }): Promise<number> => call('add_cash', { input }),
+  listCash: (from: string, to: string): Promise<CashEntry[]> => call('list_cash', { from, to }),
+  deleteCash: (id: number): Promise<void> => call('delete_cash', { id }),
+
+  listEmployees: (): Promise<Employee[]> => call('list_employees'),
+  saveEmployee: (input: Employee): Promise<number> => call('save_employee', { input }),
+  getAttendance: (day: string): Promise<[number, string][]> => call('get_attendance', { day }),
+  markAttendance: (day: string, marks: [number, string][]): Promise<void> => call('mark_attendance', { day, marks }),
+  addAdvance: (employeeId: number, amount: number, mode: CashMode, note: string): Promise<void> => call('add_advance', { employeeId, amount, mode, note }),
+  salarySheet: (month: string): Promise<SalaryRow[]> => call('salary_sheet', { month }),
+  paySalary: (employeeId: number, month: string, bonus: number, deduction: number, mode: CashMode): Promise<number> => call('pay_salary', { employeeId, month, bonus, deduction, mode }),
+
+  importItems: (path: string, kind: 'menu' | 'goods', priceInclGst: boolean): Promise<ImportResult> => call('import_items', { path, kind, priceInclGst }),
+  importBills: (path: string, ratesInclGst: boolean): Promise<ImportResult> => call('import_bills', { path, ratesInclGst }),
+
+  backupInfo: (): Promise<BackupInfo> => call('backup_info'),
+  backupNow: (): Promise<string[]> => call('backup_now'),
+  setBackupDir: (path: string): Promise<string> => call('set_backup_dir', { path }),
+  restoreBackup: (path: string): Promise<string> => call('restore_backup', { path }),
+
+  waSendText: (to: string, text: string): Promise<string> => call('wa_send_text', { to, text }),
+  dayBook: (from: string, to: string): Promise<DayBook3> => call('day_book', { from, to }),
+}
+
+/** Opens the system file picker (desktop only). */
+export async function pickFile(opts: { directory?: boolean; filters?: { name: string; extensions: string[] }[]; title?: string }): Promise<string | null> {
+  if (!isDesktop) throw new Error('Available in the Setu desktop app')
+  const { open } = await import('@tauri-apps/plugin-dialog')
+  const r = await open({ multiple: false, directory: opts.directory ?? false, filters: opts.filters, title: opts.title })
+  return typeof r === 'string' ? r : null
+}

@@ -1,0 +1,760 @@
+//! Customers, reservations, cash book (other income and expenses) and staff with salary.
+
+use crate::db::{self, e, now_iso, phone10, today, uid, Res};
+use crate::horeca::{clean_phone, rupees};
+use chrono::{Datelike, NaiveDate};
+use rusqlite::{params, Connection, OptionalExtension};
+use serde::{Deserialize, Serialize};
+
+fn valid_day(d: &str) -> bool {
+    NaiveDate::parse_from_str(d, "%Y-%m-%d").is_ok()
+}
+
+fn like(s: &str) -> String {
+    format!("%{}%", s.trim().replace(['%', '_'], ""))
+}
+
+// ================================================================ customers
+
+#[derive(Serialize, Debug)]
+pub struct Customer {
+    pub id: i64,
+    pub phone: String,
+    pub name: String,
+    pub address: String,
+    pub gstin: String,
+    pub birthday: String,
+    pub anniversary: String,
+    pub notes: String,
+    pub visits: i64,
+    pub spent: i64,
+    pub last_visit: Option<String>,
+    pub due: i64,
+}
+
+const CUSTOMER_SQL: &str = "SELECT c.id, c.phone, c.name, c.address, c.gstin, c.birthday, c.anniversary, c.notes,
+        (SELECT COUNT(*) FROM bills b WHERE b.phone=c.phone AND b.deleted_at IS NULL),
+        (SELECT COALESCE(SUM(total),0) FROM bills b WHERE b.phone=c.phone AND b.deleted_at IS NULL),
+        (SELECT MAX(day) FROM bills b WHERE b.phone=c.phone AND b.deleted_at IS NULL),
+        COALESCE((SELECT amount FROM credit_balances cb WHERE cb.customer=c.name AND c.name != ''),0)
+     FROM customers c";
+
+fn customer_row(r: &rusqlite::Row) -> rusqlite::Result<Customer> {
+    Ok(Customer {
+        id: r.get(0)?,
+        phone: r.get(1)?,
+        name: r.get(2)?,
+        address: r.get(3)?,
+        gstin: r.get(4)?,
+        birthday: r.get(5)?,
+        anniversary: r.get(6)?,
+        notes: r.get(7)?,
+        visits: r.get(8)?,
+        spent: r.get(9)?,
+        last_visit: r.get(10)?,
+        due: r.get(11)?,
+    })
+}
+
+pub fn list_customers(conn: &Connection, search: &str, limit: i64, offset: i64) -> Res<Vec<Customer>> {
+    let mut st = conn
+        .prepare(&format!(
+            "{CUSTOMER_SQL} WHERE c.deleted_at IS NULL AND (c.name LIKE ?1 OR c.phone LIKE ?1) ORDER BY c.updated_at DESC LIMIT ?2 OFFSET ?3"
+        ))
+        .map_err(e)?;
+    let rows = st
+        .query_map(params![like(search), limit.clamp(1, 500), offset.max(0)], customer_row)
+        .map_err(e)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(e)?;
+    Ok(rows)
+}
+
+pub fn find_customer(conn: &Connection, phone: &str) -> Res<Option<Customer>> {
+    let p = phone10(phone);
+    if p.is_empty() {
+        return Ok(None);
+    }
+    conn.query_row(&format!("{CUSTOMER_SQL} WHERE c.phone=?1 AND c.deleted_at IS NULL"), params![p], customer_row).optional().map_err(e)
+}
+
+#[derive(Deserialize, Debug)]
+pub struct CustomerInput {
+    pub phone: String,
+    pub name: String,
+    #[serde(default)]
+    pub address: String,
+    #[serde(default)]
+    pub gstin: String,
+    #[serde(default)]
+    pub birthday: String,
+    #[serde(default)]
+    pub anniversary: String,
+    #[serde(default)]
+    pub notes: String,
+}
+
+pub fn save_customer(conn: &Connection, c: CustomerInput) -> Res<()> {
+    let phone = phone10(&c.phone);
+    if phone.is_empty() {
+        return Err("Enter a 10-digit mobile number".into());
+    }
+    let md = |v: &str| -> Res<String> {
+        let v = v.trim();
+        if v.is_empty() || NaiveDate::parse_from_str(&format!("2000-{v}"), "%Y-%m-%d").is_ok() {
+            Ok(v.to_string())
+        } else {
+            Err("Dates must be like 08-15 (month-day)".into())
+        }
+    };
+    let now = now_iso();
+    conn.execute(
+        "INSERT INTO customers(uid, phone, name, address, gstin, birthday, anniversary, notes, created_at, updated_at)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?9)
+         ON CONFLICT(phone) DO UPDATE SET name=excluded.name, address=excluded.address, gstin=excluded.gstin, birthday=excluded.birthday,
+              anniversary=excluded.anniversary, notes=excluded.notes, updated_at=excluded.updated_at, deleted_at=NULL",
+        params![uid(), phone, c.name.trim(), c.address.trim(), c.gstin.trim().to_uppercase(), md(&c.birthday)?, md(&c.anniversary)?, c.notes.trim(), now],
+    )
+    .map_err(e)?;
+    Ok(())
+}
+
+#[derive(Serialize, Debug)]
+pub struct CustomerBill {
+    pub no: String,
+    pub day: String,
+    pub total: i64,
+    pub mode: String,
+}
+
+pub fn customer_bills(conn: &Connection, phone: &str) -> Res<Vec<CustomerBill>> {
+    let mut st = conn
+        .prepare("SELECT no, day, total, CASE WHEN split=1 THEN 'Split' ELSE mode END FROM bills WHERE phone=?1 AND deleted_at IS NULL ORDER BY id DESC LIMIT 30")
+        .map_err(e)?;
+    let rows = st
+        .query_map(params![phone10(phone)], |r| Ok(CustomerBill { no: r.get(0)?, day: r.get(1)?, total: r.get(2)?, mode: r.get(3)? }))
+        .map_err(e)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(e)?;
+    Ok(rows)
+}
+
+/// Everyone who owes money (credit given on bills).
+pub fn list_dues(conn: &Connection) -> Res<Vec<(String, i64)>> {
+    let mut st = conn.prepare("SELECT customer, amount FROM credit_balances WHERE amount > 0 ORDER BY amount DESC").map_err(e)?;
+    let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map_err(e)?.collect::<Result<Vec<_>, _>>().map_err(e)?;
+    Ok(rows)
+}
+
+/// Customer pays back part or all of their due. Recorded in the cash book as "Due received".
+pub fn receive_due(conn: &mut Connection, customer: &str, amount: i64, mode: &str) -> Res<i64> {
+    let tx = conn.transaction().map_err(e)?;
+    let due: i64 = tx
+        .query_row("SELECT amount FROM credit_balances WHERE customer=?1", params![customer], |r| r.get(0))
+        .optional()
+        .map_err(e)?
+        .unwrap_or(0);
+    if amount <= 0 || amount > due {
+        return Err(format!("Amount must be between ₹1 and ₹{}", rupees(due)));
+    }
+    tx.execute("UPDATE credit_balances SET amount=amount-?1, updated_at=?2 WHERE customer=?3", params![amount, now_iso(), customer]).map_err(e)?;
+    add_cash_tx(&tx, &CashInput { kind: "income".into(), category: "Due received".into(), amount, mode: mode.into(), note: customer.into(), day: None }, "due")?;
+    tx.commit().map_err(e)?;
+    Ok(due - amount)
+}
+
+// ================================================================ reservations
+
+#[derive(Deserialize, Debug)]
+pub struct ResvInput {
+    pub id: Option<i64>,
+    pub kind: String, // table | room
+    pub guest: String,
+    #[serde(default)]
+    pub phone: String,
+    #[serde(default)]
+    pub party: i64,
+    pub table_id: Option<i64>,
+    pub room_id: Option<i64>,
+    pub start_at: String, // YYYY-MM-DDTHH:MM
+    #[serde(default)]
+    pub nights: i64,
+    #[serde(default)]
+    pub advance: i64,
+    #[serde(default)]
+    pub note: String,
+}
+
+#[derive(Serialize, Debug)]
+pub struct Reservation {
+    pub id: i64,
+    pub kind: String,
+    pub guest: String,
+    pub phone: String,
+    pub party: i64,
+    pub table_id: Option<i64>,
+    pub room_id: Option<i64>,
+    pub place: String,
+    pub start_at: String,
+    pub nights: i64,
+    pub advance: i64,
+    pub note: String,
+    pub status: String,
+}
+
+fn day_of(start: &str) -> Res<NaiveDate> {
+    NaiveDate::parse_from_str(start.get(..10).unwrap_or(""), "%Y-%m-%d").map_err(|_| "Choose a valid date and time".to_string())
+}
+
+pub fn save_reservation(conn: &Connection, r: ResvInput) -> Res<i64> {
+    let guest = r.guest.trim();
+    if guest.is_empty() {
+        return Err("Guest name is required".into());
+    }
+    if !["table", "room"].contains(&r.kind.as_str()) {
+        return Err("Choose table or room".into());
+    }
+    if r.start_at.len() != 16 || chrono::NaiveDateTime::parse_from_str(&r.start_at, "%Y-%m-%dT%H:%M").is_err() {
+        return Err("Choose a valid date and time".into());
+    }
+    if r.advance < 0 {
+        return Err("Advance cannot be negative".into());
+    }
+    let (table_id, room_id) = if r.kind == "room" { (None, r.room_id) } else { (r.table_id, None) };
+    if r.kind == "room" && room_id.is_none() {
+        return Err("Choose a room".into());
+    }
+    let nights = if r.kind == "room" { r.nights.clamp(1, 60) } else { 1 };
+    let phone = phone10(&r.phone);
+    // a room cannot be booked twice for the same night
+    if let Some(room) = room_id {
+        let start = day_of(&r.start_at)?;
+        let end = start + chrono::Duration::days(nights);
+        let mut st = conn
+            .prepare("SELECT id, start_at, nights FROM reservations WHERE room_id=?1 AND status='booked' AND id != ?2")
+            .map_err(e)?;
+        let others: Vec<(i64, String, i64)> = st
+            .query_map(params![room, r.id.unwrap_or(0)], |x| Ok((x.get(0)?, x.get(1)?, x.get(2)?)))
+            .map_err(e)?
+            .collect::<Result<_, _>>()
+            .map_err(e)?;
+        for (_, s, n) in others {
+            let os = day_of(&s)?;
+            let oe = os + chrono::Duration::days(n);
+            if start < oe && os < end {
+                return Err(format!("This room is already booked from {} for {} night(s)", os.format("%d %b"), n));
+            }
+        }
+    }
+    let now = now_iso();
+    let id = match r.id {
+        Some(id) => {
+            conn.execute(
+                "UPDATE reservations SET kind=?1, guest=?2, phone=?3, party=?4, table_id=?5, room_id=?6, start_at=?7, nights=?8, advance=?9, note=?10, updated_at=?11 WHERE id=?12",
+                params![r.kind, guest, phone, r.party.max(1), table_id, room_id, r.start_at, nights, r.advance, r.note.trim(), now, id],
+            )
+            .map_err(e)?;
+            id
+        }
+        None => {
+            conn.execute(
+                "INSERT INTO reservations(uid, kind, guest, phone, party, table_id, room_id, start_at, nights, advance, note, created_at, updated_at)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?12)",
+                params![uid(), r.kind, guest, phone, r.party.max(1), table_id, room_id, r.start_at, nights, r.advance, r.note.trim(), now],
+            )
+            .map_err(e)?;
+            let id = conn.last_insert_rowid();
+            if !phone.is_empty() {
+                db::upsert_customer(conn, &phone, guest)?;
+                let s = db::get_settings(conn)?;
+                let shop = s.get("shop_name").cloned().unwrap_or_default();
+                let when = chrono::NaiveDateTime::parse_from_str(&r.start_at, "%Y-%m-%dT%H:%M").map_err(e)?;
+                let mut text = format!("*Booking confirmed · {shop}*\n\nDear {guest},\n");
+                if r.kind == "room" {
+                    text.push_str(&format!("Room booked from {} for {nights} night(s).", when.format("%d %b %Y")));
+                } else {
+                    text.push_str(&format!("Table for {} on {} at {}.", r.party.max(1), when.format("%d %b %Y"), when.format("%I:%M %p")));
+                }
+                if r.advance > 0 {
+                    text.push_str(&format!("\nAdvance received: ₹{}", rupees(r.advance)));
+                }
+                text.push_str("\n\nWe look forward to welcoming you!");
+                db::wa_queue(conn, &clean_phone(&phone), &text, "booking")?;
+            }
+            id
+        }
+    };
+    Ok(id)
+}
+
+pub fn list_reservations(conn: &Connection, from: &str, to: &str) -> Res<Vec<Reservation>> {
+    if !valid_day(from) || !valid_day(to) {
+        return Err("Choose a valid date range".into());
+    }
+    let mut st = conn
+        .prepare(
+            "SELECT r.id, r.kind, r.guest, r.phone, r.party, r.table_id, r.room_id,
+                    COALESCE('Table ' || t.name, 'Room ' || m.no, 'Any table'), r.start_at, r.nights, r.advance, r.note, r.status
+             FROM reservations r LEFT JOIN hrc_tables t ON t.id=r.table_id LEFT JOIN hrc_rooms m ON m.id=r.room_id
+             WHERE substr(r.start_at,1,10) BETWEEN ?1 AND ?2 ORDER BY r.start_at",
+        )
+        .map_err(e)?;
+    let rows = st
+        .query_map(params![from, to], |r| {
+            Ok(Reservation {
+                id: r.get(0)?,
+                kind: r.get(1)?,
+                guest: r.get(2)?,
+                phone: r.get(3)?,
+                party: r.get(4)?,
+                table_id: r.get(5)?,
+                room_id: r.get(6)?,
+                place: r.get(7)?,
+                start_at: r.get(8)?,
+                nights: r.get(9)?,
+                advance: r.get(10)?,
+                note: r.get(11)?,
+                status: r.get(12)?,
+            })
+        })
+        .map_err(e)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(e)?;
+    Ok(rows)
+}
+
+pub fn set_reservation_status(conn: &Connection, id: i64, status: &str) -> Res<()> {
+    if !["booked", "arrived", "cancelled", "no_show"].contains(&status) {
+        return Err("Invalid status".into());
+    }
+    conn.execute("UPDATE reservations SET status=?1, updated_at=?2 WHERE id=?3", params![status, now_iso(), id]).map_err(e)?;
+    db::audit(conn, "reservation_status", &format!("{id} → {status}"))
+}
+
+// ================================================================ cash book
+
+#[derive(Deserialize, Debug)]
+pub struct CashInput {
+    pub kind: String, // income | expense
+    pub category: String,
+    pub amount: i64,
+    pub mode: String, // Cash | UPI | Card | Bank
+    #[serde(default)]
+    pub note: String,
+    pub day: Option<String>,
+}
+
+#[derive(Serialize, Debug)]
+pub struct CashEntry {
+    pub id: i64,
+    pub day: String,
+    pub kind: String,
+    pub category: String,
+    pub amount: i64,
+    pub mode: String,
+    pub note: String,
+    pub user: String,
+    pub created_at: String,
+    pub auto: bool, // made by salary / advance / due — delete from its own screen
+}
+
+fn add_cash_tx(conn: &Connection, c: &CashInput, reference: &str) -> Res<i64> {
+    if !["income", "expense"].contains(&c.kind.as_str()) {
+        return Err("Choose income or expense".into());
+    }
+    let category = c.category.trim();
+    if category.is_empty() || category.len() > 60 {
+        return Err("Choose a category".into());
+    }
+    if c.amount <= 0 || c.amount > 10_000_000_000 {
+        return Err("Enter an amount".into());
+    }
+    if !["Cash", "UPI", "Card", "Bank"].contains(&c.mode.as_str()) {
+        return Err("Invalid payment mode".into());
+    }
+    let day = c.day.clone().filter(|d| valid_day(d)).unwrap_or_else(today);
+    let now = now_iso();
+    conn.execute(
+        "INSERT INTO cashbook(uid, day, kind, category, amount, mode, note, ref, user, created_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+        params![uid(), day, c.kind, category, c.amount, c.mode, c.note.trim(), reference, db::current_user(), now],
+    )
+    .map_err(e)?;
+    Ok(conn.last_insert_rowid())
+}
+
+pub fn add_cash(conn: &Connection, c: CashInput) -> Res<i64> {
+    add_cash_tx(conn, &c, "")
+}
+
+pub fn list_cash(conn: &Connection, from: &str, to: &str) -> Res<Vec<CashEntry>> {
+    if !valid_day(from) || !valid_day(to) {
+        return Err("Choose a valid date range".into());
+    }
+    let mut st = conn
+        .prepare(
+            "SELECT id, day, kind, category, amount, mode, note, user, created_at, ref FROM cashbook
+             WHERE deleted_at IS NULL AND day BETWEEN ?1 AND ?2 ORDER BY day DESC, id DESC LIMIT 2000",
+        )
+        .map_err(e)?;
+    let rows = st
+        .query_map(params![from, to], |r| {
+            Ok(CashEntry {
+                id: r.get(0)?,
+                day: r.get(1)?,
+                kind: r.get(2)?,
+                category: r.get(3)?,
+                amount: r.get(4)?,
+                mode: r.get(5)?,
+                note: r.get(6)?,
+                user: r.get(7)?,
+                created_at: r.get(8)?,
+                auto: !r.get::<_, String>(9)?.is_empty(),
+            })
+        })
+        .map_err(e)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(e)?;
+    Ok(rows)
+}
+
+pub fn delete_cash(conn: &Connection, id: i64) -> Res<()> {
+    let reference: String = conn.query_row("SELECT ref FROM cashbook WHERE id=?1", params![id], |r| r.get(0)).map_err(|_| "Entry not found".to_string())?;
+    if !reference.is_empty() {
+        return Err("This entry was made automatically (salary, advance or due). Change it from its own screen.".into());
+    }
+    conn.execute("UPDATE cashbook SET deleted_at=?1 WHERE id=?2", params![now_iso(), id]).map_err(e)?;
+    db::audit(conn, "cashbook_deleted", &id.to_string())
+}
+
+// ================================================================ staff, attendance, salary
+
+#[derive(Serialize, Deserialize, Debug)]
+pub struct Employee {
+    pub id: Option<i64>,
+    pub name: String,
+    #[serde(default)]
+    pub phone: String,
+    #[serde(default)]
+    pub job: String,
+    pub pay_type: String, // monthly | daily
+    pub salary: i64,      // paise per month or per day
+    #[serde(default)]
+    pub joined: String,
+    #[serde(default = "yes")]
+    pub active: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+pub fn save_employee(conn: &Connection, x: Employee) -> Res<i64> {
+    let name = x.name.trim();
+    if name.is_empty() {
+        return Err("Name is required".into());
+    }
+    if !["monthly", "daily"].contains(&x.pay_type.as_str()) {
+        return Err("Choose monthly or daily pay".into());
+    }
+    if x.salary < 0 || x.salary > 1_000_000_000 {
+        return Err("Salary is out of range".into());
+    }
+    let joined = if x.joined.is_empty() || valid_day(&x.joined) { x.joined.clone() } else { return Err("Invalid joining date".into()) };
+    let now = now_iso();
+    match x.id {
+        Some(id) => {
+            conn.execute(
+                "UPDATE employees SET name=?1, phone=?2, job=?3, pay_type=?4, salary=?5, joined=?6, active=?7, updated_at=?8 WHERE id=?9",
+                params![name, phone10(&x.phone), x.job.trim(), x.pay_type, x.salary, joined, x.active as i64, now, id],
+            )
+            .map_err(e)?;
+            Ok(id)
+        }
+        None => {
+            conn.execute(
+                "INSERT INTO employees(uid, name, phone, job, pay_type, salary, joined, active, created_at, updated_at) VALUES (?1,?2,?3,?4,?5,?6,?7,1,?8,?8)",
+                params![uid(), name, phone10(&x.phone), x.job.trim(), x.pay_type, x.salary, joined, now],
+            )
+            .map_err(e)?;
+            Ok(conn.last_insert_rowid())
+        }
+    }
+}
+
+pub fn list_employees(conn: &Connection) -> Res<Vec<Employee>> {
+    let mut st = conn
+        .prepare("SELECT id, name, phone, job, pay_type, salary, joined, active FROM employees ORDER BY active DESC, name")
+        .map_err(e)?;
+    let rows = st
+        .query_map([], |r| {
+            Ok(Employee {
+                id: r.get(0)?,
+                name: r.get(1)?,
+                phone: r.get(2)?,
+                job: r.get(3)?,
+                pay_type: r.get(4)?,
+                salary: r.get(5)?,
+                joined: r.get(6)?,
+                active: r.get::<_, i64>(7)? == 1,
+            })
+        })
+        .map_err(e)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(e)?;
+    Ok(rows)
+}
+
+pub fn get_attendance(conn: &Connection, day: &str) -> Res<Vec<(i64, String)>> {
+    let mut st = conn.prepare("SELECT employee_id, status FROM attendance WHERE day=?1").map_err(e)?;
+    let rows = st.query_map(params![day], |r| Ok((r.get(0)?, r.get(1)?))).map_err(e)?.collect::<Result<Vec<_>, _>>().map_err(e)?;
+    Ok(rows)
+}
+
+/// Saves attendance for one day. Status "" removes the mark.
+pub fn mark_attendance(conn: &mut Connection, day: &str, marks: Vec<(i64, String)>) -> Res<()> {
+    if !valid_day(day) {
+        return Err("Invalid date".into());
+    }
+    let tx = conn.transaction().map_err(e)?;
+    for (emp, status) in marks {
+        if status.is_empty() {
+            tx.execute("DELETE FROM attendance WHERE employee_id=?1 AND day=?2", params![emp, day]).map_err(e)?;
+        } else if ["P", "A", "H", "L"].contains(&status.as_str()) {
+            tx.execute(
+                "INSERT INTO attendance(employee_id, day, status) VALUES (?1,?2,?3) ON CONFLICT(employee_id, day) DO UPDATE SET status=excluded.status",
+                params![emp, day, status],
+            )
+            .map_err(e)?;
+        } else {
+            return Err("Invalid attendance status".into());
+        }
+    }
+    tx.commit().map_err(e)
+}
+
+/// Salary advance — paid now, deducted from that month's salary. Also written to the cash book as an expense.
+pub fn add_advance(conn: &mut Connection, employee_id: i64, amount: i64, mode: &str, note: &str) -> Res<()> {
+    if amount <= 0 {
+        return Err("Enter an amount".into());
+    }
+    let tx = conn.transaction().map_err(e)?;
+    let name: String = tx.query_row("SELECT name FROM employees WHERE id=?1", params![employee_id], |r| r.get(0)).map_err(|_| "Employee not found".to_string())?;
+    let day = today();
+    tx.execute("INSERT INTO emp_advances(employee_id, day, amount, note, created_at) VALUES (?1,?2,?3,?4,?5)", params![employee_id, day, amount, note.trim(), now_iso()])
+        .map_err(e)?;
+    let id = tx.last_insert_rowid();
+    add_cash_tx(&tx, &CashInput { kind: "expense".into(), category: "Staff advance".into(), amount, mode: mode.into(), note: name, day: None }, &format!("advance:{id}"))?;
+    tx.commit().map_err(e)
+}
+
+#[derive(Serialize, Debug)]
+pub struct SalaryRow {
+    pub employee_id: i64,
+    pub name: String,
+    pub phone: String,
+    pub pay_type: String,
+    pub rate: i64,
+    pub days_in_month: i64,
+    pub present: i64,
+    pub absent: i64,
+    pub half: i64,
+    pub leave: i64,
+    pub unmarked: i64,
+    pub paid_days: f64,
+    pub gross: i64,
+    pub advance: i64,
+    pub paid: Option<(i64, String)>, // net, paid_at — when already paid
+}
+
+fn month_bounds(month: &str) -> Res<(NaiveDate, NaiveDate, i64)> {
+    let first = NaiveDate::parse_from_str(&format!("{month}-01"), "%Y-%m-%d").map_err(|_| "Choose a valid month".to_string())?;
+    let next = if first.month() == 12 { NaiveDate::from_ymd_opt(first.year() + 1, 1, 1) } else { NaiveDate::from_ymd_opt(first.year(), first.month() + 1, 1) }
+        .ok_or("Invalid month")?;
+    let last = next.pred_opt().ok_or("Invalid month")?;
+    Ok((first, last, (next - first).num_days()))
+}
+
+/// Salary for a month.
+/// Monthly pay: full salary minus absent days (half day = ½). Days not marked count as present.
+/// Daily pay: rate × (present + paid leave + ½ half days).
+pub fn salary_sheet(conn: &Connection, month: &str) -> Res<Vec<SalaryRow>> {
+    let (first, last, dim) = month_bounds(month)?;
+    let (f, l) = (first.format("%Y-%m-%d").to_string(), last.format("%Y-%m-%d").to_string());
+    let mut out = vec![];
+    for emp in list_employees(conn)? {
+        let id = emp.id.unwrap_or(0);
+        let paid: Option<(i64, String)> = conn
+            .query_row("SELECT net, paid_at FROM salaries WHERE employee_id=?1 AND month=?2", params![id, month], |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional()
+            .map_err(e)?;
+        if !emp.active && paid.is_none() {
+            continue;
+        }
+        let count = |s: &str| -> Res<i64> {
+            conn.query_row("SELECT COUNT(*) FROM attendance WHERE employee_id=?1 AND status=?2 AND day BETWEEN ?3 AND ?4", params![id, s, f, l], |r| r.get(0)).map_err(e)
+        };
+        let (p, a, h, lv) = (count("P")?, count("A")?, count("H")?, count("L")?);
+        let unmarked = (dim - p - a - h - lv).max(0);
+        let (first, last) = (first, last);
+        // joined during this month: days before joining are not paid
+        let before_join = NaiveDate::parse_from_str(&emp.joined, "%Y-%m-%d")
+            .ok()
+            .filter(|j| *j > first && *j <= last)
+            .map(|j| (j - first).num_days())
+            .unwrap_or(0);
+        let (paid_days, gross) = if emp.pay_type == "monthly" {
+            let pd = (dim - before_join) as f64 - a as f64 - 0.5 * h as f64;
+            (pd, (emp.salary as f64 * pd / dim as f64).round() as i64)
+        } else {
+            let pd = p as f64 + lv as f64 + 0.5 * h as f64;
+            (pd, (emp.salary as f64 * pd).round() as i64)
+        };
+        let advance: i64 = conn
+            .query_row("SELECT COALESCE(SUM(amount),0) FROM emp_advances WHERE employee_id=?1 AND day BETWEEN ?2 AND ?3", params![id, f, l], |r| r.get(0))
+            .map_err(e)?;
+        out.push(SalaryRow {
+            employee_id: id,
+            name: emp.name,
+            phone: emp.phone,
+            pay_type: emp.pay_type,
+            rate: emp.salary,
+            days_in_month: dim,
+            present: p,
+            absent: a,
+            half: h,
+            leave: lv,
+            unmarked,
+            paid_days,
+            gross,
+            advance,
+            paid,
+        });
+    }
+    Ok(out)
+}
+
+/// Pays one month's salary: saved in salaries, written to the cash book, slip queued on WhatsApp.
+pub fn pay_salary(conn: &mut Connection, employee_id: i64, month: &str, bonus: i64, deduction: i64, mode: &str) -> Res<i64> {
+    if bonus < 0 || deduction < 0 {
+        return Err("Bonus and deduction cannot be negative".into());
+    }
+    let row = salary_sheet(conn, month)?.into_iter().find(|r| r.employee_id == employee_id).ok_or("Employee not found")?;
+    if row.paid.is_some() {
+        return Err(format!("{}'s salary for {month} is already paid", row.name));
+    }
+    let net = (row.gross + bonus - deduction - row.advance).max(0);
+    let tx = conn.transaction().map_err(e)?;
+    let now = now_iso();
+    tx.execute(
+        "INSERT INTO salaries(employee_id, month, paid_days, gross, bonus, deduction, advance, net, mode, paid_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+        params![employee_id, month, row.paid_days, row.gross, bonus, deduction, row.advance, net, mode, now],
+    )
+    .map_err(e)?;
+    if net > 0 {
+        add_cash_tx(&tx, &CashInput { kind: "expense".into(), category: "Salary".into(), amount: net, mode: mode.into(), note: format!("{} · {month}", row.name), day: None }, &format!("salary:{employee_id}:{month}"))?;
+    }
+    if !row.phone.is_empty() {
+        let shop = db::get_settings(&tx)?.get("shop_name").cloned().unwrap_or_default();
+        let mut t = format!("*Salary slip · {shop}*\n{} · {month}\n\n", row.name);
+        t.push_str(&format!("Paid days: {} of {}\n", row.paid_days, row.days_in_month));
+        t.push_str(&format!("Earned: ₹{}\n", rupees(row.gross)));
+        if bonus > 0 {
+            t.push_str(&format!("Bonus: ₹{}\n", rupees(bonus)));
+        }
+        if row.advance > 0 {
+            t.push_str(&format!("Advance: −₹{}\n", rupees(row.advance)));
+        }
+        if deduction > 0 {
+            t.push_str(&format!("Other deduction: −₹{}\n", rupees(deduction)));
+        }
+        t.push_str(&format!("*Net paid: ₹{}* ({mode})", rupees(net)));
+        db::wa_queue(&tx, &clean_phone(&row.phone), &t, "salary")?;
+    }
+    tx.commit().map_err(e)?;
+    Ok(net)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn conn() -> Connection {
+        let c = Connection::open_in_memory().unwrap();
+        db::migrate_for_tests(&c);
+        c
+    }
+
+    #[test]
+    fn salary_monthly_and_daily() {
+        let mut c = conn();
+        let a = save_employee(&c, Employee { id: None, name: "Ravi".into(), phone: "9000000011".into(), job: "Cook".into(), pay_type: "monthly".into(), salary: 3_000_000, joined: "".into(), active: true }).unwrap();
+        let b = save_employee(&c, Employee { id: None, name: "Mohan".into(), phone: "".into(), job: "Helper".into(), pay_type: "daily".into(), salary: 50_000, joined: "".into(), active: true }).unwrap();
+        mark_attendance(&mut c, "2026-11-02", vec![(a, "A".into()), (b, "P".into())]).unwrap();
+        mark_attendance(&mut c, "2026-11-03", vec![(a, "H".into()), (b, "H".into())]).unwrap();
+        c.execute("INSERT INTO emp_advances(employee_id, day, amount, created_at) VALUES (?1,'2026-11-10',200000,'x')", params![a]).unwrap();
+        let s = salary_sheet(&c, "2026-11").unwrap();
+        let ra = s.iter().find(|r| r.employee_id == a).unwrap();
+        assert_eq!(ra.days_in_month, 30);
+        assert_eq!(ra.paid_days, 28.5);
+        assert_eq!(ra.gross, 2_850_000); // 30,000 × 28.5 / 30
+        assert_eq!(ra.advance, 200_000);
+        let rb = s.iter().find(|r| r.employee_id == b).unwrap();
+        assert_eq!(rb.gross, 75_000); // 500 × 1.5
+        let net = pay_salary(&mut c, a, "2026-11", 100_000, 0, "Cash").unwrap();
+        assert_eq!(net, 2_750_000);
+        assert!(pay_salary(&mut c, a, "2026-11", 0, 0, "Cash").is_err());
+        // joined on the 16th: paid for 15 of 30 days
+        let j = save_employee(&c, Employee { id: None, name: "New".into(), phone: "".into(), job: "".into(), pay_type: "monthly".into(), salary: 3_000_000, joined: "2026-11-16".into(), active: true }).unwrap();
+        let rj = salary_sheet(&c, "2026-11").unwrap().into_iter().find(|r| r.employee_id == j).unwrap();
+        assert_eq!((rj.paid_days, rj.gross), (15.0, 1_500_000));
+        let exp: i64 = c.query_row("SELECT SUM(amount) FROM cashbook WHERE kind='expense'", [], |r| r.get(0)).unwrap();
+        assert_eq!(exp, 2_750_000);
+    }
+
+    #[test]
+    fn room_double_booking_blocked() {
+        let mut c = conn();
+        crate::horeca::seed(&mut c, true).unwrap();
+        let room: i64 = c.query_row("SELECT id FROM hrc_rooms WHERE no='101'", [], |r| r.get(0)).unwrap();
+        let mk = |start: &str, nights: i64| ResvInput { id: None, kind: "room".into(), guest: "A".into(), phone: "".into(), party: 2, table_id: None, room_id: Some(room), start_at: start.into(), nights, advance: 0, note: "".into() };
+        save_reservation(&c, mk("2026-12-20T12:00", 3)).unwrap();
+        assert!(save_reservation(&c, mk("2026-12-22T12:00", 1)).is_err());
+        save_reservation(&c, mk("2026-12-23T12:00", 2)).unwrap();
+    }
+
+    #[test]
+    fn due_receive_and_customer() {
+        let mut c = conn();
+        db::seed_items(&mut c).unwrap();
+        let id: i64 = c.query_row("SELECT id FROM items WHERE code='R101'", [], |r| r.get(0)).unwrap();
+        // ₹567 bill: ₹300 cash + ₹267 due
+        let b = db::save_bill(
+            &mut c,
+            db::NewBill {
+                customer: "Asha".into(),
+                phone: Some("+91 90000 00001".into()),
+                mode: "Cash".into(),
+                discount: 0,
+                lines: vec![db::NewLine { item_id: id, qty: 1 }],
+                split: vec![db::Pay { mode: "Cash".into(), amount: 30000 }, db::Pay { mode: "Credit".into(), amount: 26700 }],
+            },
+        )
+        .unwrap();
+        assert_eq!(b.mode, "Split");
+        let cu = find_customer(&c, "9000000001").unwrap().unwrap();
+        assert_eq!((cu.name.as_str(), cu.visits, cu.spent, cu.due), ("Asha", 1, 56700, 26700));
+        assert_eq!(receive_due(&mut c, "Asha", 20000, "UPI").unwrap(), 6700);
+        assert!(receive_due(&mut c, "Asha", 9999999, "UPI").is_err());
+        let d = crate::reports::day_book(&c, &today(), &today()).unwrap();
+        assert_eq!(d.by_mode.iter().find(|m| m.0 == "Cash").unwrap().2, 30000);
+        assert_eq!(d.by_mode.iter().find(|m| m.0 == "Credit").unwrap().2, 26700);
+        assert_eq!(d.income, 20000);
+        assert_eq!(d.cash_in_hand, 30000);
+        // split total must match
+        let bad = db::save_bill(
+            &mut c,
+            db::NewBill { customer: "".into(), phone: None, mode: "Cash".into(), discount: 0, lines: vec![db::NewLine { item_id: id, qty: 1 }], split: vec![db::Pay { mode: "Cash".into(), amount: 99_999_999 }, db::Pay { mode: "UPI".into(), amount: 0 }] },
+        );
+        assert!(bad.is_err());
+    }
+}

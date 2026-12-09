@@ -1,14 +1,17 @@
-import { Cloud, CloudOff, LogOut, Moon, RefreshCw, Search, Sun } from 'lucide-react'
+import { ChevronDown, Cloud, CloudOff, LogOut, Moon, RefreshCw, Search, Sun } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
 import { cn } from '../lib/utils'
 import { Kbd } from './ui'
 
-export type Page = 'dashboard' | 'billing' | 'tables' | 'rooms' | 'bills' | 'menu' | 'reports' | 'settings'
+export type Page = 'dashboard' | 'billing' | 'tables' | 'rooms' | 'bills' | 'menu' | 'reports' | 'settings' | 'bookings' | 'customers' | 'accounts' | 'staff'
+export type Tab = { id: Page; label: string; badge?: number }
 
 type Props = {
   shopName: string
   userName: string
   role: string
-  tabs: { id: Page; label: string; badge?: number }[]
+  tabs: Tab[]
+  more: Tab[]
   page: Page
   onNavigate: (p: Page) => void
   online: boolean
@@ -21,10 +24,10 @@ type Props = {
   onLogout: () => void
 }
 
-export function TopNav({ shopName, userName, role, tabs, page, onNavigate, online, syncing, pending, onToggleOnline, dark, onToggleDark, onSearch, onLogout }: Props) {
+export function TopNav({ shopName, userName, role, tabs, more, page, onNavigate, online, syncing, pending, onToggleOnline, dark, onToggleDark, onSearch, onLogout }: Props) {
   return (
     <header className="sticky top-0 z-30 border-b bg-glass backdrop-blur-xl backdrop-saturate-150">
-      <div className="mx-auto flex max-w-[1400px] flex-wrap items-center gap-x-6 gap-y-3 px-6 py-3">
+      <div className="mx-auto flex max-w-[1400px] flex-wrap items-center gap-x-4 gap-y-3 px-6 py-3">
         <div className="flex items-center gap-2.5">
           <div className="flex size-9 items-center justify-center rounded-[11px] bg-gradient-to-br from-[#0a84ff] to-[#5e5ce6] text-[17px] font-extrabold text-white shadow-[0_6px_14px_-6px_#0a84ff]">S</div>
           <div className="flex flex-col leading-tight">
@@ -39,7 +42,7 @@ export function TopNav({ shopName, userName, role, tabs, page, onNavigate, onlin
               key={t.id}
               onClick={() => onNavigate(t.id)}
               className={cn(
-                'relative flex h-8 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full px-4 text-[13px] font-semibold transition-all duration-200',
+                'relative flex h-8 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 text-[13px] font-semibold transition-all duration-200',
                 t.id === page ? 'bg-card text-foreground shadow-[0_1px_3px_rgba(0,0,0,.12)]' : 'text-muted-foreground hover:text-foreground',
               )}
             >
@@ -47,11 +50,12 @@ export function TopNav({ shopName, userName, role, tabs, page, onNavigate, onlin
               {!!t.badge && <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-[var(--c-pink)] px-1.5 text-[11px] font-bold text-white">{t.badge}</span>}
             </button>
           ))}
+          {more.length > 0 && <More items={more} page={page} onNavigate={onNavigate} />}
         </nav>
 
         <div className="ml-auto flex items-center gap-2">
-          <button onClick={onSearch} className="flex h-9 cursor-pointer items-center gap-2 rounded-full bg-muted px-3.5 text-[13px] text-muted-foreground hover:text-foreground">
-            <Search className="size-4" aria-hidden /> <span className="hidden sm:inline">Search</span> <Kbd className="hidden whitespace-nowrap bg-card sm:inline">Ctrl K</Kbd>
+          <button onClick={onSearch} aria-label="Search and new bill (Ctrl K)" title="Search · Ctrl K" className="flex h-9 cursor-pointer items-center gap-2 rounded-full bg-muted px-3.5 text-[13px] text-muted-foreground hover:text-foreground">
+            <Search className="size-4" aria-hidden /> <Kbd className="hidden whitespace-nowrap bg-card 2xl:inline">Ctrl K</Kbd>
           </button>
           <button
             onClick={onToggleOnline}
@@ -62,7 +66,7 @@ export function TopNav({ shopName, userName, role, tabs, page, onNavigate, onlin
             )}
           >
             {syncing ? <RefreshCw className="size-4 animate-spin" aria-hidden /> : online ? <Cloud className="size-4" aria-hidden /> : <CloudOff className="size-4" aria-hidden />}
-            {syncing ? 'Syncing…' : online ? 'Synced' : `Offline · ${pending} pending`}
+            {syncing ? 'Syncing…' : online ? 'Synced' : `Offline · ${pending}`}
           </button>
           <button onClick={onToggleDark} aria-label={dark ? 'Light mode' : 'Dark mode'} className="flex size-9 cursor-pointer items-center justify-center rounded-full bg-muted text-muted-foreground hover:text-foreground">
             {dark ? <Sun className="size-4" /> : <Moon className="size-4" />}
@@ -79,5 +83,35 @@ export function TopNav({ shopName, userName, role, tabs, page, onNavigate, onlin
         </div>
       </div>
     </header>
+  )
+}
+
+function More({ items, page, onNavigate }: { items: Tab[]; page: Page; onNavigate: (p: Page) => void }) {
+  const [open, setOpen] = useState(false)
+  const ref = useRef<HTMLDivElement>(null)
+  const cur = items.find((i) => i.id === page)
+  useEffect(() => {
+    if (!open) return
+    const close = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false) }
+    window.addEventListener('mousedown', close)
+    return () => window.removeEventListener('mousedown', close)
+  }, [open])
+  return (
+    <div ref={ref} className="relative shrink-0">
+      <button
+        onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
+        className={cn('flex h-8 cursor-pointer items-center gap-1 whitespace-nowrap rounded-full px-3.5 text-[13px] font-semibold transition-all', cur ? 'bg-card text-foreground shadow-[0_1px_3px_rgba(0,0,0,.12)]' : 'text-muted-foreground hover:text-foreground')}
+      >
+        {cur ? cur.label : 'More'} <ChevronDown className="size-3.5" aria-hidden />
+      </button>
+      {open && (
+        <div className="fixed z-50 mt-2 flex min-w-[180px] flex-col rounded-2xl bg-card p-1.5 shadow-[0_12px_40px_-8px_rgba(0,0,0,.3)]">
+          {items.map((i) => (
+            <button key={i.id} onClick={() => { onNavigate(i.id); setOpen(false) }} className={cn('cursor-pointer rounded-xl px-3 py-2 text-left text-sm font-semibold hover:bg-muted', i.id === page && 'text-primary')}>{i.label}</button>
+          ))}
+        </div>
+      )}
+    </div>
   )
 }

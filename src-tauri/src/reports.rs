@@ -59,7 +59,7 @@ fn line_dim(dim: &str) -> Option<&'static str> {
         "veg" => "CASE WHEN i.kind='menu' AND i.veg=0 THEN 'Non-veg' WHEN i.kind='menu' THEN 'Veg' ELSE 'Goods' END",
         "day" => "b.day",
         "month" => "substr(b.day,1,7)",
-        "mode" => "b.mode",
+        "mode" => "CASE WHEN b.split=1 THEN 'Split' ELSE b.mode END",
         "source" => "b.source",
         _ => return None,
     })
@@ -77,7 +77,8 @@ pub fn run(conn: &Connection, q: &ReportQuery) -> Res<Vec<ReportRow>> {
     let mut filt = String::new();
     if let Some(m) = q.mode.as_deref().filter(|m| ["Cash", "UPI", "Card", "Credit"].contains(m)) {
         args.push(m.into());
-        filt.push_str(&format!(" AND b.mode=?{}", args.len()));
+        let n = args.len();
+        filt.push_str(&format!(" AND (b.mode=?{n} OR (b.split=1 AND EXISTS(SELECT 1 FROM bill_payments p WHERE p.bill_id=b.id AND p.mode=?{n})))"));
     }
     if let Some(s) = q.source.as_deref().filter(|s| ["counter", "table", "room"].contains(s)) {
         args.push(s.into());
@@ -85,6 +86,16 @@ pub fn run(conn: &Connection, q: &ReportQuery) -> Res<Vec<ReportRow>> {
     }
     let order = if is_time_dim(&q.dim) { "k" } else { "sales DESC" };
     let sql = match q.level.as_str() {
+        // payment mode: split bills count once in each mode they were paid with
+        "bill" if q.dim == "mode" => format!(
+            "SELECT k, COUNT(DISTINCT bid), 0, SUM(amt) AS sales, CAST(SUM(amt)/COUNT(*) AS INTEGER), SUM(d), SUM(g) FROM (
+                SELECT b.id AS bid, b.mode AS k, b.total AS amt, b.discount AS d, b.gst AS g FROM bills b
+                  WHERE b.deleted_at IS NULL AND b.split=0 AND b.day BETWEEN ?1 AND ?2{filt}
+                UNION ALL
+                SELECT b.id, p.mode, p.amount, 0, 0 FROM bill_payments p JOIN bills b ON b.id=p.bill_id
+                  WHERE b.deleted_at IS NULL AND b.split=1 AND b.day BETWEEN ?1 AND ?2{filt}
+             ) GROUP BY k ORDER BY sales DESC"
+        ),
         "bill" => {
             let d = bill_dim(&q.dim).ok_or("Unknown report")?;
             format!(
@@ -145,6 +156,13 @@ pub struct DayBook {
     pub check_outs: i64,
     pub open_tables: i64,
     pub credit_outstanding: i64,
+    pub income: i64,
+    pub expense: i64,
+    pub income_by: Vec<(String, i64, i64)>,
+    pub expense_by: Vec<(String, i64, i64)>,
+    pub cash_in_hand: i64,
+    pub net: i64, // money received: sales − credit given + other income − expenses
+    pub reservations: i64,
 }
 
 pub fn day_book(conn: &Connection, from: &str, to: &str) -> Res<DayBook> {
@@ -165,7 +183,24 @@ pub fn day_book(conn: &Connection, from: &str, to: &str) -> Res<DayBook> {
         let v = st.query_map(p, |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map_err(e)?.collect::<Result<Vec<_>, _>>().map_err(e)?;
         Ok(v)
     };
-    d.by_mode = three(&format!("SELECT mode, COUNT(*), SUM(total) FROM bills WHERE {w} GROUP BY mode ORDER BY 3 DESC"))?;
+    d.by_mode = three(&format!(
+        "SELECT k, COUNT(DISTINCT bid), SUM(amt) FROM (
+            SELECT id AS bid, mode AS k, total AS amt FROM bills WHERE {w} AND split=0
+            UNION ALL
+            SELECT b.id, p.mode, p.amount FROM bill_payments p JOIN bills b ON b.id=p.bill_id WHERE b.deleted_at IS NULL AND b.split=1 AND b.day BETWEEN ?1 AND ?2
+         ) GROUP BY k ORDER BY 3 DESC"
+    ))?;
+    let cb = "deleted_at IS NULL AND day BETWEEN ?1 AND ?2";
+    d.income = one(&format!("SELECT SUM(amount) FROM cashbook WHERE {cb} AND kind='income'"))?;
+    d.expense = one(&format!("SELECT SUM(amount) FROM cashbook WHERE {cb} AND kind='expense'"))?;
+    d.income_by = three(&format!("SELECT category, COUNT(*), SUM(amount) FROM cashbook WHERE {cb} AND kind='income' GROUP BY category ORDER BY 3 DESC"))?;
+    d.expense_by = three(&format!("SELECT category, COUNT(*), SUM(amount) FROM cashbook WHERE {cb} AND kind='expense' GROUP BY category ORDER BY 3 DESC"))?;
+    let cash_sales = d.by_mode.iter().find(|m| m.0 == "Cash").map(|m| m.2).unwrap_or(0);
+    let cash_in = one(&format!("SELECT SUM(amount) FROM cashbook WHERE {cb} AND kind='income' AND mode='Cash'"))?;
+    let cash_out = one(&format!("SELECT SUM(amount) FROM cashbook WHERE {cb} AND kind='expense' AND mode='Cash'"))?;
+    d.cash_in_hand = cash_sales + cash_in - cash_out;
+    d.net = d.sales + d.income - d.expense - d.by_mode.iter().find(|m| m.0 == "Credit").map(|m| m.2).unwrap_or(0);
+    d.reservations = one("SELECT COUNT(*) FROM reservations WHERE substr(start_at,1,10) BETWEEN ?1 AND ?2 AND status IN ('booked','arrived')")?;
     d.by_source = three(&format!("SELECT source, COUNT(*), SUM(total) FROM bills WHERE {w} GROUP BY source ORDER BY 3 DESC"))?;
     d.top_items = three(
         "SELECT l.name, SUM(l.qty), SUM(l.amount) FROM bill_lines l JOIN bills b ON b.id=l.bill_id
@@ -200,9 +235,21 @@ pub fn day_book_text(conn: &Connection, d: &DayBook) -> Res<String> {
     if !d.by_mode.is_empty() {
         t.push_str("\n*Payments*\n");
         for (m, n, a) in &d.by_mode {
-            t.push_str(&format!("{m}: ₹{} ({n})\n", rupees(*a)));
+            t.push_str(&format!("{}: ₹{} ({n})\n", if m == "Credit" { "Due" } else { m.as_str() }, rupees(*a)));
         }
     }
+    if d.income > 0 || d.expense > 0 {
+        t.push_str(&format!("\n*Other income ₹{}*\n", rupees(d.income)));
+        for (c, _, a) in &d.income_by {
+            t.push_str(&format!("{c}: ₹{}\n", rupees(*a)));
+        }
+        t.push_str(&format!("*Expenses ₹{}*\n", rupees(d.expense)));
+        for (c, _, a) in &d.expense_by {
+            t.push_str(&format!("{c}: ₹{}\n", rupees(*a)));
+        }
+    }
+    let signed = |v: i64| if v < 0 { format!("−₹{}", rupees(-v)) } else { format!("₹{}", rupees(v)) };
+    t.push_str(&format!("\n*Cash in hand {}*\nNet received {}\n", signed(d.cash_in_hand), signed(d.net)));
     if !d.by_source.is_empty() {
         t.push_str("\n*Where*\n");
         for (m, n, a) in &d.by_source {
@@ -217,7 +264,7 @@ pub fn day_book_text(conn: &Connection, d: &DayBook) -> Res<String> {
         }
     }
     t.push_str(&format!(
-        "\nKOTs {} · QR orders {} accepted, {} rejected\nCancelled: {} items, {} orders\nCheck-ins {} · Check-outs {}\nOpen tables now {}\nCredit outstanding ₹{}",
+        "\nKOTs {} · QR orders {} accepted, {} rejected\nCancelled: {} items, {} orders\nCheck-ins {} · Check-outs {}\nOpen tables now {}\nDue outstanding ₹{}",
         d.kots, d.qr_accepted, d.qr_rejected, d.cancelled_items, d.cancelled_orders, d.check_ins, d.check_outs, d.open_tables, rupees(d.credit_outstanding)
     ));
     Ok(t)
@@ -256,7 +303,9 @@ pub fn bill_register(conn: &Connection, from: &str, to: &str, search: &str, limi
     let like = format!("%{}%", search.trim().replace(['%', '_'], ""));
     let mut st = conn
         .prepare(
-            "SELECT no, created_at, customer, phone, mode, source, user, discount, gst, total FROM bills
+            "SELECT no, created_at, customer, phone,
+                    CASE WHEN split=1 THEN (SELECT group_concat(p.mode || ' ' || printf('%.2f', p.amount/100.0), ' + ') FROM bill_payments p WHERE p.bill_id=bills.id) ELSE mode END,
+                    source, user, discount, gst, total FROM bills
              WHERE deleted_at IS NULL AND day BETWEEN ?1 AND ?2 AND (no LIKE ?3 OR customer LIKE ?3 OR phone LIKE ?3)
              ORDER BY id DESC LIMIT ?4 OFFSET ?5",
         )
@@ -295,7 +344,7 @@ mod tests {
         crate::auth::create_user(&c, "9876543210", "Owner", "owner", "1234").unwrap();
         let tea: i64 = c.query_row("SELECT id FROM items WHERE code='C01'", [], |r| r.get(0)).unwrap();
         for mode in ["Cash", "UPI", "UPI"] {
-            db::save_bill(&mut c, db::NewBill { customer: "".into(), phone: None, mode: mode.into(), discount: 0, lines: vec![db::NewLine { item_id: tea, qty: 5 }] }).unwrap();
+            db::save_bill(&mut c, db::NewBill { customer: "".into(), phone: None, mode: mode.into(), discount: 0, lines: vec![db::NewLine { item_id: tea, qty: 5 }], split: vec![] }).unwrap();
         }
         let today = db::today();
         let r = run(&c, &ReportQuery { level: "bill".into(), dim: "mode".into(), from: today.clone(), to: today.clone(), mode: None, source: None }).unwrap();

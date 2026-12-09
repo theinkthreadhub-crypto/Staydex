@@ -1,26 +1,68 @@
 import QRCode from 'qrcode'
-import { MessageCircle, Plus, Printer, RefreshCw, Trash2, Wifi } from 'lucide-react'
+import { Building2, FileSpreadsheet, HardDrive, MessageCircle, Plus, Printer, QrCode, RefreshCw, Trash2, Users as UsersIcon, Wifi } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import { Badge, Button, Card, Input, Segmented } from '../components/ui'
 import { v2, type Edition, type Role, type Settings as S, type TableView, type User, type WaMsg, type WaStatus } from '../lib/api'
 import { cn } from '../lib/utils'
 import { Field } from './Setup'
+import { Backup, Import, Printing, Toggle } from './SettingsMore'
 
-const SECTIONS = ['WhatsApp', 'QR ordering', 'Users', 'Business'] as const
+const SECTIONS = [
+  { id: 'Printing', icon: Printer, color: 'var(--c-indigo)' },
+  { id: 'WhatsApp', icon: MessageCircle, color: '#25D366' },
+  { id: 'Backup', icon: HardDrive, color: 'var(--c-green)' },
+  { id: 'Bulk upload', icon: FileSpreadsheet, color: 'var(--c-teal)' },
+  { id: 'QR ordering', icon: QrCode, color: 'var(--c-blue)' },
+  { id: 'Users', icon: UsersIcon, color: 'var(--c-orange)' },
+  { id: 'Business', icon: Building2, color: 'var(--c-pink)' },
+] as const
+type Section = (typeof SECTIONS)[number]['id']
 
-export function Settings({ settings, edition, role, notify, onSaved }: { settings: S; edition: Edition; role: string; notify: (m: string) => void; onSaved: () => void }) {
-  const sections = SECTIONS.filter((s) => s !== 'QR ordering' || edition !== 'retail')
-  const [sec, setSec] = useState<(typeof SECTIONS)[number]>('WhatsApp')
+export function Settings({ settings, edition, role, notify, onSaved, onChanged }: { settings: S; edition: Edition; role: string; notify: (m: string) => void; onSaved: () => void; onChanged: () => void }) {
+  const sections = SECTIONS.filter((s) => s.id !== 'QR ordering' || edition !== 'retail')
+  const [sec, setSec] = useState<Section>('Printing')
   return (
     <div className="flex flex-col gap-5">
       <header className="animate-pop flex flex-wrap items-end gap-4">
         <h1 className="text-[34px] leading-tight font-extrabold tracking-[-0.035em]">Settings</h1>
-        <Segmented options={sections} value={sec} onChange={setSec} className="ml-auto min-w-[420px]" />
       </header>
-      {sec === 'WhatsApp' && <WhatsApp settings={settings} role={role} notify={notify} onSaved={onSaved} />}
-      {sec === 'QR ordering' && <QrOrdering notify={notify} />}
-      {sec === 'Users' && <Users role={role} notify={notify} />}
-      {sec === 'Business' && <Business settings={settings} role={role} notify={notify} onSaved={onSaved} />}
+      <div className="flex flex-wrap items-start gap-5">
+        <nav aria-label="Settings sections" className="flex w-full flex-row gap-1 overflow-x-auto rounded-3xl bg-card p-2 shadow-soft lg:w-[220px] lg:flex-col">
+          {sections.map((x) => (
+            <button key={x.id} onClick={() => setSec(x.id)} className={cn('flex shrink-0 cursor-pointer items-center gap-3 rounded-2xl px-3 py-2.5 text-left text-sm font-semibold transition-colors', sec === x.id ? 'bg-muted text-foreground' : 'text-muted-foreground hover:text-foreground')}>
+              <span className="flex size-7 items-center justify-center rounded-lg text-white" style={{ background: x.color }}><x.icon className="size-4" aria-hidden /></span>
+              {x.id}
+            </button>
+          ))}
+        </nav>
+        <div className="min-w-0 flex-1">
+          {sec === 'Printing' && <Printing settings={settings} role={role} notify={notify} onSaved={onSaved} />}
+          {sec === 'WhatsApp' && <WhatsApp settings={settings} role={role} notify={notify} onSaved={onSaved} />}
+          {sec === 'Backup' && <Backup role={role} notify={notify} />}
+          {sec === 'Bulk upload' && <Import edition={edition} role={role} notify={notify} onChanged={onChanged} />}
+          {sec === 'QR ordering' && <QrOrdering notify={notify} />}
+          {sec === 'Users' && <Users role={role} notify={notify} />}
+          {sec === 'Business' && <Business settings={settings} role={role} notify={notify} onSaved={onSaved} />}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function AutoDayBook({ settings, role, notify, onSaved }: { settings: S; role: string; notify: (m: string) => void; onSaved: () => void }) {
+  const [on, setOn] = useState(settings.wa_daybook_auto === '1')
+  const [time, setTime] = useState(settings.wa_daybook_time || '22:00')
+  const save = async (o: boolean, t: string) => {
+    await v2.saveSettingsAny({ wa_daybook_auto: o ? '1' : '0', wa_daybook_time: t })
+    notify(o ? `Day Book will go to the owner's WhatsApp every day at ${t}` : 'Automatic Day Book switched off')
+    onSaved()
+  }
+  return (
+    <div className="flex flex-col gap-2 border-t pt-4">
+      <Toggle checked={on} onChange={(v) => { if (role === 'cashier') return; setOn(v); save(v, time) }} label="Send Day Book to owner every day" hint="Sales, payments, expenses and cash in hand, on the owner's login mobile" />
+      {on && (
+        <label className="flex items-center gap-2 pl-[52px] text-sm font-semibold">At <input type="time" value={time} onChange={(e) => setTime(e.target.value)} onBlur={() => save(true, time)} className="rounded-lg bg-muted px-2 py-1" /></label>
+      )}
     </div>
   )
 }
@@ -93,6 +135,7 @@ function WhatsApp({ settings, role, notify, onSaved }: { settings: S; role: stri
           <Field label="Kitchen WhatsApp number (KOTs go here)"><Input value={kitchen} inputMode="numeric" placeholder="10-digit mobile" onChange={(e) => setKitchen(e.target.value.replace(/\D/g, '').slice(0, 10))} /></Field>
           <Button variant="secondary" onClick={saveKitchen}>Save kitchen number</Button>
         </div>
+        <AutoDayBook settings={settings} role={role} notify={notify} onSaved={onSaved} />
         <div className="flex gap-2 border-t pt-4">
           <Input aria-label="Test number" value={test} inputMode="numeric" placeholder="Send a test to…" onChange={(e) => setTest(e.target.value.replace(/\D/g, '').slice(0, 10))} />
           <Button variant="secondary" disabled={test.length !== 10} onClick={async () => { try { await v2.waTest(test); notify('Test message queued') } catch (err) { notify(String(err)) } }}>Send test</Button>
@@ -195,7 +238,7 @@ function Users({ role, notify }: { role: string; notify: (m: string) => void }) 
         <Field label="Name"><Input value={f.name} disabled={!owner} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
         <Field label="Mobile (login ID)"><Input value={f.phone} disabled={!owner} inputMode="numeric" onChange={(e) => setF({ ...f, phone: e.target.value.replace(/\D/g, '').slice(0, 10) })} /></Field>
         <Field label="PIN (4–6 digits)"><Input type="password" value={f.pin} disabled={!owner} inputMode="numeric" onChange={(e) => setF({ ...f, pin: e.target.value.replace(/\D/g, '').slice(0, 6) })} /></Field>
-        <Segmented options={['cashier', 'manager', 'owner'] as const} value={f.role} onChange={(r) => setF({ ...f, role: r })} />
+        <Segmented options={['Cashier', 'Manager', 'Owner'] as const} value={(f.role[0].toUpperCase() + f.role.slice(1)) as 'Cashier'} onChange={(r) => setF({ ...f, role: r.toLowerCase() as Role })} />
         <p className="text-xs text-muted-foreground">Cashier: billing only. Manager: also cancel orders and send the Day Book. Owner: everything.</p>
         <Button disabled={!owner} onClick={async () => { try { await v2.addUser(f.phone, f.name, f.role, f.pin); notify(`${f.name} can now sign in`); setF({ name: '', phone: '', role: 'cashier', pin: '' }); load() } catch (err) { notify(String(err)) } }}>Add user</Button>
         {!owner && <p className="text-xs text-muted-foreground">Only the owner can add users.</p>}
