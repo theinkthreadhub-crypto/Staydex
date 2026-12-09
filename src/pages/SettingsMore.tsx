@@ -78,15 +78,20 @@ export function Printing({ settings, role, notify, onSaved }: { settings: S; rol
         const thermal = p.filter((x) => x.kind === 'thermal')
         const pick = thermal[0] ?? p.find((x) => x.is_default)
         if (!pick) return quiet ? undefined : notify('No printer found. Connect the printer, install its driver, then try again.')
-        setF((x) => ({ ...x, print_bill_printer: pick.name, print_bill_width: String(pick.width), print_kot_printer: thermal[1]?.name ?? '', print_kot_width: String((thermal[1] ?? pick).width), print_bill_format: pick.kind === 'page' ? 'a4' : 'thermal' }))
-        notify(thermal.length ? `Found ${pick.name} (${pick.width} mm)${thermal[1] ? ` and ${thermal[1].name} for KOT` : ''}. Press Save.` : `No thermal printer found; using ${pick.name}. Press Save.`)
+        // the same printer often appears twice ("POS-58", "POS-58 (copy 1)"): print KOTs on the bill printer
+        const found = { print_bill_printer: pick.name, print_bill_width: String(pick.width), print_kot_printer: '', print_kot_width: String(pick.width), print_bill_format: pick.kind === 'page' ? 'a4' : 'thermal', print_auto_kot: '1', print_auto_bill: '1' }
+        setF((x) => ({ ...x, ...found }))
+        await v2.saveSettingsAny(found)
+        onSaved()
+        loadPreview()
+        notify(thermal.length ? `${pick.name} (${pick.width} mm) set for bills and KOTs. Bill and KOT print automatically.` : `No thermal printer found; ${pick.name} set for bills.`)
       }
     } catch (err) {
       notify(String(err))
     } finally {
       setScanning(false)
     }
-  }, [notify])
+  }, [notify, onSaved, loadPreview])
 
   useEffect(() => {
     scan(!settings.print_bill_printer, true)

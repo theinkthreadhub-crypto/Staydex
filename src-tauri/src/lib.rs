@@ -797,6 +797,19 @@ fn start_scheduler(db_path: std::path::PathBuf, backup_dir: std::path::PathBuf) 
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // One copy of Setu at a time: a second copy would fight over the WhatsApp login and the QR-order port.
+    // The lock is a local port held for the life of the process.
+    static INSTANCE_LOCK: std::sync::OnceLock<std::net::TcpListener> = std::sync::OnceLock::new();
+    match std::net::TcpListener::bind(("127.0.0.1", 47391)) {
+        Ok(l) => {
+            let _ = INSTANCE_LOCK.set(l);
+        }
+        Err(_) => {
+            // already running: wake the open window and quit
+            let _ = std::net::TcpStream::connect(("127.0.0.1", 47391));
+            return;
+        }
+    }
     tauri::Builder::default()
         .setup(|app| {
             // Data lives in: C:\Users\<name>\AppData\Roaming\in.setu.business\
@@ -820,6 +833,19 @@ pub fn run() {
 
             // Backups and the automatic Day Book run on their own thread and connection, so billing never waits
             start_scheduler(db_path, dir.join("backups"));
+            // a second copy was started: bring this window to the front
+            let handle = app.handle().clone();
+            std::thread::spawn(move || {
+                if let Some(l) = INSTANCE_LOCK.get() {
+                    for _ in l.incoming().flatten() {
+                        if let Some(w) = handle.get_webview_window("main") {
+                            let _ = w.unminimize();
+                            let _ = w.show();
+                            let _ = w.set_focus();
+                        }
+                    }
+                }
+            });
             app.manage(AppDir(dir));
             Ok(())
         })
