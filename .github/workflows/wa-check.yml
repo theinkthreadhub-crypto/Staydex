@@ -1,0 +1,35 @@
+name: WhatsApp engine check
+on:
+  push:
+    branches: [setu-desktop]
+    paths: ['whatsapp-bridge/**', '.github/workflows/wa-check.yml']
+  workflow_dispatch:
+jobs:
+  check:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        baileys: ['6.7.24', '7.0.0-rc14', '7.1.1']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: 1.2.21 }
+      - name: Build engine with Baileys ${{ matrix.baileys }}
+        working-directory: whatsapp-bridge
+        shell: pwsh
+        run: |
+          npm install --no-audit --no-fund baileys@${{ matrix.baileys }}
+          bun build --compile --minify --target=bun-windows-x64 index.mjs --outfile wa-test.exe
+      - name: Run engine for 45 s — a QR line means linking works
+        working-directory: whatsapp-bridge
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath .\wa-test.exe -ArgumentList '--auth','wa-auth-test' -RedirectStandardOutput out.txt -RedirectStandardError err.txt -PassThru -NoNewWindow
+          Start-Sleep -Seconds 45
+          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+          Write-Host "---- stdout"; Get-Content out.txt | ForEach-Object { if ($_.Length -gt 160) { $_.Substring(0,160) + '…' } else { $_ } }
+          Write-Host "---- stderr"; Get-Content err.txt -TotalCount 40
+          if (Select-String -Path out.txt -Pattern '"event":"qr"' -Quiet) { Write-Host "RESULT: QR OK" } else { Write-Host "RESULT: NO QR"; exit 1 }
