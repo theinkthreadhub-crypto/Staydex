@@ -29,10 +29,20 @@ jobs:
         shell: pwsh
         run: |
           $env:SETU_WA_DEBUG = '1'
-          if ('${{ matrix.runtime }}' -eq 'bun-exe') { $exe = '.\wa-test.exe'; $args2 = @('--auth','wa-auth-test') } else { $exe = 'node'; $args2 = @('index.mjs','--auth','wa-auth-test') }
-          $p = Start-Process -FilePath $exe -ArgumentList $args2 -RedirectStandardOutput out.txt -RedirectStandardError err.txt -PassThru -NoNewWindow
+          # stdin must stay open, like inside Setu (the engine exits when stdin closes)
+          $psi = New-Object System.Diagnostics.ProcessStartInfo
+          if ('${{ matrix.runtime }}' -eq 'bun-exe') { $psi.FileName = (Resolve-Path .\wa-test.exe).Path; $psi.Arguments = '--auth wa-auth-test' } else { $psi.FileName = 'node'; $psi.Arguments = 'index.mjs --auth wa-auth-test' }
+          $psi.WorkingDirectory = (Get-Location).Path
+          $psi.UseShellExecute = $false
+          $psi.RedirectStandardInput = $true
+          $psi.RedirectStandardOutput = $true
+          $psi.RedirectStandardError = $true
+          $p = [System.Diagnostics.Process]::Start($psi)
+          $o = $p.StandardOutput.ReadToEndAsync(); $e = $p.StandardError.ReadToEndAsync()
           Start-Sleep -Seconds 45
-          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+          $p.Kill()
+          Start-Sleep -Seconds 1
+          Set-Content out.txt $o.Result; Set-Content err.txt $e.Result
           Write-Host "---- stdout"; Get-Content out.txt | ForEach-Object { if ($_.Length -gt 160) { $_.Substring(0,160) + '…' } else { $_ } }
           Write-Host "---- stderr"; Get-Content err.txt -TotalCount 60 | ForEach-Object { if ($_.Length -gt 300) { $_.Substring(0,300) + '…' } else { $_ } }
           if (Select-String -Path out.txt -Pattern '"event":"qr"' -Quiet) { Write-Host "RESULT: QR OK" } else { Write-Host "RESULT: NO QR"; exit 1 }
