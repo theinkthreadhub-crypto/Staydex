@@ -8,7 +8,7 @@
 //                          {"id":1,"ok":true}  {"id":1,"ok":false,"error":"..."}
 // Uses the unofficial Baileys library: WhatsApp may restrict numbers that send bulk or spam messages.
 
-import makeWASocket, { DisconnectReason, useMultiFileAuthState } from 'baileys'
+import makeWASocket, { DisconnectReason, fetchLatestBaileysVersion, fetchLatestWaWebVersion, useMultiFileAuthState } from 'baileys'
 import { rmSync } from 'node:fs'
 import readline from 'node:readline'
 import pino from 'pino'
@@ -24,9 +24,24 @@ let sock = null
 let ready = false
 let retry = 0
 
+// WhatsApp refuses old client versions ("Connection Failure"): ask for the current WhatsApp Web version first
+let version
+async function currentVersion() {
+  if (version) return version
+  for (const f of [fetchLatestWaWebVersion, fetchLatestBaileysVersion]) {
+    try {
+      const r = await f({ timeout: 10000 })
+      if (r?.version?.length === 3) return (version = r.version)
+    } catch {}
+  }
+  return undefined // library default
+}
+
 async function start() {
   const { state, saveCreds } = await useMultiFileAuthState(authDir)
+  const v = await currentVersion()
   sock = makeWASocket({
+    ...(v ? { version: v } : {}),
     auth: state,
     logger,
     printQRInTerminal: false,
