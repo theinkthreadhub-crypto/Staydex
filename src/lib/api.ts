@@ -267,10 +267,8 @@ export const v3 = {
   dayBook: (from: string, to: string): Promise<DayBook3> => call('day_book', { from, to }),
 }
 
-/** Opens the system file picker (desktop only). */
+/** Opens the system file / folder picker (desktop only). */
 export async function pickFile(opts: { directory?: boolean; filters?: { name: string; extensions: string[] }[]; title?: string }): Promise<string | null> {
   if (!isDesktop) throw new Error('Available in the Setu desktop app')
-  const { open } = await import('@tauri-apps/plugin-dialog')
-  const r = await open({ multiple: false, directory: opts.directory ?? false, filters: opts.filters, title: opts.title })
-  return typeof r === 'string' ? r : null
+  return invoke<string | null>('pick_path', { directory: opts.directory ?? false, title: opts.title ?? 'Choose', filters: opts.filters ?? [] })
 }

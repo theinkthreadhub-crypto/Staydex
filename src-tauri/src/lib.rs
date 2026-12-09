@@ -714,6 +714,25 @@ async fn restore_backup(db: State<'_, Db>, dir: State<'_, AppDir>, path: String)
     db::restore_from(&mut c, std::path::Path::new(&path), &dir.0.join("backups"))
 }
 
+// ---------------------------------------------------------------- file and folder picker
+
+#[derive(Deserialize)]
+struct PickFilter {
+    name: String,
+    extensions: Vec<String>,
+}
+
+/// Native Windows file / folder dialog. Runs off the main thread so the window keeps painting.
+#[tauri::command]
+async fn pick_path(window: tauri::WebviewWindow, directory: bool, title: String, filters: Vec<PickFilter>) -> Option<String> {
+    let mut d = rfd::FileDialog::new().set_title(&title).set_parent(&window);
+    for f in &filters {
+        d = d.add_filter(&f.name, &f.extensions);
+    }
+    let picked = if directory { d.pick_folder() } else { d.pick_file() };
+    picked.map(|p| p.to_string_lossy().to_string())
+}
+
 // ---------------------------------------------------------------- WhatsApp reports
 
 /// Sends any text (a report) on WhatsApp. Empty number = owner's login mobile.
@@ -779,7 +798,6 @@ fn start_scheduler(db_path: std::path::PathBuf, backup_dir: std::path::PathBuf) 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             // Data lives in: C:\Users\<name>\AppData\Roaming\in.setu.business\
             let dir = app.path().app_data_dir()?;
@@ -826,7 +844,7 @@ pub fn run() {
             add_cash, list_cash, delete_cash,
             list_employees, save_employee, get_attendance, mark_attendance, add_advance, salary_sheet, pay_salary,
             import_items, import_bills,
-            backup_info, backup_now, set_backup_dir, restore_backup
+            backup_info, backup_now, set_backup_dir, restore_backup, pick_path
         ])
         .run(tauri::generate_context!())
         .expect("Setu failed to start");
