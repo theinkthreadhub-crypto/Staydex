@@ -594,7 +594,7 @@ mod tests {
         assert_eq!(due, 56000 - 20000);
         let coffee: i64 = c.query_row("SELECT id FROM items WHERE name='Cold Coffee'", [], |r| r.get(0)).unwrap();
         save_recipe(&mut c, coffee, vec![RecipeRow { material_id: milk.id, qty: 0.25, name: String::new(), unit: String::new() }]).unwrap();
-        let b = db::save_bill(&mut c, db::NewBill { customer: "A".into(), phone: None, mode: "Cash".into(), discount: 0, lines: vec![db::NewLine { item_id: coffee, qty: 2 }], whatsapp: None, split: vec![], channel: None }).unwrap();
+        let b = db::save_bill(&mut c, db::NewBill { customer: "A".into(), phone: None, mode: "Cash".into(), discount: 0, lines: vec![db::NewLine { item_id: coffee, qty: 2 }], whatsapp: None, split: vec![], channel: None, day: None }).unwrap();
         let stock: f64 = c.query_row("SELECT stock FROM materials WHERE id=?1", [milk.id], |r| r.get(0)).unwrap();
         assert!((stock - 9.5).abs() < 1e-9);
         db::cancel_bill(&mut c, &b.no, "test cancel").unwrap();

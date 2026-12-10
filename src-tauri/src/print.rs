@@ -173,6 +173,8 @@ pub enum Ln {
     Sep,
     Feed(u8),
     Qr(String),
+    /// 1-bit raster image (logo): width in dots (multiple of 8), height, packed rows MSB first
+    Image { w: u32, h: u32, bits: Vec<u8> },
 }
 
 fn t(s: impl Into<String>) -> Ln {
@@ -280,6 +282,7 @@ impl Doc {
                 }
                 Ln::Feed(n) => out.push_str(&"\n".repeat(*n as usize)),
                 Ln::Qr(_) => out.push_str(&format!("{}[ UPI QR ]\n", " ".repeat(w.saturating_sub(10) / 2))),
+                Ln::Image { .. } => out.push_str(&format!("{}[ LOGO ]\n", " ".repeat(w.saturating_sub(8) / 2))),
             }
         }
         out
@@ -327,6 +330,17 @@ impl Doc {
                     b.push(b'\n');
                 }
                 Ln::Feed(n) => b.extend_from_slice(&[0x1B, 0x64, *n]),
+                Ln::Image { w: iw, h: ih, bits } => {
+                    // GS v 0: raster bit image, centred
+                    let bw = iw / 8;
+                    if bw > 0 && *ih > 0 && bits.len() == (bw * ih) as usize {
+                        align(&mut b, 1);
+                        b.extend_from_slice(&[0x1D, 0x76, 0x30, 0x00, (bw & 0xFF) as u8, (bw >> 8) as u8, (ih & 0xFF) as u8, (ih >> 8) as u8]);
+                        b.extend_from_slice(bits);
+                        b.push(b'\n');
+                        align(&mut b, 0);
+                    }
+                }
                 Ln::Qr(data) => {
                     let d = data.as_bytes();
                     let len = d.len() + 3;
@@ -549,11 +563,29 @@ fn pay_name(m: &str) -> &str {
     if m == "Credit" { "Due" } else { m }
 }
 
+/// The business logo for thermal bills (Settings → Business), when it is set and turned on.
+fn logo(s: &HashMap<String, String>, width: u32) -> Option<Ln> {
+    if !on(s, "print_logo", true) {
+        return None;
+    }
+    let w: u32 = s.get("logo_raster_w")?.parse().ok()?;
+    let h: u32 = s.get("logo_raster_h")?.parse().ok()?;
+    let bits = hex::decode(s.get("logo_raster")?).ok()?;
+    let max = if width == 58 { 384 } else { 576 };
+    if w == 0 || w % 8 != 0 || w > max || h == 0 || h > 400 || bits.len() != (w / 8 * h) as usize {
+        return None;
+    }
+    Some(Ln::Image { w, h, bits })
+}
+
 pub fn bill_doc(d: &BillDetail) -> Doc {
     let s = &d.shop;
     let width = width_of(s, "print_bill_width");
     let w = cols(width);
     let mut l = vec![];
+    if let Some(img) = logo(s, width) {
+        l.push(img);
+    }
     l.push(c(s.get("shop_name").cloned().unwrap_or_default(), true, true));
     if let Some(a) = s.get("address").filter(|a| !a.trim().is_empty()) {
         l.push(c(a.trim(), false, false));
@@ -566,6 +598,9 @@ pub fn bill_doc(d: &BillDetail) -> Doc {
     }
     if let Some(g) = s.get("gstin").filter(|g| !g.is_empty()) {
         l.push(c(format!("GSTIN: {g}"), false, false));
+    }
+    if let Some(f) = s.get("fssai").filter(|g| !g.trim().is_empty()) {
+        l.push(c(format!("FSSAI Lic. No: {}", f.trim()), false, false));
     }
     let pre = d.no == "PRE-BILL";
     l.push(c(if pre { "PRE-BILL (NOT PAID)" } else if s.get("gstin").map(|g| !g.is_empty()).unwrap_or(false) { "TAX INVOICE" } else { "BILL" }, true, false));
@@ -788,7 +823,7 @@ mod tests {
                 mode: "Cash".into(),
                 discount: 1000,
                 lines: vec![db::NewLine { item_id: id, qty: 3 }],
-                whatsapp: None, split: vec![db::Pay { mode: "Cash".into(), amount: 99_999 }, db::Pay { mode: "UPI".into(), amount: 0 }], channel: None },
+                whatsapp: None, split: vec![db::Pay { mode: "Cash".into(), amount: 99_999 }, db::Pay { mode: "UPI".into(), amount: 0 }], channel: None, day: None },
         );
         // split must match the total: compute the real total and retry
         assert!(b.is_err()); // cash part alone is more than the bill
@@ -804,7 +839,7 @@ mod tests {
                 mode: "Cash".into(),
                 discount: 1000,
                 lines: vec![db::NewLine { item_id: id, qty: 3 }],
-                whatsapp: None, split: vec![db::Pay { mode: "Cash".into(), amount: 2000 }, db::Pay { mode: "UPI".into(), amount: d0 - 2000 }], channel: None },
+                whatsapp: None, split: vec![db::Pay { mode: "Cash".into(), amount: 2000 }, db::Pay { mode: "UPI".into(), amount: d0 - 2000 }], channel: None, day: None },
         )
         .unwrap();
         for width in ["58", "80"] {

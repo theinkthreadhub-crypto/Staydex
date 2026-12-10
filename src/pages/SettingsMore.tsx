@@ -6,6 +6,7 @@ import { cn } from '../lib/utils'
 import { Field } from './Setup'
 import { loadFeatures } from '../lib/perms'
 import { APP_VERSION } from '../version'
+import { HelpBlock } from '../components/HelpDialog'
 
 export function Toggle({ checked, onChange, label, hint }: { checked: boolean; onChange: (v: boolean) => void; label: string; hint?: string }) {
   return (
@@ -53,11 +54,11 @@ function PrinterPick({ label, printers, value, onChange, allowSame }: { label: s
 }
 
 export function Printing({ settings, role, notify, onSaved }: { settings: S; role: string; notify: (m: string) => void; onSaved: () => void }) {
-  const keys = ['print_bill_printer', 'print_bill_width', 'print_bill_copies', 'print_bill_format', 'print_kot_printer', 'print_kot_width', 'print_kot_copies', 'print_kot_big', 'print_auto_bill', 'print_auto_kot', 'print_cut', 'print_drawer', 'print_gst_breakup', 'print_show_cashier', 'print_upi_qr', 'upi_id', 'print_header', 'print_footer', 'token_on'] as const
+  const keys = ['print_bill_printer', 'print_bill_width', 'print_bill_copies', 'print_bill_format', 'print_kot_printer', 'print_kot_width', 'print_kot_copies', 'print_kot_big', 'print_auto_bill', 'print_auto_kot', 'print_cut', 'print_drawer', 'print_gst_breakup', 'print_show_cashier', 'print_upi_qr', 'upi_id', 'print_header', 'print_footer', 'token_on', 'popup_kot', 'popup_qr', 'sound_off'] as const
   type K = (typeof keys)[number]
   const defaults: Record<K, string> = {
     print_bill_printer: '', print_bill_width: '80', print_bill_copies: '1', print_bill_format: 'thermal', print_kot_printer: '', print_kot_width: '80', print_kot_copies: '1', print_kot_big: '1',
-    print_auto_bill: '0', print_auto_kot: '0', print_cut: '1', print_drawer: '0', print_gst_breakup: '1', print_show_cashier: '1', print_upi_qr: '0', upi_id: '', print_header: '', print_footer: 'Thank you! Please visit again.', token_on: '0',
+    print_auto_bill: '0', print_auto_kot: '0', print_cut: '1', print_drawer: '0', print_gst_breakup: '1', print_show_cashier: '1', print_upi_qr: '0', upi_id: '', print_header: '', print_footer: 'Thank you! Please visit again.', token_on: '0', popup_kot: '1', popup_qr: '1', sound_off: '0',
   }
   const [f, setF] = useState<Record<K, string>>(() => Object.fromEntries(keys.map((k) => [k, settings[k] ?? defaults[k]])) as Record<K, string>)
   const [printers, setPrinters] = useState<PrinterT[]>([])
@@ -136,8 +137,8 @@ export function Printing({ settings, role, notify, onSaved }: { settings: S; rol
             <div className="flex flex-col gap-3">
               <p className="text-sm font-extrabold">Bill printer</p>
               <PrinterPick label="Printer" printers={printers} value={f.print_bill_printer} onChange={(v) => set('print_bill_printer', v)} />
-              <Field label="Bill format"><Segmented options={['Thermal', 'A4 invoice'] as const} value={f.print_bill_format === 'a4' ? 'A4 invoice' : 'Thermal'} onChange={(v) => set('print_bill_format', v === 'A4 invoice' ? 'a4' : 'thermal')} /></Field>
-              {f.print_bill_format !== 'a4' && <Field label="Paper width"><Segmented options={['58 mm', '80 mm'] as const} value={f.print_bill_width === '58' ? '58 mm' : '80 mm'} onChange={(v) => set('print_bill_width', v.slice(0, 2))} /></Field>}
+              <Field label="Bill paper"><Segmented options={['Thermal', 'A4', 'A5', 'A6'] as const} value={(['a4', 'a5', 'a6'].includes(f.print_bill_format) ? f.print_bill_format.toUpperCase() : 'Thermal') as 'Thermal' | 'A4' | 'A5' | 'A6'} onChange={(v) => set('print_bill_format', v === 'Thermal' ? 'thermal' : v.toLowerCase())} /></Field>
+              {!['a4', 'a5', 'a6'].includes(f.print_bill_format) && <Field label="Paper width"><Segmented options={['58 mm', '80 mm'] as const} value={f.print_bill_width === '58' ? '58 mm' : '80 mm'} onChange={(v) => set('print_bill_width', v.slice(0, 2))} /></Field>}
               <Field label="Copies"><Segmented options={['1', '2', '3'] as const} value={(['1', '2', '3'].includes(f.print_bill_copies) ? f.print_bill_copies : '1') as '1'} onChange={(v) => set('print_bill_copies', v)} /></Field>
               <Button variant="secondary" size="sm" disabled={!f.print_bill_printer} onClick={() => test(f.print_bill_printer, f.print_bill_width)}>Test print</Button>
             </div>
@@ -154,6 +155,9 @@ export function Printing({ settings, role, notify, onSaved }: { settings: S; rol
             <Toggle checked={on('print_auto_bill')} onChange={(v) => set('print_auto_bill', v ? '1' : '0')} label="Print bill automatically" hint="Right after the bill is saved" />
             <Toggle checked={on('print_auto_kot')} onChange={(v) => set('print_auto_kot', v ? '1' : '0')} label="Print KOT automatically" hint="When a KOT is sent or a QR order accepted" />
             <Toggle checked={on('token_on')} onChange={(v) => set('token_on', v ? '1' : '0')} label="Token number on counter bills" hint="Printed big on the bill; shows on the token TV (KOT page)" />
+            <Toggle checked={on('popup_kot')} onChange={(v) => set('popup_kot', v ? '1' : '0')} label="Show every new KOT" hint="A card with the items pops up on any screen" />
+            <Toggle checked={on('popup_qr')} onChange={(v) => set('popup_qr', v ? '1' : '0')} label="Pop up new QR orders" hint="Accept or reject from any screen" />
+            <Toggle checked={!on('sound_off')} onChange={(v) => set('sound_off', v ? '0' : '1')} label="Sounds" hint="Chime for new orders and KOTs, a tone when a bill is saved" />
             <Toggle checked={on('print_kot_big')} onChange={(v) => set('print_kot_big', v ? '1' : '0')} label="Large text on KOT" hint="Easier to read in the kitchen" />
             <Toggle checked={on('print_gst_breakup')} onChange={(v) => set('print_gst_breakup', v ? '1' : '0')} label="CGST / SGST break-up" hint="Rate-wise tax lines on the bill" />
             <Toggle checked={on('print_cut')} onChange={(v) => set('print_cut', v ? '1' : '0')} label="Cut paper after printing" hint="For printers with an auto-cutter" />
@@ -373,7 +377,20 @@ export function BillNumbering({ settings, role, notify, onSaved }: { settings: S
         <p className="text-xs text-muted-foreground">Old bills keep their numbers. GST rules need one unique series per financial year.</p>
       </Card>
       <Card className="flex min-w-0 flex-[1_1_340px] flex-col gap-2 p-6">
-        <h2 className="text-lg font-extrabold">Financial years</h2>
+        <h2 className="text-lg font-extrabold">Sessions (financial years)</h2>
+        {(() => {
+          const d = new Date()
+          const y = d.getMonth() >= 3 ? d.getFullYear() : d.getFullYear() - 1
+          const lab = (a: number) => `${a}-${String((a + 1) % 100).padStart(2, '0')}`
+          const p = (prefix || 'INV').toUpperCase()
+          return (
+            <div className="flex flex-col gap-2 rounded-2xl bg-muted p-4 text-sm">
+              <p>Running now: <b>Session {lab(y)}</b></p>
+              <p>Next: <b>Session {lab(y + 1)}</b> starts by itself on <b>1 April {y + 1}</b>{fy && <> with bill <b className="num">{p}/{String(y + 1).slice(2)}-{String((y + 2) % 100).padStart(2, '0')}/00001</b></>}. Nothing to do.</p>
+              <p className="text-xs text-muted-foreground">To make a late bill for the old session, change the bill date on the Counter screen: it takes that session's number.</p>
+            </div>
+          )
+        })()}
         <p className="text-xs text-muted-foreground">1 April to 31 March. Use “This FY” / “Last FY” in Reports to see a full year.</p>
         {years.map(([label, from, to, n, total]) => (
           <div key={label} className="flex items-center gap-3 border-t py-2.5 text-sm first-of-type:border-0">
@@ -427,6 +444,10 @@ export function PlanFeatures({ role, notify }: { role: string; notify: (m: strin
         <Button disabled={role !== 'owner' || key.trim().length < 20} onClick={apply}>Apply key</Button>
         {role !== 'owner' && <p className="text-xs text-muted-foreground">Only the owner can apply a key.</p>}
       </Card>
+      <Card className="flex min-w-0 flex-[1_1_100%] flex-col gap-3 p-6">
+        <h2 className="text-lg font-extrabold">Renew or upgrade your plan</h2>
+        <HelpBlock />
+      </Card>
     </div>
   )
 }
@@ -459,6 +480,20 @@ export function Updates({ role, notify }: { role: string; notify: (m: string) =>
         {u?.available && <Button className="flex-1" disabled={busy || role !== 'owner'} onClick={install}>Install v{u.latest}</Button>}
       </div>
       <p className="text-xs text-muted-foreground">The new version installs over this one. Nothing to uninstall; bills, menu, customers and settings stay. Take a backup first if you like.</p>
+      <div className="mt-2 flex flex-col gap-2 rounded-2xl bg-muted p-4">
+        <p className="text-sm font-bold">Update from a setup file</p>
+        <p className="text-xs text-muted-foreground">Got HoReCa-One-Setup-x.y.z.exe on a pen drive or WhatsApp? Choose it here; it installs over this version and keeps all data.</p>
+        <Button variant="secondary" disabled={busy || role !== 'owner'} onClick={async () => {
+          try {
+            const path = await pickFile({ title: 'Choose the HoReCa One setup file', filters: [{ name: 'HoReCa One setup', extensions: ['exe'] }] })
+            if (!path) return
+            setBusy(true)
+            notify('Installing… the app will close and open again by itself.')
+            await v3.installUpdateFile(path)
+          } catch (err) { notify(String(err).replace(/^Error: /, '')); setBusy(false) }
+        }}><FolderOpen className="size-4" aria-hidden /> Choose setup file (.exe)</Button>
+      </div>
+      {role !== 'owner' && <p className="text-xs text-muted-foreground">Only the owner can install updates.</p>}
     </Card>
   )
 }

@@ -733,7 +733,7 @@ mod tests {
         crate::horeca::seed(&mut c, false).unwrap();
         let id: i64 = c.query_row("SELECT id FROM items WHERE kind='menu' ORDER BY id LIMIT 1", [], |r| r.get(0)).unwrap();
         for _ in 0..2 {
-            db::save_bill(&mut c, db::NewBill { customer: "Ramesh Ji".into(), phone: None, mode: "Cash".into(), discount: 0, lines: vec![db::NewLine { item_id: id, qty: 1 }], whatsapp: None, split: vec![], channel: None }).unwrap();
+            db::save_bill(&mut c, db::NewBill { customer: "Ramesh Ji".into(), phone: None, mode: "Cash".into(), discount: 0, lines: vec![db::NewLine { item_id: id, qty: 1 }], whatsapp: None, split: vec![], channel: None, day: None }).unwrap();
         }
         let list = list_customers(&c, "ramesh", 10, 0).unwrap();
         assert_eq!(list.len(), 1);
@@ -772,7 +772,7 @@ mod tests {
                 mode: "Cash".into(),
                 discount: 0,
                 lines: vec![db::NewLine { item_id: id, qty: 1 }],
-                whatsapp: None, split: vec![db::Pay { mode: "Cash".into(), amount: 30000 }, db::Pay { mode: "Credit".into(), amount: 26700 }], channel: None },
+                whatsapp: None, split: vec![db::Pay { mode: "Cash".into(), amount: 30000 }, db::Pay { mode: "Credit".into(), amount: 26700 }], channel: None, day: None },
         )
         .unwrap();
         assert_eq!(b.mode, "Split");
@@ -788,7 +788,7 @@ mod tests {
         // split total must match
         let bad = db::save_bill(
             &mut c,
-            db::NewBill { customer: "".into(), phone: None, mode: "Cash".into(), discount: 0, lines: vec![db::NewLine { item_id: id, qty: 1 }], whatsapp: None, split: vec![db::Pay { mode: "Cash".into(), amount: 99_999_999 }, db::Pay { mode: "UPI".into(), amount: 0 }], channel: None },
+            db::NewBill { customer: "".into(), phone: None, mode: "Cash".into(), discount: 0, lines: vec![db::NewLine { item_id: id, qty: 1 }], whatsapp: None, split: vec![db::Pay { mode: "Cash".into(), amount: 99_999_999 }, db::Pay { mode: "UPI".into(), amount: 0 }], channel: None, day: None },
         );
         assert!(bad.is_err());
     }

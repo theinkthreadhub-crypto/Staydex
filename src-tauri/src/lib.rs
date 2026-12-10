@@ -73,6 +73,9 @@ fn save_settings(db: State<Db>, values: HashMap<String, String>) -> Res<()> {
     if let Some(k) = values.keys().find(|k| ["feature_key", "feature_mask", "business_id", "cloud_key", "cloud_on", "cloud_hotel", "cloud_url", "cloud_doc_version", "edition", "outlet_links"].contains(&k.as_str()) || k.starts_with("perm_") || k.starts_with("bill_seq")) {
         return Err(format!("{k} cannot be changed here"));
     }
+    if values.values().any(|v| v.len() > 400_000) {
+        return Err("This value is too large (logo images must be under 300 KB)".into());
+    }
     db::save_settings(&mut c, values)
 }
 
@@ -208,6 +211,25 @@ fn mark_all_synced(db: State<Db>) -> Res<i64> {
 }
 
 // ---------------------------------------------------------------- tables, orders, KOT, QR
+
+#[tauri::command]
+fn open_counter_order(db: State<Db>, customer: String, phone: String, lines: Vec<db::NewLine>, sent: Vec<db::NewLine>, kot_no: Option<i64>) -> Res<horeca::OrderView> {
+    let mut c = lock(&db)?;
+    let id = horeca::open_counter_order(&mut c, &customer, &phone, &lines, &sent, kot_no)?;
+    horeca::get_order(&c, id)
+}
+
+#[tauri::command]
+fn list_running(db: State<Db>) -> Res<Vec<horeca::RunningView>> {
+    let c = lock(&db)?;
+    horeca::list_running(&c)
+}
+
+#[tauri::command]
+fn kots_after(db: State<Db>, after: i64) -> Res<Vec<horeca::KotEvent>> {
+    let c = lock(&db)?;
+    horeca::kots_after(&c, after)
+}
 
 #[tauri::command]
 fn list_tables(db: State<Db>) -> Res<Vec<horeca::TableView>> {
@@ -432,6 +454,12 @@ fn cancel_bill(db: State<Db>, no: String, reason: String) -> Res<()> {
 }
 
 #[tauri::command]
+fn delete_bill(db: State<Db>, no: String, reason: String) -> Res<()> {
+    let mut c = lock(&db)?;
+    db::delete_bill(&mut c, &no, &reason)
+}
+
+#[tauri::command]
 fn edit_bill(db: State<Db>, input: db::EditBill) -> Res<db::BillSummary> {
     let mut c = lock(&db)?;
     db::edit_bill(&mut c, input)
@@ -640,6 +668,108 @@ async fn install_update(app: tauri::AppHandle, url: String) -> Res<()> {
     let path = tauri::async_runtime::spawn_blocking(move || ops::download_update(&url, &dir)).await.map_err(db::e)??;
     std::process::Command::new(&path).args(["/P", "/R"]).spawn().map_err(db::e)?;
     app.exit(0);
+    Ok(())
+}
+
+/// Opens a helpdesk link in the PC's browser / dialer (only WhatsApp chat and phone links).
+#[tauri::command]
+fn open_link(url: String) -> Res<()> {
+    let ok = (url.starts_with("https://wa.me/") || url.starts_with("tel:+91")) && url.len() < 600 && !url.contains(['"', '\n', '\r', '&', '|', '^', '<', '>'].as_ref());
+    if !ok {
+        return Err("This link cannot be opened".into());
+    }
+    open_file(std::path::Path::new(&url));
+    Ok(())
+}
+
+/// Installs a new version from an installer file the owner picked (pen drive, WhatsApp download…).
+#[tauri::command]
+fn install_update_file(app: tauri::AppHandle, path: String) -> Res<()> {
+    require_owner()?;
+    let p = std::path::PathBuf::from(&path);
+    let name = p.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+    if !name.ends_with(".exe") || !(name.contains("horeca") || name.contains("setup")) {
+        return Err("Choose the HoReCa One setup file (HoReCa-One-Setup-x.y.z.exe)".into());
+    }
+    let size = std::fs::metadata(&p).map_err(|_| "File not found".to_string())?.len();
+    if size < 1_000_000 {
+        return Err("This file is too small to be the HoReCa One setup".into());
+    }
+    std::process::Command::new(&p).args(["/P", "/R"]).spawn().map_err(db::e)?;
+    app.exit(0);
+    Ok(())
+}
+
+// ---------------------------------------------------------------- business documents
+
+#[derive(serde::Serialize)]
+struct DocInfo {
+    id: i64,
+    name: String,
+    file: String,
+    size: i64,
+    user: String,
+    created_at: String,
+}
+
+#[tauri::command]
+fn list_documents(db: State<Db>) -> Res<Vec<DocInfo>> {
+    let c = lock(&db)?;
+    let mut st = c.prepare("SELECT id, name, file, size, user, created_at FROM documents ORDER BY id DESC").map_err(db::e)?;
+    let rows = st
+        .query_map([], |r| Ok(DocInfo { id: r.get(0)?, name: r.get(1)?, file: r.get(2)?, size: r.get(3)?, user: r.get(4)?, created_at: r.get(5)? }))
+        .map_err(db::e)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(db::e)?;
+    Ok(rows)
+}
+
+/// Copies a picked file (licence, certificate, agreement) into the database. Up to 5 MB.
+#[tauri::command]
+fn add_document(db: State<Db>, path: String, name: String) -> Res<()> {
+    let c = lock(&db)?;
+    auth::can(&c, "settings")?;
+    let p = std::path::PathBuf::from(&path);
+    let file: String = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let ext = file.rsplit('.').next().unwrap_or("").to_lowercase();
+    if !["pdf", "jpg", "jpeg", "png", "webp", "doc", "docx", "xls", "xlsx", "txt"].contains(&ext.as_str()) {
+        return Err("Choose a PDF, photo, Word or Excel file".into());
+    }
+    let data = std::fs::read(&p).map_err(|_| "Could not read this file".to_string())?;
+    if data.len() > 5 * 1024 * 1024 {
+        return Err("The file is larger than 5 MB. Scan at a lower size and try again.".into());
+    }
+    let label: String = if name.trim().is_empty() { file.clone() } else { name.trim().chars().take(80).collect() };
+    c.execute(
+        "INSERT INTO documents(name, file, size, data, user, created_at) VALUES (?1,?2,?3,?4,?5,?6)",
+        rusqlite::params![label, file, data.len() as i64, data, db::current_user(), db::now_iso()],
+    )
+    .map_err(db::e)?;
+    db::audit(&c, "document_added", &label)?;
+    Ok(())
+}
+
+/// Opens a stored document with the PC's own viewer.
+#[tauri::command]
+fn open_document(db: State<Db>, id: i64) -> Res<()> {
+    let c = lock(&db)?;
+    let (file, data): (String, Vec<u8>) = c.query_row("SELECT file, data FROM documents WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?))).map_err(|_| "Document not found".to_string())?;
+    let safe: String = file.chars().map(|ch| if ch.is_ascii_alphanumeric() || ch == '.' || ch == '-' || ch == '_' { ch } else { '-' }).collect();
+    let dir = std::env::temp_dir().join("HoReCa One").join("documents");
+    std::fs::create_dir_all(&dir).map_err(db::e)?;
+    let path = dir.join(format!("{id}-{safe}"));
+    std::fs::write(&path, data).map_err(db::e)?;
+    open_file(&path);
+    Ok(())
+}
+
+#[tauri::command]
+fn remove_document(db: State<Db>, id: i64) -> Res<()> {
+    let c = lock(&db)?;
+    require_owner()?;
+    let name: String = c.query_row("SELECT name FROM documents WHERE id=?1", [id], |r| r.get(0)).map_err(|_| "Document not found".to_string())?;
+    c.execute("DELETE FROM documents WHERE id=?1", [id]).map_err(db::e)?;
+    db::audit(&c, "document_removed", &name)?;
     Ok(())
 }
 
@@ -1215,7 +1345,7 @@ pub fn run() {
             list_tables, add_table, open_table, get_order, add_order_item, set_line_qty, set_order_customer, send_kot,
             bill_order, cancel_order, list_qr_requests, accept_qr_request, reject_qr_request, lan_info,
             list_rooms, check_in, room_service_order, check_out, set_room_status,
-            run_report, day_book, send_day_book, bill_register, export_csv, save_download, fy_sessions, licence_info, apply_feature_key, set_edition, list_materials, save_material, delete_material, adjust_stock, list_moves, get_recipe, recipe_items, save_recipe, list_suppliers, save_supplier, pay_supplier, save_purchase, list_purchases, cancel_purchase, list_tokens, set_token, open_token_tv, outlet_links, set_outlet_links, outlets, check_update, install_update, cancel_bill, edit_bill, bill_history, cloud_status, cloud_link, cloud_save, cloud_test, cloud_sync_now, list_kots, report_bills, permissions, set_role_perms,
+            run_report, day_book, send_day_book, bill_register, export_csv, save_download, fy_sessions, licence_info, apply_feature_key, set_edition, list_materials, save_material, delete_material, adjust_stock, list_moves, get_recipe, recipe_items, save_recipe, list_suppliers, save_supplier, pay_supplier, save_purchase, list_purchases, cancel_purchase, list_tokens, set_token, open_token_tv, outlet_links, set_outlet_links, outlets, check_update, install_update, install_update_file, open_link, list_documents, add_document, open_document, remove_document, cancel_bill, delete_bill, open_counter_order, list_running, kots_after, edit_bill, bill_history, cloud_status, cloud_link, cloud_save, cloud_test, cloud_sync_now, list_kots, report_bills, permissions, set_role_perms,
             wa_status, wa_start, wa_stop, wa_logout, wa_recent, wa_retry, wa_test, wa_send_text,
             list_printers, print_bill, print_kot, print_order, latest_kot_no, counter_kot, print_test, print_preview, bill_detail,
             list_customers, find_customer, save_customer, customer_bills, list_dues, receive_due,

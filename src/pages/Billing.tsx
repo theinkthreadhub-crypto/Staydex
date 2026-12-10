@@ -1,15 +1,17 @@
-import { ChefHat, Clock, Minus, Plus, Printer, QrCode, Search, ShoppingBag, UtensilsCrossed, X } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { ChefHat, Clock, Minus, Plus, Printer, QrCode, Search, ShoppingBag, X } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { FinishDialog } from '../components/FinishDialog'
 import { OrderPanel } from '../components/OrderPanel'
 import { CustomerHint, DiscountInput, discountPaise, newPay, noDiscount, payPayload, PayBox, useCustomerLookup, type Discount, type PayState } from '../components/PayBox'
 import { Button, Card, Input, Kbd, Segmented } from '../components/ui'
 import { catColor, type Category, type Item } from '../data/sample'
-import { computeTotals, isDesktop, v2, v3, type Customer, type OrderView, type Settings, type TableView } from '../lib/api'
+import { computeTotals, isDesktop, v2, v3, type Customer, type OrderView, type RunningView, type Settings } from '../lib/api'
+import { RunningStrip, runningTitle } from '../components/RunningStrip'
 import { printBill } from '../lib/print'
+import { play } from '../lib/sound'
 import { cn, inr } from '../lib/utils'
 import type { Go } from '../lib/nav'
-import { useFeatures } from '../lib/perms'
+import { useFeatures, usePerms } from '../lib/perms'
 import { PRESETS } from '../components/DateRange'
 
 const colorOf = (cat: string) => catColor[cat as Category] ?? 'var(--c-indigo)'
@@ -23,7 +25,7 @@ type Props = {
   focusSignal: number
   horeca: boolean
   settings: Settings
-  openTableId: number | null
+  openOrder: RunningView | null
   onTableOpened: () => void
   onSaved: () => Promise<void>
   notify: (msg: string) => void
@@ -32,13 +34,7 @@ type Props = {
   go?: Go
 }
 
-const since = (iso: string | null) => {
-  if (!iso) return ''
-  const m = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60000))
-  return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${m % 60}m`
-}
-
-export function Billing({ items, nextNo, online, focusSignal, horeca, settings, openTableId, onTableOpened, onSaved, notify, editNo, go }: Props) {
+export function Billing({ items, nextNo, online, focusSignal, horeca, settings, openOrder, onTableOpened, onSaved, notify, editNo, go }: Props) {
   const [editing, setEditing] = useState<{ no: string; reason: string } | null>(null)
   const [lines, setLines] = useState<Line[]>([])
   const [saving, setSaving] = useState(false)
@@ -51,9 +47,11 @@ export function Billing({ items, nextNo, online, focusSignal, horeca, settings, 
   const [discount, setDiscount] = useState<Discount>(noDiscount)
   const [pay, setPay] = useState<PayState>(newPay('UPI'))
   const [channel, setChannel] = useState<'Counter' | 'Zomato' | 'Swiggy'>('Counter')
+  const todayIso = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }
+  const [billDay, setBillDay] = useState(todayIso())
+  const canPerm = usePerms()
   const has = useFeatures()
   const [lastNo, setLastNo] = useState<string | null>(null)
-  const [running, setRunning] = useState<TableView[]>([])
   const [open, setOpen] = useState<{ order: OrderView; title: string } | null>(null)
   const searchRef = useRef<HTMLInputElement>(null)
   const discountRef = useRef<HTMLInputElement>(null)
@@ -74,6 +72,7 @@ export function Billing({ items, nextNo, online, focusSignal, horeca, settings, 
     if (!unsent.length) { if (!quiet) notify('Nothing new to send to the kitchen'); return true }
     try {
       const no = await v3.counterKot(unsent, customer, true)
+      kotNoRef.current = no
       setSent(Object.fromEntries(lines.map((l) => [l.item.id, l.qty])))
       notify(`KOT #${no} sent to kitchen`)
       return true
@@ -89,16 +88,7 @@ export function Billing({ items, nextNo, online, focusSignal, horeca, settings, 
     searchRef.current?.focus()
   }, [focusSignal])
 
-  // running tables, refreshed every 5 seconds
-  const loadRunning = useCallback(() => {
-    if (!horeca || !isDesktop) return
-    v2.listTables().then((t) => setRunning(t.filter((x) => x.order_id !== null))).catch(() => {})
-  }, [horeca])
-  useEffect(() => {
-    loadRunning()
-    const t = setInterval(loadRunning, 5000)
-    return () => clearInterval(t)
-  }, [loadRunning])
+  const loadRunning = () => {}
 
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -143,8 +133,9 @@ export function Billing({ items, nextNo, online, focusSignal, horeca, settings, 
     setSaving(true)
     try {
       if (choice.kot && unsent.length) await sendKot(true)
-      const bill = await v3.saveBill({ customer, phone, whatsapp: choice.wa, mode: p.mode, split: p.split, discount: totals.discount, channel: channel === 'Counter' ? '' : channel.toLowerCase(), lines: lines.map((l) => ({ item_id: l.item.id, qty: l.qty })) })
+      const bill = await v3.saveBill({ customer, phone, whatsapp: choice.wa, mode: p.mode, split: p.split, discount: totals.discount, channel: channel === 'Counter' ? '' : channel.toLowerCase(), day: billDay === todayIso() ? undefined : billDay, lines: lines.map((l) => ({ item_id: l.item.id, qty: l.qty })) })
       notify(`${bill.no} saved · ${inr(bill.total)}${bill.token ? ` · Token ${bill.token}` : ''}${channel !== 'Counter' ? ` · ${channel} order` : ''}${choice.wa && phone.length === 10 ? ' · bill sent on WhatsApp' : ''}`)
+      play('success')
       setChannel('Counter')
       setLastNo(bill.no)
       if (choice.print && isDesktop) print(bill.no)
@@ -210,28 +201,46 @@ export function Billing({ items, nextNo, online, focusSignal, horeca, settings, 
   }
 
   useEffect(() => {
-    if (openTableId === null) return
-    v2.listTables().then((ts) => {
-      const t = ts.find((x) => x.id === openTableId)
-      if (t?.order_id) openTable(t)
-      onTableOpened()
-    }).catch(() => onTableOpened())
+    if (!openOrder) return
+    openRunning(openOrder).finally(onTableOpened)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [openTableId])
+  }, [openOrder])
 
-  const openTable = async (t: TableView) => {
+  const openRunning = async (r: RunningView) => {
     try {
-      setOpen({ order: await v2.getOrder(t.order_id!), title: `Table ${t.name}` })
+      setOpen({ order: await v2.getOrder(r.order_id), title: runningTitle(r) })
     } catch (err) {
       notify(String(err))
+    }
+  }
+
+  // Counter customer who will order more: keep the bill running (like a table) and bill it later
+  const [keeping, setKeeping] = useState(false)
+  const kotNoRef = useRef<number | null>(null)
+  const keepRunning = async () => {
+    if (!lines.length) return notify('Add an item first')
+    if (keeping) return
+    setKeeping(true)
+    try {
+      const sentLines = Object.entries(sent).map(([id, q]) => ({ item_id: Number(id), qty: q })).filter((l) => l.qty > 0)
+      const o = await v3.openCounterOrder(customer, phone, lines.map((l) => ({ item_id: l.item.id, qty: l.qty })), sentLines, kotNoRef.current)
+      notify(`${o.customer} is running · add more items any time, then bill`)
+      setLines([]); setSent({}); setDiscount(noDiscount); setCustomer(''); setPhone(''); kotNoRef.current = null
+    } catch (err) {
+      notify(String(err).replace(/^Error: /, ''))
+    } finally {
+      setKeeping(false)
+      searchRef.current?.focus()
     }
   }
 
   // Billing shortcuts
   const saveRef = useRef(save)
   const sendKotRef = useRef(() => sendKot())
+  const keepRef = useRef(() => {})
   useEffect(() => {
     saveRef.current = save
+    keepRef.current = () => { if (!editing) keepRunning() }
     sendKotRef.current = () => sendKot()
   })
   useEffect(() => {
@@ -241,6 +250,7 @@ export function Billing({ items, nextNo, online, focusSignal, horeca, settings, 
       else if (e.key === 'F4' && horeca) { e.preventDefault(); sendKotRef.current() }
       else if (e.key === 'F3') { e.preventDefault(); customerRef.current?.select() }
       else if (e.key === 'F6') { e.preventDefault(); discountRef.current?.select() }
+      else if (e.key === 'F8' && horeca) { e.preventDefault(); keepRef.current() }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -271,28 +281,23 @@ export function Billing({ items, nextNo, online, focusSignal, horeca, settings, 
 
   return (
     <div className="flex flex-col gap-5">
-      {horeca && (
-        <Card className="animate-pop flex items-center gap-3 overflow-x-auto p-3">
-          <span className="flex shrink-0 items-center gap-2 pl-2 text-sm font-bold"><UtensilsCrossed className="size-4 text-primary" aria-hidden /> Running tables</span>
-          {running.length === 0 && <span className="text-sm text-muted-foreground">No table is running right now.</span>}
-          {running.map((t) => (
-            <button key={t.id} onClick={() => openTable(t)} className="flex shrink-0 cursor-pointer items-center gap-2.5 rounded-2xl bg-muted px-3.5 py-2 text-left transition-transform hover:-translate-y-0.5" title="Open to add items or settle">
-              <span className="text-[15px] font-extrabold">{t.name}</span>
-              <span className="flex flex-col leading-tight">
-                <span className="num text-[13px] font-bold">{inr(t.amount)}</span>
-                <span className="flex items-center gap-1 text-[11px] font-semibold text-muted-foreground"><Clock className="size-3" aria-hidden />{since(t.opened_at)}{t.unsent > 0 && <span className="text-warning"> · {t.unsent} new</span>}{t.pending_qr > 0 && <span className="text-[var(--c-pink)]"> · QR</span>}</span>
-              </span>
-            </button>
-          ))}
-        </Card>
-      )}
+      {horeca && <RunningStrip size="sm" onOpen={openRunning} />}
 
       <div className="flex flex-wrap items-start gap-6">
         {/* -------- Left: items -------- */}
         <section className="animate-pop flex min-w-0 flex-[999_1_560px] flex-col gap-5">
           <div className="flex flex-wrap items-end gap-4">
             <div>
-              <p className="text-sm font-semibold text-muted-foreground">{editing ? 'Change items, customer, discount or payment, then press Update bill' : `${nextNo} · ${new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}`}</p>
+              {editing
+                ? <p className="text-sm font-semibold text-muted-foreground">Change items, customer, discount or payment, then press Update bill</p>
+                : <p className="flex flex-wrap items-center gap-2 text-sm font-semibold text-muted-foreground">{nextNo} ·
+                    {canPerm('bill_date')
+                      ? <label className={cn('flex cursor-pointer items-center gap-1 rounded-full px-2.5 py-0.5', billDay !== todayIso() ? 'bg-warning-soft text-warning' : 'bg-muted')} title="Bill date: change it to make a bill for an earlier or later day">
+                          <input type="date" value={billDay} max={(() => { const d = new Date(); d.setDate(d.getDate() + 30); return d.toISOString().slice(0, 10) })()} onChange={(e) => setBillDay(e.target.value || todayIso())} className="cursor-pointer bg-transparent text-sm font-semibold outline-none" aria-label="Bill date" />
+                        </label>
+                      : <span>{new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}</span>}
+                    {billDay !== todayIso() && <button className="cursor-pointer text-xs font-bold text-primary" onClick={() => setBillDay(todayIso())}>Back to today</button>}
+                  </p>}
               <h1 className="mt-1 text-[34px] leading-tight font-extrabold tracking-[-0.035em]">{editing ? `Edit ${editing.no}` : horeca ? 'Counter bill' : 'New Bill'}</h1>
             </div>
             <p className="ml-auto text-[13px] font-semibold text-muted-foreground">{online ? 'Online — syncing instantly' : 'Offline — will sync automatically'}</p>
@@ -452,6 +457,11 @@ export function Billing({ items, nextNo, online, focusSignal, horeca, settings, 
             <Button size="lg" onClick={save} disabled={saving} className="mt-4 w-full">
               {editing ? <>Update bill {inr(totals.total)}</> : <>Charge {inr(totals.total)}</>} <Kbd className="bg-white/20 text-white">F10</Kbd>
             </Button>
+            {horeca && !editing && channel === 'Counter' && (
+              <Button variant="secondary" className="mt-2 w-full" disabled={!lines.length || keeping} onClick={keepRunning} title="The customer will order more: keep this bill open and bill it later">
+                <Clock className="size-4" aria-hidden /> Keep running · add more later <Kbd>F8</Kbd>
+              </Button>
+            )}
             {editing && <Button variant="ghost" className="mt-2 w-full" onClick={() => { const n = editing.no; stopEdit(); go?.('reports', { tab: 'Bill register', search: n, open: n, range: PRESETS[5].get() }) }}>Stop editing</Button>}
             <div className={cn('mt-2 grid gap-2', horeca ? 'grid-cols-3' : 'grid-cols-2')}>
               {horeca && <Button variant="secondary" disabled={!unsent.length} onClick={() => sendKot()} title="Send to kitchen (F4)"><ChefHat className="size-4" aria-hidden /> KOT{unsent.length ? ` (${unsent.reduce((s, l) => s + l.qty, 0)})` : ''}</Button>}

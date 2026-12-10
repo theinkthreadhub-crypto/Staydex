@@ -1,4 +1,4 @@
-import { ChevronDown, Cloud, CloudOff, LogOut, Moon, RefreshCw, Search, Sun } from 'lucide-react'
+import { ChevronDown, Cloud, CloudOff, LogOut, MessageCircle, Moon, RefreshCw, Search, Sun } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { cn } from '../lib/utils'
 import { Kbd } from './ui'
@@ -8,6 +8,7 @@ export type Tab = { id: Page; label: string; badge?: number }
 
 type Props = {
   shopName: string
+  logo?: string
   userName: string
   role: string
   tabs: Tab[]
@@ -22,16 +23,27 @@ type Props = {
   onToggleDark: () => void
   onSearch: () => void
   onLogout: () => void
+  onHome: () => void
+  /** WhatsApp link state; null = WhatsApp not used by this business */
+  wa: 'open' | 'connecting' | 'off' | null
+  onWhatsApp: () => void
+  /** current financial year, e.g. 2026-27 */
+  session?: string
 }
 
-export function TopNav({ shopName, userName, role, tabs, more, page, onNavigate, online, syncing, pending, onToggleOnline, dark, onToggleDark, onSearch, onLogout }: Props) {
+export function TopNav({ shopName, logo, userName, role, tabs, more, page, onNavigate, online, syncing, pending, onToggleOnline, dark, onToggleDark, onSearch, onLogout, onHome, wa, onWhatsApp, session }: Props) {
   return (
     <header className="sticky top-0 z-30 border-b bg-glass backdrop-blur-xl backdrop-saturate-150">
-      <div className="mx-auto flex max-w-[1400px] flex-wrap items-center gap-x-4 gap-y-3 px-6 py-3">
-        <div className="flex items-center gap-2.5">
-          <div aria-hidden className="flex size-9 items-center justify-center rounded-[11px] bg-gradient-to-br from-[#0a84ff] to-[#5e5ce6] text-[17px] font-extrabold text-white shadow-[0_6px_14px_-6px_#0a84ff]">{(shopName.trim()[0] ?? 'H').toUpperCase()}</div>
-          <span className="max-w-[220px] truncate text-[17px] font-bold tracking-tight">{shopName || 'My Business'}</span>
-        </div>
+      <div className="mx-auto flex max-w-[1400px] min-[1700px]:max-w-[1640px] flex-wrap items-center gap-x-4 gap-y-3 px-6 py-3">
+        <button onClick={onHome} title="Go to Overview" className="flex cursor-pointer items-center gap-2.5 rounded-2xl text-left">
+          {logo
+            ? <img src={logo} alt="" className="size-9 rounded-[11px] bg-white object-contain p-0.5 shadow-[0_6px_14px_-8px_rgba(0,0,0,.35)]" />
+            : <div aria-hidden className="flex size-9 items-center justify-center rounded-[11px] bg-gradient-to-br from-[#0a84ff] to-[#5e5ce6] text-[17px] font-extrabold text-white shadow-[0_6px_14px_-6px_#0a84ff]">{(shopName.trim()[0] ?? 'H').toUpperCase()}</div>}
+          <span className="flex min-w-0 flex-col leading-tight">
+            <span className="max-w-[220px] truncate text-[17px] font-bold tracking-tight">{shopName || 'My Business'}</span>
+            {session && <span className="text-[11px] font-semibold text-muted-foreground">Session {session}</span>}
+          </span>
+        </button>
 
         <nav aria-label="Main" className="flex max-w-full overflow-x-auto rounded-full bg-muted p-1">
           {tabs.map((t) => (
@@ -65,6 +77,17 @@ export function TopNav({ shopName, userName, role, tabs, more, page, onNavigate,
             {syncing ? <RefreshCw className="size-4 animate-spin" aria-hidden /> : online ? <Cloud className="size-4" aria-hidden /> : <CloudOff className="size-4" aria-hidden />}
             {syncing ? 'Syncing…' : online && pending === 0 ? 'Synced' : online ? `Sending · ${pending}` : `Offline · ${pending}`}
           </button>
+          {wa && (
+            <button
+              onClick={onWhatsApp}
+              title={wa === 'open' ? 'WhatsApp connected' : wa === 'connecting' ? 'WhatsApp connecting…' : 'WhatsApp not connected · click to connect'}
+              aria-label={wa === 'open' ? 'WhatsApp connected' : 'WhatsApp not connected'}
+              className={cn('relative flex size-9 cursor-pointer items-center justify-center rounded-full', wa === 'open' ? 'bg-success-soft text-success' : wa === 'connecting' ? 'bg-warning-soft text-warning' : 'bg-danger-soft text-danger')}
+            >
+              <MessageCircle className="size-4" aria-hidden />
+              <span className={cn('absolute top-1.5 right-1.5 size-2 rounded-full ring-2 ring-card', wa === 'open' ? 'bg-success' : wa === 'connecting' ? 'bg-warning' : 'bg-danger')} />
+            </button>
+          )}
           <button onClick={onToggleDark} aria-label={dark ? 'Light mode' : 'Dark mode'} className="flex size-9 cursor-pointer items-center justify-center rounded-full bg-muted text-muted-foreground hover:text-foreground">
             {dark ? <Sun className="size-4" /> : <Moon className="size-4" />}
           </button>

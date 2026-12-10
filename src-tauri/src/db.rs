@@ -399,6 +399,42 @@ const MIGRATIONS: &[&str] = &[
         SELECT id, uid, phone, name, role, pin_hash, active, created_at, updated_at FROM users;
      DROP TABLE users;
      ALTER TABLE users_new RENAME TO users;",
+    // v9: a wrong bill the owner deleted: kept for the record, shown nowhere
+    "ALTER TABLE bills ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0;",
+    // v10: counter running bills = open orders with no table and no room (the old rule needed exactly one)
+    "-- nofk
+     CREATE TABLE hrc_orders_new (
+        id         INTEGER PRIMARY KEY,
+        uid        TEXT NOT NULL UNIQUE,
+        table_id   INTEGER REFERENCES hrc_tables(id),
+        stay_id    INTEGER REFERENCES hrc_stays(id),
+        status     TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','billed','cancelled')),
+        guests     INTEGER NOT NULL DEFAULT 1,
+        customer   TEXT NOT NULL DEFAULT '',
+        phone      TEXT NOT NULL DEFAULT '',
+        bill_id    INTEGER REFERENCES bills(id),
+        opened_at  TEXT NOT NULL,
+        closed_at  TEXT,
+        updated_at TEXT NOT NULL,
+        CHECK (table_id IS NULL OR stay_id IS NULL)
+     );
+     INSERT INTO hrc_orders_new(id, uid, table_id, stay_id, status, guests, customer, phone, bill_id, opened_at, closed_at, updated_at)
+        SELECT id, uid, table_id, stay_id, status, guests, customer, phone, bill_id, opened_at, closed_at, updated_at FROM hrc_orders;
+     DROP TABLE hrc_orders;
+     ALTER TABLE hrc_orders_new RENAME TO hrc_orders;
+     CREATE UNIQUE INDEX idx_one_open_order_per_table ON hrc_orders(table_id) WHERE status = 'open' AND table_id IS NOT NULL;
+     CREATE INDEX idx_orders_stay ON hrc_orders(stay_id) WHERE stay_id IS NOT NULL;
+     CREATE INDEX idx_orders_open ON hrc_orders(status) WHERE status = 'open';",
+    // v11: business documents (licences, certificates) kept inside the database so backups carry them
+    "CREATE TABLE documents (
+        id         INTEGER PRIMARY KEY,
+        name       TEXT NOT NULL,
+        file       TEXT NOT NULL,
+        size       INTEGER NOT NULL,
+        data       BLOB NOT NULL,
+        user       TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL
+     );",
 ];
 
 #[cfg(test)]
@@ -413,10 +449,24 @@ fn migrate(conn: &Connection) -> Res<()> {
         .query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
         .map_err(e)? as usize;
     for (i, sql) in MIGRATIONS.iter().enumerate().skip(current) {
+        // a table rebuild (SQLite's documented 12-step change): foreign keys off while the table is swapped
+        let nofk = sql.trim_start().starts_with("-- nofk");
+        if nofk {
+            conn.execute_batch("PRAGMA foreign_keys = OFF;").map_err(e)?;
+        }
         let tx = conn.unchecked_transaction().map_err(e)?;
         tx.execute_batch(sql).map_err(e)?;
+        if nofk {
+            let bad: i64 = tx.query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |r| r.get(0)).map_err(e)?;
+            if bad > 0 {
+                return Err(format!("Database update {} stopped: {bad} broken links", i + 1));
+            }
+        }
         tx.execute_batch(&format!("PRAGMA user_version = {}", i + 1)).map_err(e)?;
         tx.commit().map_err(e)?;
+        if nofk {
+            conn.execute_batch("PRAGMA foreign_keys = ON;").map_err(e)?;
+        }
     }
     Ok(())
 }
@@ -640,6 +690,35 @@ pub struct NewBill {
     /// online order channel: "zomato" | "swiggy" (the platform owes the money until it settles)
     #[serde(default)]
     pub channel: Option<String>,
+    /// bill date YYYY-MM-DD when it is not today (needs the bill_date permission)
+    #[serde(default)]
+    pub day: Option<String>,
+}
+
+thread_local! {
+    /// Date of the bill being written (None = today). Set only around one save, inside its transaction.
+    static BILL_DAY: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Day the next bill is written on.
+pub fn bill_day() -> String {
+    BILL_DAY.with(|d| d.borrow().clone()).unwrap_or_else(today)
+}
+
+/// Checks a chosen bill date: up to 365 days back or 30 days ahead, and the bill_date permission.
+fn check_bill_day(conn: &Connection, day: &str) -> Res<Option<String>> {
+    let t = today();
+    if day.is_empty() || day == t {
+        return Ok(None);
+    }
+    let d = chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d").map_err(|_| "Choose a valid bill date".to_string())?;
+    let now = chrono::NaiveDate::parse_from_str(&t, "%Y-%m-%d").map_err(e)?;
+    let diff = (d - now).num_days();
+    if !(-365..=30).contains(&diff) {
+        return Err("The bill date can be up to 1 year back or 30 days ahead".into());
+    }
+    crate::auth::can(conn, "bill_date")?;
+    Ok(Some(day.to_string()))
 }
 
 /// One part of a split payment (paise).
@@ -744,7 +823,7 @@ fn bill_no(conn: &Connection, save: bool) -> Res<String> {
         }
         return Ok(if prefix == "INV" { format!("INV-{n:05}") } else { format!("{prefix}-{n:05}") });
     }
-    let (start, fy) = fy_of(&today());
+    let (start, fy) = fy_of(&bill_day());
     let key = format!("bill_seq_fy_{start}");
     let mut n = match setting(conn, &key)?.and_then(|v| v.parse::<i64>().ok()) {
         Some(v) => v + 1,
@@ -828,13 +907,15 @@ pub fn insert_bill(
     let (mode, parts) = settle_parts(mode, split, t.total)?;
     let mode = mode.as_str();
     let no = next_no(tx)?;
-    let now = now_iso();
+    let day = bill_day();
+    // a back- or forward-dated bill keeps the time of day it was made
+    let now = { let n = now_iso(); if day == today() { n } else { format!("{day}{}", &n[10..]) } };
     let customer = if customer.trim().is_empty() { "Walk-in Customer".to_string() } else { customer.trim().to_string() };
     let phone = phone10(phone);
     tx.execute(
         "INSERT INTO bills(uid, no, customer, mode, subtotal, discount, gst, round_off, total, day, created_at, updated_at, phone, source, user, split)
          VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?11,?12,?13,?14,?15)",
-        params![uid(), no, customer, mode, t.subtotal, t.discount, t.gst, t.round_off, t.total, today(), now, phone, source, current_user(), !parts.is_empty() as i64],
+        params![uid(), no, customer, mode, t.subtotal, t.discount, t.gst, t.round_off, t.total, day, now, phone, source, current_user(), !parts.is_empty() as i64],
     )
     .map_err(e)?;
     let bill_id = tx.last_insert_rowid();
@@ -925,6 +1006,29 @@ pub fn cancel_bill(conn: &mut Connection, no: &str, reason: &str) -> Res<()> {
     tx.execute("UPDATE bills SET deleted_at=?1, updated_at=?1, synced=0, cancel_reason=?2 WHERE id=?3", params![now, reason.trim(), id]).map_err(e)?;
     tx.execute("INSERT INTO bill_edits(bill_id, at, user, kind, reason, before) VALUES (?1,?2,?3,'cancel',?4,?5)", params![id, now, current_user(), reason.trim(), snapshot]).map_err(e)?;
     audit(&tx, "bill_cancelled", &format!("{no}: {}", reason.trim()))?;
+    tx.commit().map_err(e)
+}
+
+/// Deletes a wrong bill (owner): stock and due are reversed like a cancel, and the bill disappears from every
+/// list, register and report. A copy stays in the edit history and the audit log; the number is not reused.
+pub fn delete_bill(conn: &mut Connection, no: &str, reason: &str) -> Res<()> {
+    let tx = conn.transaction().map_err(e)?;
+    crate::auth::can(&tx, "bill_delete")?;
+    if reason.trim().len() < 3 {
+        return Err("Write why this bill is being deleted".into());
+    }
+    let (id, cancelled): (i64, bool) = tx
+        .query_row("SELECT id, deleted_at IS NOT NULL FROM bills WHERE no=?1 AND hidden=0", params![no], |r| Ok((r.get(0)?, r.get(1)?)))
+        .map_err(|_| format!("Bill {no} not found"))?;
+    let snapshot = bill_snapshot(&tx, id)?;
+    let now = now_iso();
+    if !cancelled {
+        undo_bill_body(&tx, id, false)?;
+        tx.execute("UPDATE bills SET deleted_at=?1, cancel_reason=?2 WHERE id=?3", params![now, reason.trim(), id]).map_err(e)?;
+    }
+    tx.execute("UPDATE bills SET hidden=1, updated_at=?1, synced=0 WHERE id=?2", params![now, id]).map_err(e)?;
+    tx.execute("INSERT INTO bill_edits(bill_id, at, user, kind, reason, before) VALUES (?1,?2,?3,'cancel',?4,?5)", params![id, now, current_user(), format!("Deleted: {}", reason.trim()), snapshot]).map_err(e)?;
+    audit(&tx, "bill_deleted", &format!("{no}: {}", reason.trim()))?;
     tx.commit().map_err(e)
 }
 
@@ -1064,7 +1168,14 @@ pub fn save_bill(conn: &mut Connection, input: NewBill) -> Res<BillSummary> {
         None => (input.customer.clone(), input.mode.clone()),
     };
     let split = if channel.is_some() { vec![] } else { input.split.clone() };
-    let (bill_id, mut bill) = insert_bill(&tx, &customer, input.phone.as_deref().unwrap_or(""), &mode, "counter", &lines, input.discount, &split)?;
+    let day = check_bill_day(&tx, input.day.as_deref().unwrap_or(""))?;
+    BILL_DAY.with(|d| *d.borrow_mut() = day.clone());
+    let saved = insert_bill(&tx, &customer, input.phone.as_deref().unwrap_or(""), &mode, "counter", &lines, input.discount, &split);
+    BILL_DAY.with(|d| *d.borrow_mut() = None);
+    let (bill_id, mut bill) = saved?;
+    if let Some(d) = &day {
+        audit(&tx, "bill_dated", &format!("{} dated {d}", bill.no))?;
+    }
     if let Some(c) = channel {
         tx.execute("UPDATE bills SET channel=?1 WHERE id=?2", params![c, bill_id]).map_err(e)?;
     }
@@ -1397,12 +1508,12 @@ mod tests {
         let mut conn = open(&dir.join("live.db")).unwrap();
         seed_items(&mut conn).unwrap();
         let id: i64 = conn.query_row("SELECT id FROM items WHERE code='R101'", [], |r| r.get(0)).unwrap();
-        save_bill(&mut conn, NewBill { customer: "".into(), phone: None, mode: "Cash".into(), discount: 0, lines: vec![NewLine { item_id: id, qty: 1 }], whatsapp: None, split: vec![], channel: None }).unwrap();
+        save_bill(&mut conn, NewBill { customer: "".into(), phone: None, mode: "Cash".into(), discount: 0, lines: vec![NewLine { item_id: id, qty: 1 }], whatsapp: None, split: vec![], channel: None, day: None }).unwrap();
         let file = dir.join("copy").join("setu-test.db");
         backup_to(&conn, &file).unwrap();
         assert_eq!(list_backups(&dir.join("copy")).len(), 1);
         // more bills after the backup, then restore: back to one bill
-        save_bill(&mut conn, NewBill { customer: "".into(), phone: None, mode: "Cash".into(), discount: 0, lines: vec![NewLine { item_id: id, qty: 1 }], whatsapp: None, split: vec![], channel: None }).unwrap();
+        save_bill(&mut conn, NewBill { customer: "".into(), phone: None, mode: "Cash".into(), discount: 0, lines: vec![NewLine { item_id: id, qty: 1 }], whatsapp: None, split: vec![], channel: None, day: None }).unwrap();
         let safety = restore_from(&mut conn, &file, &dir.join("safety")).unwrap();
         let n: i64 = conn.query_row("SELECT COUNT(*) FROM bills", [], |r| r.get(0)).unwrap();
         assert_eq!(n, 1);
@@ -1411,6 +1522,23 @@ mod tests {
         std::fs::write(dir.join("junk.db"), b"not a database").unwrap();
         assert!(restore_from(&mut conn, &dir.join("junk.db"), &dir.join("safety")).is_err());
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn bill_on_another_date() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        migrate_for_tests(&conn);
+        seed_items(&mut conn).unwrap();
+        let id: i64 = conn.query_row("SELECT id FROM items WHERE code='R101'", [], |r| r.get(0)).unwrap();
+        let y = (chrono::Local::now() - chrono::Duration::days(1)).format("%Y-%m-%d").to_string();
+        let mk = |day: &str| NewBill { customer: "".into(), phone: None, mode: "Cash".into(), discount: 0, lines: vec![NewLine { item_id: id, qty: 1 }], whatsapp: None, split: vec![], channel: None, day: Some(day.to_string()) };
+        let b = save_bill(&mut conn, mk(&y)).unwrap();
+        let (day, created): (String, String) = conn.query_row("SELECT day, created_at FROM bills WHERE no=?1", params![b.no], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        assert_eq!(day, y);
+        assert!(created.starts_with(&y));
+        assert!(save_bill(&mut conn, mk("2020-01-01")).is_err(), "too far back");
+        assert!(save_bill(&mut conn, mk("bad")).is_err());
+        assert_eq!(bill_day(), today(), "override cleared after the save");
     }
 
     #[test]
@@ -1435,7 +1563,7 @@ mod tests {
         let stock = |c: &Connection, i: i64| -> i64 { c.query_row("SELECT stock FROM items WHERE id=?1", [i], |r| r.get(0)).unwrap() };
         let due = |c: &Connection| -> i64 { c.query_row("SELECT COALESCE(SUM(amount),0) FROM credit_balances WHERE customer='Ravi'", [], |r| r.get(0)).unwrap() };
         let s0 = stock(&conn, id);
-        let b = save_bill(&mut conn, NewBill { customer: "Ravi".into(), phone: None, mode: "Credit".into(), discount: 0, lines: vec![NewLine { item_id: id, qty: 2 }], whatsapp: None, split: vec![], channel: None }).unwrap();
+        let b = save_bill(&mut conn, NewBill { customer: "Ravi".into(), phone: None, mode: "Credit".into(), discount: 0, lines: vec![NewLine { item_id: id, qty: 2 }], whatsapp: None, split: vec![], channel: None, day: None }).unwrap();
         assert_eq!(stock(&conn, id), s0 - 2);
         assert_eq!(due(&conn), b.total);
         // edit: 1 rice + 1 ghee, paid cash → due gone, stock back by 1
@@ -1462,7 +1590,7 @@ mod tests {
         let id: i64 = conn.query_row("SELECT id FROM items WHERE code='R101'", [], |r| r.get(0)).unwrap();
         let b = save_bill(
             &mut conn,
-            NewBill { customer: "".into(), phone: None, mode: "UPI".into(), discount: 0, lines: vec![NewLine { item_id: id, qty: 2 }], whatsapp: None, split: vec![], channel: None },
+            NewBill { customer: "".into(), phone: None, mode: "UPI".into(), discount: 0, lines: vec![NewLine { item_id: id, qty: 2 }], whatsapp: None, split: vec![], channel: None, day: None },
         )
         .unwrap();
         // default: a new series every financial year
@@ -1473,7 +1601,7 @@ mod tests {
         // unknown item → nothing is saved
         let err = save_bill(
             &mut conn,
-            NewBill { customer: "X".into(), phone: None, mode: "UPI".into(), discount: 0, lines: vec![NewLine { item_id: 99999, qty: 1 }], whatsapp: None, split: vec![], channel: None },
+            NewBill { customer: "X".into(), phone: None, mode: "UPI".into(), discount: 0, lines: vec![NewLine { item_id: 99999, qty: 1 }], whatsapp: None, split: vec![], channel: None, day: None },
         );
         assert!(err.is_err());
         let bills: i64 = conn.query_row("SELECT COUNT(*) FROM bills", [], |r| r.get(0)).unwrap();
@@ -1483,9 +1611,25 @@ mod tests {
         assert_eq!(fy_of("2027-04-01").1, "27-28");
         assert_eq!(ex_gst(10000, 5), 9524);
         // credit bill → added to credit_balances
-        save_bill(&mut conn, NewBill { customer: "Sharma Traders".into(), phone: None, mode: "Credit".into(), discount: 0, lines: vec![NewLine { item_id: id, qty: 1 }], whatsapp: None, split: vec![], channel: None }).unwrap();
+        save_bill(&mut conn, NewBill { customer: "Sharma Traders".into(), phone: None, mode: "Credit".into(), discount: 0, lines: vec![NewLine { item_id: id, qty: 1 }], whatsapp: None, split: vec![], channel: None, day: None }).unwrap();
         let st = stats(&conn).unwrap();
         assert_eq!(st.credit_total, 56700); // 540 + 5% GST = 567
         assert_eq!(st.credit_customers, 1);
+    }
+}
+
+#[cfg(test)]
+mod upgrade_tests {
+    #[test]
+    #[ignore]
+    fn upgrade_existing_file() {
+        let p = std::env::var("UPGRADE_DB").unwrap();
+        let c = super::open(std::path::Path::new(&p)).unwrap();
+        let v: i64 = c.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        let lines: i64 = c.query_row("SELECT COUNT(*) FROM hrc_order_lines l JOIN hrc_orders o ON o.id=l.order_id", [], |r| r.get(0)).unwrap();
+        let fk: i64 = c.query_row("PRAGMA foreign_keys", [], |r| r.get(0)).unwrap();
+        println!("version {v} lines {lines} fk {fk}");
+        assert_eq!(lines, 1);
+        assert_eq!(fk, 1);
     }
 }

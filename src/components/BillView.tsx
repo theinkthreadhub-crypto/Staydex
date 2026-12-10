@@ -1,4 +1,4 @@
-import { Ban, FileDown, FileText, History, Pencil, Printer, X } from 'lucide-react'
+import { Ban, FileDown, FileText, History, Pencil, Printer, Trash2, X } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import { v3, type BillDetail, type Settings } from '../lib/api'
 import { usePerms } from '../lib/perms'
@@ -22,6 +22,7 @@ export function BillView({ no, settings, notify, onClose, onEdit, onChanged }: {
   const [d, setD] = useState<BillDetail | null>(null)
   const [hist, setHist] = useState<[string, string, string, string, string][]>([])
   const [cancel, setCancel] = useState<string | null>(null)
+  const [del, setDel] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const load = useCallback(() => {
     v3.billDetail(no).then(setD).catch((e) => notify(String(e)))
@@ -44,6 +45,20 @@ export function BillView({ no, settings, notify, onClose, onEdit, onChanged }: {
       setCancel(null)
       load()
       onChanged?.()
+    } catch (e) {
+      notify(String(e).replace(/^Error: /, ''))
+    } finally {
+      setBusy(false)
+    }
+  }
+  const doDelete = async () => {
+    if (!del || del.trim().length < 3) return notify('Write why this bill is being deleted')
+    setBusy(true)
+    try {
+      await v3.deleteBill(no, del)
+      notify(`${no} deleted`)
+      onChanged?.()
+      onClose()
     } catch (e) {
       notify(String(e).replace(/^Error: /, ''))
     } finally {
@@ -86,7 +101,7 @@ export function BillView({ no, settings, notify, onClose, onEdit, onChanged }: {
                 <p className="mb-1 flex items-center gap-1.5 text-xs font-bold text-muted-foreground uppercase"><History className="size-3.5" aria-hidden /> History</p>
                 {hist.map(([at, user, kind, reason, before]) => (
                   <details key={at} className="border-t py-1.5 text-[13px] first-of-type:border-0">
-                    <summary className="cursor-pointer"><b>{kind === 'edit' ? 'Edited' : 'Cancelled'}</b> {new Date(at).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: 'numeric', minute: '2-digit' })}{user && ` by ${user}`}{reason && ` · ${reason}`}</summary>
+                    <summary className="cursor-pointer"><b>{kind === 'edit' ? 'Edited' : kind === 'delete' ? 'Deleted' : 'Cancelled'}</b> {new Date(at).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: 'numeric', minute: '2-digit' })}{user && ` by ${user}`}{reason && ` · ${reason}`}</summary>
                     <pre className="mt-1 text-xs whitespace-pre-wrap text-muted-foreground">Before: {before}</pre>
                   </details>
                 ))}
@@ -99,6 +114,13 @@ export function BillView({ no, settings, notify, onClose, onEdit, onChanged }: {
                 <div className="flex gap-2"><Button variant="secondary" onClick={() => setCancel(null)}>Keep bill</Button><Button className="flex-1 bg-danger hover:bg-danger/90" disabled={busy} onClick={doCancel}><Ban className="size-4" aria-hidden /> Cancel bill</Button></div>
               </div>
             )}
+            {del !== null && (
+              <div className="mt-4 flex flex-col gap-2 rounded-2xl border-2 border-danger/40 p-3">
+                <p className="text-sm font-bold text-danger">Delete {no}? It goes out of every list and report; stock and due go back. A copy stays in the audit log. This cannot be undone.</p>
+                <Input autoFocus placeholder="Reason (required) — e.g. made by mistake, duplicate" value={del} onChange={(e) => setDel(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && doDelete()} />
+                <div className="flex gap-2"><Button variant="secondary" onClick={() => setDel(null)}>Keep bill</Button><Button className="flex-1 bg-danger hover:bg-danger/90" disabled={busy} onClick={doDelete}><Trash2 className="size-4" aria-hidden /> Delete bill</Button></div>
+              </div>
+            )}
           </div>
         )}
         {d && (
@@ -109,7 +131,8 @@ export function BillView({ no, settings, notify, onClose, onEdit, onChanged }: {
               <Button variant="secondary" size="sm" onClick={() => downloadPdf(no).then((p) => notify(`PDF saved: ${p}`)).catch((e) => notify(String(e)))}><FileDown className="size-4" aria-hidden /> PDF</Button>
             </>}
             <span className="flex-1" />
-            {editable && can('bill_cancel') && cancel === null && <Button variant="ghost" size="sm" className="text-danger" onClick={() => setCancel('')}><Ban className="size-4" aria-hidden /> Cancel bill</Button>}
+            {can('bill_delete') && del === null && cancel === null && <Button variant="ghost" size="sm" className="text-danger" onClick={() => setDel('')}><Trash2 className="size-4" aria-hidden /> Delete</Button>}
+            {editable && can('bill_cancel') && cancel === null && del === null && <Button variant="ghost" size="sm" className="text-danger" onClick={() => setCancel('')}><Ban className="size-4" aria-hidden /> Cancel bill</Button>}
             {editable && can('bill_edit') && onEdit && <Button size="sm" className={cn()} onClick={() => onEdit(no)}><Pencil className="size-4" aria-hidden /> Edit bill</Button>}
           </div>
         )}

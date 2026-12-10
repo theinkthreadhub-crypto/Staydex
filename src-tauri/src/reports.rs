@@ -307,7 +307,7 @@ pub fn bill_register(conn: &Connection, from: &str, to: &str, search: &str, mode
             "SELECT no, created_at, customer, phone,
                     CASE WHEN deleted_at IS NOT NULL THEN 'Cancelled' WHEN split=1 THEN (SELECT group_concat(p.mode || ' ' || printf('%.2f', p.amount/100.0), ' + ') FROM bill_payments p WHERE p.bill_id=bills.id) ELSE mode END,
                     source, user, discount, gst, total FROM bills
-             WHERE day BETWEEN ?1 AND ?2 AND (no LIKE ?3 OR customer LIKE ?3 OR phone LIKE ?3)
+             WHERE hidden = 0 AND day BETWEEN ?1 AND ?2 AND (no LIKE ?3 OR customer LIKE ?3 OR phone LIKE ?3)
                AND CASE WHEN ?6 = 'Cancelled' THEN deleted_at IS NOT NULL ELSE deleted_at IS NULL AND
                    (?6 = '' OR mode = ?6 OR (split = 1 AND EXISTS (SELECT 1 FROM bill_payments p WHERE p.bill_id = bills.id AND p.mode = ?6))) END
                AND (?7 = '' OR source = ?7)
@@ -391,7 +391,7 @@ mod tests {
         crate::auth::create_user(&c, "9876543210", "Owner", "owner", "1234").unwrap();
         let tea: i64 = c.query_row("SELECT id FROM items WHERE code='C01'", [], |r| r.get(0)).unwrap();
         for mode in ["Cash", "UPI", "UPI"] {
-            db::save_bill(&mut c, db::NewBill { customer: "".into(), phone: None, mode: mode.into(), discount: 0, lines: vec![db::NewLine { item_id: tea, qty: 5 }], whatsapp: None, split: vec![], channel: None }).unwrap();
+            db::save_bill(&mut c, db::NewBill { customer: "".into(), phone: None, mode: mode.into(), discount: 0, lines: vec![db::NewLine { item_id: tea, qty: 5 }], whatsapp: None, split: vec![], channel: None, day: None }).unwrap();
         }
         let today = db::today();
         let r = run(&c, &ReportQuery { level: "bill".into(), dim: "mode".into(), from: today.clone(), to: today.clone(), mode: None, source: None }).unwrap();

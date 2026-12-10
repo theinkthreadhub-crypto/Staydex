@@ -27,7 +27,10 @@ export function amountInWords(paise: number): string {
   return `${out} Only`
 }
 
-export function a4Html(d: BillDetail): string {
+export type PageSize = 'A4' | 'A5' | 'A6'
+
+/** Full-page invoice; A5 and A6 use smaller type and margins. */
+export function a4Html(d: BillDetail, size: PageSize = 'A4'): string {
   const s = d.shop
   const gstin = s.gstin?.trim()
   const pay = d.payments.map(([m, a]) => `${m === 'Credit' ? 'Due' : m} ₹${rs(a)}`).join(' + ')
@@ -40,8 +43,9 @@ export function a4Html(d: BillDetail): string {
     .map((g) => `<tr><td>${g.rate}%</td><td class="r">${rs(g.taxable)}</td><td class="r">${rs(Math.floor(g.tax / 2))}</td><td class="r">${rs(g.tax - Math.floor(g.tax / 2))}</td><td class="r">${rs(g.tax)}</td></tr>`)
     .join('')
   return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(d.no)}</title><style>
-@page{size:A4;margin:14mm}
-*{box-sizing:border-box}body{font-family:'Segoe UI',Arial,sans-serif;color:#111;font-size:12px;margin:0}
+@page{size:${size};margin:${size === 'A4' ? 14 : size === 'A5' ? 9 : 5}mm}
+*{box-sizing:border-box}body{font-family:'Segoe UI',Arial,sans-serif;color:#111;font-size:${size === 'A4' ? 12 : size === 'A5' ? 10 : 8}px;margin:0}
+.logo{max-height:${size === 'A6' ? 34 : 56}px;max-width:160px;margin-bottom:6px;display:block}
 h1{font-size:22px;margin:0}.muted{color:#555}.r{text-align:right}
 .top{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2px solid #111;padding-bottom:10px}
 .tag{font-size:15px;font-weight:700;letter-spacing:.08em;border:1.5px solid #111;padding:4px 10px;border-radius:4px}
@@ -51,7 +55,7 @@ table{width:100%;border-collapse:collapse;margin-top:6px}th,td{padding:6px 8px;b
 .tot{width:300px;margin-left:auto;margin-top:8px}.tot td{border:0;padding:3px 8px}.grand td{font-size:16px;font-weight:800;border-top:2px solid #111;padding-top:6px}
 .words{margin-top:10px;font-weight:600}.foot{display:flex;justify-content:space-between;margin-top:40px}.sign{text-align:center;border-top:1px solid #111;padding-top:4px;width:200px}
 </style></head><body>
-<div class="top"><div><h1>${esc(s.shop_name ?? '')}</h1>${s.address ? `<div class="muted">${esc(s.address)}</div>` : ''}${s.phone ? `<div class="muted">Phone: ${esc(s.phone)}</div>` : ''}${gstin ? `<div><b>GSTIN: ${esc(gstin)}</b></div>` : ''}</div>
+<div class="top"><div>${s.logo_png && s.print_logo !== '0' && /^data:image\/(png|jpeg);base64,/.test(s.logo_png) ? `<img class="logo" src="${s.logo_png}" alt="">` : ''}<h1>${esc(s.shop_name ?? '')}</h1>${s.address ? `<div class="muted">${esc(s.address)}</div>` : ''}${s.phone || s.email ? `<div class="muted">${[s.phone ? `Phone: ${esc(s.phone)}` : '', s.email ? esc(s.email) : ''].filter(Boolean).join(' · ')}</div>` : ''}${gstin ? `<div><b>GSTIN: ${esc(gstin)}</b></div>` : ''}${s.fssai ? `<div>FSSAI Lic. No: ${esc(s.fssai)}</div>` : ''}</div>
 <div class="tag">${gstin ? 'TAX INVOICE' : 'INVOICE'}</div></div>
 <div class="grid"><div class="box"><b>Bill to</b>${esc(d.customer)}${d.phone ? `<br>Mobile: ${esc(d.phone)}` : ''}${d.customer_address ? `<br>${esc(d.customer_address)}` : ''}${d.customer_gstin ? `<br>GSTIN: ${esc(d.customer_gstin)}` : ''}</div>
 <div class="box"><b>Invoice</b>No: <b style="display:inline;color:#111;font-size:12px;text-transform:none">${esc(d.no)}</b><br>Date: ${date.toLocaleDateString('en-IN')} ${date.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}${d.place ? `<br>${esc(d.place)}` : ''}${d.user ? `<br>Billed by: ${esc(d.user)}` : ''}</div></div>
@@ -59,14 +63,14 @@ table{width:100%;border-collapse:collapse;margin-top:6px}th,td{padding:6px 8px;b
 <table class="tot"><tr><td>Subtotal</td><td class="r">${rs(d.subtotal)}</td></tr>${d.discount ? `<tr><td>Discount</td><td class="r">−${rs(d.discount)}</td></tr>` : ''}<tr><td>GST</td><td class="r">${rs(d.gst)}</td></tr>${d.round_off ? `<tr><td>Round off</td><td class="r">${rs(d.round_off)}</td></tr>` : ''}<tr class="grand"><td>Total</td><td class="r">₹${rs(d.total)}</td></tr></table>
 <div class="words">${amountInWords(d.total)}</div>
 ${gstRows ? `<table style="width:60%;margin-top:14px"><thead><tr><th>GST rate</th><th class="r">Taxable</th><th class="r">CGST</th><th class="r">SGST</th><th class="r">Total tax</th></tr></thead><tbody>${gstRows}</tbody></table>` : ''}
-${pay ? `<p>Payment: <b>${esc(pay)}</b></p>` : ''}
+${pay ? `<p>Payment: <b>${esc(pay)}</b></p>` : ''}${s.bank_details ? `<p class="muted">Bank: ${esc(s.bank_details)}</p>` : ''}${s.pan ? `<p class="muted">PAN: ${esc(s.pan)}</p>` : ''}
 <div class="foot"><div class="muted">${esc(s.print_footer || 'Thank you for your business!')}</div><div class="sign">For ${esc(s.shop_name ?? '')}<br><br>Authorised signatory</div></div>
 </body></html>`
 }
 
 /** Opens the system print dialog with an A4 invoice. */
-export async function printA4(no: string) {
-  const html = a4Html(await v3.billDetail(no))
+export async function printA4(no: string, size: PageSize = 'A4') {
+  const html = a4Html(await v3.billDetail(no), size)
   const frame = document.createElement('iframe')
   frame.style.cssText = 'position:fixed;width:0;height:0;border:0;right:0;bottom:0'
   document.body.appendChild(frame)
@@ -81,7 +85,8 @@ export async function printA4(no: string) {
 
 /** Prints a bill in the format chosen in Settings → Printing. */
 export function printBill(no: string, settings: Settings): Promise<void> {
-  return settings.print_bill_format === 'a4' ? printA4(no) : v3.printBill(no)
+  const f = settings.print_bill_format
+  return f === 'a4' || f === 'a5' || f === 'a6' ? printA4(no, f.toUpperCase() as PageSize) : v3.printBill(no)
 }
 
 /** File-safe bill number: INV/26-27/00007 → INV-26-27-00007 */
@@ -96,11 +101,21 @@ export async function billPdf(d: BillDetail): Promise<Uint8Array> {
   const W = 210, M = 14
   const r = (p: number) => `Rs. ${rs(p)}`
   let y = M + 2
+  const logo = s.logo_png && s.print_logo !== '0' && /^data:image\/(png|jpeg);base64,/.test(s.logo_png) ? s.logo_png : ''
+  if (logo) {
+    try {
+      const p = doc.getImageProperties(logo)
+      const ratio = p.width / p.height
+      const w = Math.min(50, ratio * 16)
+      doc.addImage(logo, M, y - 2, w, w / ratio)
+      y += 17
+    } catch { /* unreadable image: leave it out */ }
+  }
   doc.setFont('helvetica', 'bold').setFontSize(18).text(s.shop_name ?? '', M, y + 4)
   doc.setFontSize(12).text(gstin ? 'TAX INVOICE' : 'INVOICE', W - M, y + 4, { align: 'right' })
   doc.setFont('helvetica', 'normal').setFontSize(9.5).setTextColor(80)
   y += 10
-  for (const line of [s.address, s.phone ? `Phone: ${s.phone}` : '', gstin ? `GSTIN: ${gstin}` : ''].filter(Boolean) as string[]) {
+  for (const line of [s.address, [s.phone ? `Phone: ${s.phone}` : '', s.email ?? ''].filter(Boolean).join(' · '), gstin ? `GSTIN: ${gstin}` : '', s.fssai ? `FSSAI Lic. No: ${s.fssai}` : ''].filter(Boolean) as string[]) {
     doc.text(line, M, y); y += 4.6
   }
   doc.setDrawColor(20).setLineWidth(0.6).line(M, y, W - M, y)

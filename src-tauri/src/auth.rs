@@ -183,6 +183,8 @@ pub const PERMS: &[(&str, &str)] = &[
     ("order_cancel", "Cancel a running table order"),
     ("bill_edit", "Edit a saved bill"),
     ("bill_cancel", "Cancel a saved bill"),
+    ("bill_delete", "Delete a wrong bill"),
+    ("bill_date", "Bill on an earlier or later date"),
     ("reprint", "Reprint / download bills"),
     ("reports", "Reports and Day Book"),
     ("customers", "Customers and dues"),
@@ -197,7 +199,7 @@ pub const PERMS: &[(&str, &str)] = &[
 pub fn default_perms(role: &str) -> Vec<&'static str> {
     match role {
         "owner" => PERMS.iter().map(|p| p.0).collect(),
-        "manager" => vec!["billing", "discount", "due", "kot_cancel", "order_cancel", "bill_edit", "bill_cancel", "reprint", "reports", "customers", "bookings", "accounts", "staff", "menu"],
+        "manager" => vec!["billing", "bill_date", "discount", "due", "kot_cancel", "order_cancel", "bill_edit", "bill_cancel", "reprint", "reports", "customers", "bookings", "accounts", "staff", "menu"],
         "cashier" => vec!["billing", "discount", "due", "reprint", "customers", "bookings"],
         "waiter" => vec![],
         _ => vec![],

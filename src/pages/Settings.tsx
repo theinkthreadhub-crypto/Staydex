@@ -7,6 +7,7 @@ import { cn } from '../lib/utils'
 import { Field } from './Setup'
 import { Backup, BillNumbering, CloudSync, Import, PlanFeatures, Printing, Toggle, Updates } from './SettingsMore'
 import { loadPerms, useFeatures, type PermInfo } from '../lib/perms'
+import { BusinessDetails, DocumentsCard, LogoCard } from './SettingsBusiness'
 
 const SECTIONS = [
   { id: 'Printing', icon: Printer, color: 'var(--c-indigo)' },
@@ -23,10 +24,10 @@ const SECTIONS = [
 ] as const
 type Section = (typeof SECTIONS)[number]['id']
 
-export function Settings({ settings, edition, role, notify, onSaved, onChanged }: { settings: S; edition: Edition; role: string; notify: (m: string) => void; onSaved: () => void; onChanged: () => void }) {
+export function Settings({ settings, edition, role, notify, onSaved, onChanged, initial }: { settings: S; edition: Edition; role: string; notify: (m: string) => void; onSaved: () => void; onChanged: () => void; initial?: string }) {
   const has = useFeatures()
   const sections = SECTIONS.filter((s) => (s.id !== 'QR ordering' || (edition !== 'retail' && has('qr'))) && (s.id !== 'WhatsApp' || has('whatsapp')))
-  const [sec, setSec] = useState<Section>('Printing')
+  const [sec, setSec] = useState<Section>(SECTIONS.some((x) => x.id === initial) ? (initial as Section) : 'Printing')
   return (
     <div className="flex flex-col gap-5">
       <header className="animate-pop flex flex-wrap items-end gap-4">
@@ -321,20 +322,12 @@ function RolePermissions({ owner, notify }: { owner: boolean; notify: (m: string
 
 function Business({ settings, edition, role, notify, onSaved }: { settings: S; edition: Edition; role: string; notify: (m: string) => void; onSaved: () => void }) {
   const [type, setType] = useState<Edition>(edition)
-  const [f, setF] = useState({ shop_name: settings.shop_name ?? '', gstin: settings.gstin ?? '', phone: settings.phone ?? '', address: settings.address ?? '', daily_goal: String(Math.round(Number(settings.daily_goal || 0) / 100) || '') })
   const can = role !== 'cashier'
   return (
     <div className="flex flex-wrap items-start gap-5">
-      <Card className="flex max-w-[560px] flex-col gap-3 p-6">
-      <Field label="Business name"><Input disabled={!can} value={f.shop_name} onChange={(e) => setF({ ...f, shop_name: e.target.value })} /></Field>
-      <Field label="Address (printed on bills)"><Input disabled={!can} value={f.address} onChange={(e) => setF({ ...f, address: e.target.value })} /></Field>
-      <div className="grid grid-cols-2 gap-3">
-        <Field label="GSTIN"><Input disabled={!can} value={f.gstin} onChange={(e) => setF({ ...f, gstin: e.target.value.toUpperCase() })} /></Field>
-        <Field label="Business phone"><Input disabled={!can} value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} /></Field>
-      </div>
-      <Field label="Daily sales target (₹)"><Input disabled={!can} value={f.daily_goal} inputMode="numeric" onChange={(e) => setF({ ...f, daily_goal: e.target.value.replace(/\D/g, '') })} /></Field>
-      <Button disabled={!can || !f.shop_name.trim()} onClick={async () => { await v2.saveSettingsAny({ ...f, daily_goal: String((Number(f.daily_goal) || 0) * 100) }); notify('Business details saved'); onSaved() }}>Save</Button>
-      </Card>
+      <BusinessDetails settings={settings} canEdit={can} notify={notify} onSaved={onSaved} />
+      <div className="flex w-full max-w-[420px] flex-col gap-5">
+      <LogoCard settings={settings} canEdit={can} notify={notify} onSaved={onSaved} />
       <Card className="flex max-w-[420px] flex-1 flex-col gap-3 p-6">
         <h2 className="text-lg font-extrabold">Business type</h2>
         <p className="text-xs text-muted-foreground">Changing type keeps all bills, menu and customers. Going to Hotel adds Rooms; Restaurant adds Tables and KOT.</p>
@@ -346,6 +339,8 @@ function Business({ settings, edition, role, notify, onSaved }: { settings: S; e
         <Button disabled={role !== 'owner' || type === edition} onClick={async () => { try { await v3.setEdition(type); notify(`Business type changed to ${type}. Reloading…`); setTimeout(() => location.reload(), 900) } catch (err) { notify(String(err)) } }}>Change business type</Button>
         {role !== 'owner' && <p className="text-xs text-muted-foreground">Only the owner can change this.</p>}
       </Card>
+      </div>
+      <DocumentsCard canEdit={can} owner={role === 'owner'} notify={notify} />
     </div>
   )
 }

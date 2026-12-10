@@ -366,7 +366,7 @@ pub fn next_seq(tx: &Transaction, key: &str) -> Res<i64> {
 
 pub fn order_label(tx: &Connection, order_id: i64) -> Res<String> {
     tx.query_row(
-        "SELECT COALESCE('Table ' || t.name, 'Room ' || r.no) FROM hrc_orders o
+        "SELECT COALESCE('Table ' || t.name, 'Room ' || r.no, 'Counter · ' || NULLIF(o.customer,''), 'Counter') FROM hrc_orders o
          LEFT JOIN hrc_tables t ON t.id=o.table_id LEFT JOIN hrc_stays s ON s.id=o.stay_id LEFT JOIN hrc_rooms r ON r.id=s.room_id
          WHERE o.id=?1",
         params![order_id],
@@ -465,7 +465,8 @@ pub fn bill_order(conn: &mut Connection, input: BillOrderInput) -> Res<BillSumma
         .map(|l| PricedLine { item_id: l.item_id, name: l.name, qty: l.qty, price: l.price, gst: l.gst, track_stock: false })
         .collect();
     let phone = clean_phone(&input.phone);
-    let (bill_id, bill) = insert_bill(&tx, &input.customer, &phone, &input.mode, "table", &lines, input.discount, &input.split)?;
+    let counter: bool = tx.query_row("SELECT table_id IS NULL AND stay_id IS NULL FROM hrc_orders WHERE id=?1", params![input.order_id], |r| r.get(0)).map_err(e)?;
+    let (bill_id, bill) = insert_bill(&tx, &input.customer, &phone, &input.mode, if counter { "counter" } else { "table" }, &lines, input.discount, &input.split)?;
     tx.execute(
         "UPDATE hrc_orders SET status='billed', bill_id=?1, closed_at=?2, updated_at=?2, customer=?3, phone=?4 WHERE id=?5",
         params![bill_id, now_iso(), bill.customer, phone, input.order_id],
@@ -476,6 +477,117 @@ pub fn bill_order(conn: &mut Connection, input: BillOrderInput) -> Res<BillSumma
     }
     tx.commit().map_err(e)?;
     Ok(bill)
+}
+
+// ---------------------------------------------------------------- counter running bills
+
+/// A counter customer who keeps eating: the cart becomes a running order (no table), more items are added
+/// later and it is billed like a table. `sent` = quantities already sent to the kitchen on counter KOT `kot_no`.
+pub fn open_counter_order(conn: &mut Connection, customer: &str, phone: &str, lines: &[db::NewLine], sent: &[db::NewLine], kot_no: Option<i64>) -> Res<i64> {
+    crate::auth::can(conn, "billing")?;
+    let tx = conn.transaction().map_err(e)?;
+    let mut name: String = customer.trim().chars().take(40).collect();
+    if name.is_empty() || name == "Walk-in Customer" {
+        name = format!("Counter {}", next_seq(&tx, "counter_run_seq")?);
+    }
+    let now = now_iso();
+    tx.execute(
+        "INSERT INTO hrc_orders(uid, guests, customer, phone, opened_at, updated_at) VALUES (?1,1,?2,?3,?4,?4)",
+        params![uid(), name, clean_phone(phone), now],
+    )
+    .map_err(e)?;
+    let order_id = tx.last_insert_rowid();
+    // lines already on a counter KOT: keep them marked as sent so the kitchen does not get them twice
+    let sent_qty: i64 = sent.iter().map(|l| l.qty.max(0)).sum();
+    let kot_id = if sent_qty > 0 {
+        tx.execute("INSERT INTO hrc_kots(no, order_id, created_at) VALUES (?1,?2,?3)", params![kot_no.unwrap_or(0), order_id, now]).map_err(e)?;
+        Some(tx.last_insert_rowid())
+    } else {
+        None
+    };
+    for l in lines {
+        let done = sent.iter().find(|s| s.item_id == l.item_id).map(|s| s.qty.clamp(0, l.qty)).unwrap_or(0);
+        if done > 0 {
+            let item = get_item(&tx, l.item_id)?;
+            tx.execute(
+                "INSERT INTO hrc_order_lines(order_id, item_id, name, qty, price, gst, note, source, kot_id, created_at) VALUES (?1,?2,?3,?4,?5,?6,'','pos',?7,?8)",
+                params![order_id, item.id, item.name, done, item.price, item.gst, kot_id, now],
+            )
+            .map_err(e)?;
+        }
+        if l.qty > done {
+            add_line(&tx, order_id, l.item_id, l.qty - done, "", "pos")?;
+        }
+    }
+    db::audit(&tx, "counter_running", &name)?;
+    tx.commit().map_err(e)?;
+    Ok(order_id)
+}
+
+#[derive(Serialize, Debug)]
+pub struct RunningView {
+    pub order_id: i64,
+    /// table | counter | room
+    pub kind: String,
+    pub table_id: Option<i64>,
+    pub name: String,
+    pub amount: i64,
+    pub unsent: i64,
+    pub opened_at: String,
+    pub pending_qr: i64,
+}
+
+/// Every open order: tables, counter customers and room service.
+pub fn list_running(conn: &Connection) -> Res<Vec<RunningView>> {
+    let mut st = conn
+        .prepare(
+            "SELECT o.id, CASE WHEN o.table_id IS NOT NULL THEN 'table' WHEN o.stay_id IS NOT NULL THEN 'room' ELSE 'counter' END,
+                    o.table_id, COALESCE(t.name, 'Room ' || r.no, NULLIF(o.customer,''), 'Counter'),
+                    COALESCE((SELECT SUM(l.qty*l.price) FROM hrc_order_lines l WHERE l.order_id=o.id AND l.void=0),0),
+                    COALESCE((SELECT COUNT(*) FROM hrc_order_lines l WHERE l.order_id=o.id AND l.void=0 AND l.kot_id IS NULL),0),
+                    o.opened_at,
+                    CASE WHEN o.table_id IS NULL THEN 0 ELSE (SELECT COUNT(*) FROM hrc_qr_requests q WHERE q.table_id=o.table_id AND q.status='pending') END
+             FROM hrc_orders o LEFT JOIN hrc_tables t ON t.id=o.table_id
+             LEFT JOIN hrc_stays s ON s.id=o.stay_id LEFT JOIN hrc_rooms r ON r.id=s.room_id
+             WHERE o.status='open' AND (o.stay_id IS NULL OR EXISTS (SELECT 1 FROM hrc_order_lines l WHERE l.order_id=o.id AND l.void=0))
+             ORDER BY CASE WHEN o.table_id IS NOT NULL THEN 0 WHEN o.stay_id IS NULL THEN 1 ELSE 2 END, t.sort, o.opened_at",
+        )
+        .map_err(e)?;
+    let rows = st
+        .query_map([], |r| {
+            Ok(RunningView { order_id: r.get(0)?, kind: r.get(1)?, table_id: r.get(2)?, name: r.get(3)?, amount: r.get(4)?, unsent: r.get(5)?, opened_at: r.get(6)?, pending_qr: r.get(7)? })
+        })
+        .map_err(e)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(e)?;
+    Ok(rows)
+}
+
+#[derive(Serialize, Debug)]
+pub struct KotEvent {
+    pub id: i64,
+    pub no: i64,
+    pub place: String,
+    pub items: String,
+    pub qty: i64,
+    pub user: String,
+    pub created_at: String,
+}
+
+/// KOTs written after `after_id` (for the new-KOT popup). `after_id` 0 returns only the newest id.
+pub fn kots_after(conn: &Connection, after_id: i64) -> Res<Vec<KotEvent>> {
+    let sql = if after_id <= 0 {
+        "SELECT id, no, place, items, qty, user, created_at FROM kot_log ORDER BY id DESC LIMIT 1"
+    } else {
+        "SELECT id, no, place, items, qty, user, created_at FROM kot_log WHERE id > ?1 ORDER BY id LIMIT 10"
+    };
+    let mut st = conn.prepare(sql).map_err(e)?;
+    let map = |r: &rusqlite::Row| Ok(KotEvent { id: r.get(0)?, no: r.get(1)?, place: r.get(2)?, items: r.get(3)?, qty: r.get(4)?, user: r.get(5)?, created_at: r.get(6)? });
+    let rows = if after_id <= 0 { st.query_map([], map) } else { st.query_map(params![after_id], map) }
+        .map_err(e)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(e)?;
+    Ok(rows)
 }
 
 pub fn cancel_order(conn: &mut Connection, order_id: i64, reason: &str) -> Res<()> {
@@ -898,6 +1010,35 @@ mod tests {
 
     fn item(c: &Connection, code: &str) -> i64 {
         c.query_row("SELECT id FROM items WHERE code=?1", params![code], |r| r.get(0)).unwrap()
+    }
+
+    #[test]
+    fn counter_running_order_and_delete_bill() {
+        let mut c = setup();
+        let m = item(&c, "M01");
+        let b = item(&c, "B01");
+        // 2 x M01 already on counter KOT 7, 3 x B01 not sent yet
+        let id = open_counter_order(&mut c, "Ramesh", "9876543210", &[db::NewLine { item_id: m, qty: 2 }, db::NewLine { item_id: b, qty: 3 }], &[db::NewLine { item_id: m, qty: 2 }], Some(7)).unwrap();
+        let run = list_running(&c).unwrap();
+        let r = run.iter().find(|r| r.order_id == id).unwrap();
+        assert_eq!((r.kind.as_str(), r.name.as_str(), r.unsent), ("counter", "Ramesh", 1));
+        add_item(&mut c, id, m, 1, "").unwrap();
+        let k = send_kot(&mut c, id).unwrap().unwrap();
+        assert_eq!(k.table, "Counter · Ramesh");
+        assert_eq!(k.lines.iter().map(|l| l.1).sum::<i64>(), 4, "only the 3 new B01 and 1 new M01 go to the kitchen");
+        assert!(kots_after(&c, 0).unwrap()[0].no == k.no);
+        let bill = bill_order(&mut c, BillOrderInput { order_id: id, mode: "Cash".into(), discount: 0, customer: "Ramesh".into(), phone: "".into(), split: vec![], whatsapp: Some(false) }).unwrap();
+        let qty: i64 = c.query_row("SELECT SUM(qty) FROM bill_lines l JOIN bills b ON b.id=l.bill_id WHERE b.no=?1", params![bill.no], |r| r.get(0)).unwrap();
+        assert_eq!(qty, 6);
+        assert!(list_running(&c).unwrap().iter().all(|r| r.order_id != id));
+        // auto name when no customer
+        let id2 = open_counter_order(&mut c, "", "", &[db::NewLine { item_id: b, qty: 1 }], &[], None).unwrap();
+        assert_eq!(get_order(&c, id2).unwrap().customer, "Counter 1");
+        // delete the wrong bill: gone from every list
+        db::delete_bill(&mut c, &bill.no, "made by mistake").unwrap();
+        let shown: i64 = c.query_row("SELECT COUNT(*) FROM bills WHERE no=?1 AND hidden=1 AND deleted_at IS NOT NULL", params![bill.no], |r| r.get(0)).unwrap();
+        assert_eq!(shown, 1);
+        assert!(db::delete_bill(&mut c, &bill.no, "again").is_err());
     }
 
     #[test]

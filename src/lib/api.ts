@@ -126,6 +126,8 @@ export const api = {
 export type Role = 'owner' | 'manager' | 'cashier' | 'waiter'
 export type User = { id: number; phone: string; name: string; role: Role }
 export type Edition = 'retail' | 'restaurant' | 'hotel'
+export type RunningView = { order_id: number; kind: 'table' | 'counter' | 'room'; table_id: number | null; name: string; amount: number; unsent: number; opened_at: string; pending_qr: number }
+export type KotEvent = { id: number; no: number; place: string; items: string; qty: number; user: string; created_at: string }
 export type TableView = { id: number; name: string; area: string; seats: number; qr_token: string; order_id: number | null; guests: number; amount: number; unsent: number; opened_at: string | null; pending_qr: number }
 export type OrderLine = { id: number; item_id: number; name: string; qty: number; price: number; gst: number; note: string; source: 'pos' | 'qr'; kot_no: number | null }
 export type OrderView = { id: number; table: string | null; room: string | null; guests: number; customer: string; phone: string; opened_at: string; lines: OrderLine[] }
@@ -221,7 +223,7 @@ export type BackupInfo = { default_dir: string; extra_dir: string; drives: strin
 export type DayBook3 = DayBook & { income: number; expense: number; income_by: [string, number, number][]; expense_by: [string, number, number][]; cash_in_hand: number; net: number; reservations: number }
 
 export const v3 = {
-  saveBill: (bill: NewBill & { split: Pay[]; whatsapp?: boolean; channel?: string }): Promise<BillSummary> => (isDesktop ? invoke('save_bill', { bill }) : api.saveBill(bill)),
+  saveBill: (bill: NewBill & { split: Pay[]; whatsapp?: boolean; channel?: string; day?: string }): Promise<BillSummary> => (isDesktop ? invoke('save_bill', { bill }) : api.saveBill(bill)),
   billOrder: (input: { order_id: number; mode: PaymentMode; discount: number; customer: string; phone: string; split: Pay[]; whatsapp?: boolean }): Promise<BillSummary> => call('bill_order', { input }),
   checkOut: (input: { stay_id: number; nights: number; mode: PaymentMode; discount: number; split: Pay[] }): Promise<BillSummary> => call('check_out', { input }),
 
@@ -236,6 +238,10 @@ export const v3 = {
   saveDownload: (name: string, bytes: Uint8Array, open = true): Promise<string> => call('save_download', { name, bytes: Array.from(bytes), open }),
   fySessions: (): Promise<[string, string, string, number, number][]> => call('fy_sessions'),
   cancelBill: (no: string, reason: string): Promise<void> => call('cancel_bill', { no, reason }),
+  deleteBill: (no: string, reason: string): Promise<void> => call('delete_bill', { no, reason }),
+  openCounterOrder: (customer: string, phone: string, lines: { item_id: number; qty: number }[], sent: { item_id: number; qty: number }[], kotNo: number | null): Promise<OrderView> => call('open_counter_order', { customer, phone, lines, sent, kotNo }),
+  listRunning: (): Promise<RunningView[]> => call('list_running'),
+  kotsAfter: (after: number): Promise<KotEvent[]> => call('kots_after', { after }),
   editBill: (input: { no: string; customer: string; phone: string; mode: PaymentMode; discount: number; lines: { item_id: number; qty: number }[]; split: Pay[]; reason: string }): Promise<BillSummary> => call('edit_bill', { input }),
   billHistory: (no: string): Promise<[string, string, string, string, string][]> => call('bill_history', { no }),
   reportBills: (q: { level: string; dim: string; from: string; to: string; mode?: string; source?: string }, key: string): Promise<BillRow[]> => call('report_bills', { q, key }),
@@ -271,6 +277,12 @@ export const v3 = {
   cloudTest: (): Promise<string> => call('cloud_test'),
   cloudSyncNow: (): Promise<number> => call('cloud_sync_now'),
   installUpdate: (url: string): Promise<void> => call('install_update', { url }),
+  installUpdateFile: (path: string): Promise<void> => call('install_update_file', { path }),
+  openLink: (url: string): Promise<void> => call('open_link', { url }),
+  listDocuments: (): Promise<DocInfo[]> => call('list_documents'),
+  addDocument: (path: string, name: string): Promise<void> => call('add_document', { path, name }),
+  openDocument: (id: number): Promise<void> => call('open_document', { id }),
+  removeDocument: (id: number): Promise<void> => call('remove_document', { id }),
 
   listCustomers: (search: string, limit = 100, offset = 0): Promise<Customer[]> => call('list_customers', { search, limit, offset }),
   findCustomer: (phone: string): Promise<Customer | null> => (isDesktop ? invoke('find_customer', { phone }) : delay(null)),
@@ -323,6 +335,7 @@ export type PurchaseRow = { id: number; day: string; supplier: string; invoice_n
 export type Token = { no: number; bill_no: string; status: 'preparing' | 'ready' | 'served'; at: string }
 export type OutletLink = { name: string; path: string }
 export type OutletSummary = { name: string; path: string; this_pc: boolean; bills: number; sales: number; gst: number; due: number; last_bill: string; error: string }
+export type DocInfo = { id: number; name: string; file: string; size: number; user: string; created_at: string }
 export type UpdateInfo = { current: string; latest: string; available: boolean; url: string; notes: string }
 export type CloudLink = { hotel: string; name: string; owner: string; phone: string; business_type: string; features: string[] }
 export type CloudStatus = { configured: boolean; on: boolean; url: string; hotel: string; every_min: number; pending: number; last_ok: string; last_try: string; last_error: string; sent_total: number }

@@ -1,10 +1,10 @@
-import { AlertTriangle, ArrowDownRight, ArrowUpRight, ChevronRight, Clock, Plus, ReceiptText, ShoppingBag, UtensilsCrossed, Wallet } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { AlertTriangle, ArrowDownRight, ArrowUpRight, ChevronRight, Plus, ReceiptText, ShoppingBag, Wallet } from 'lucide-react'
 import { Badge, Button, Card, IconTile } from '../components/ui'
 import { Clickable } from '../components/Clickable'
 import { PRESETS } from '../components/DateRange'
 import type { Go } from '../lib/nav'
-import { isDesktop, v2, type BillSummary, type Settings, type Stats, type TableView } from '../lib/api'
+import { type BillSummary, type RunningView, type Settings, type Stats } from '../lib/api'
+import { RunningStrip } from '../components/RunningStrip'
 import { cn, inr } from '../lib/utils'
 
 const avatarColors = ['var(--c-blue)', 'var(--c-orange)', 'var(--c-purple)', 'var(--c-teal)', 'var(--c-pink)', 'var(--c-indigo)', 'var(--c-green)']
@@ -20,23 +20,9 @@ const dayLabel = (iso: string, i: number, n: number) =>
 
 const timeOf = (iso: string) => new Date(iso).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' }).toUpperCase()
 
-type Props = { stats: Stats | null; bills: BillSummary[]; settings: Settings; horeca: boolean; onNewBill: () => void; onOpenTable: (tableId: number) => void; onTables: () => void; go: Go }
+type Props = { stats: Stats | null; bills: BillSummary[]; settings: Settings; horeca: boolean; onNewBill: () => void; onOpenOrder: (r: RunningView) => void; onTables: () => void; go: Go }
 
-const since = (iso: string | null) => {
-  if (!iso) return ''
-  const m = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60000))
-  return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${m % 60}m`
-}
-
-export function Dashboard({ stats, bills, settings, horeca, onNewBill, onOpenTable, onTables, go }: Props) {
-  const [running, setRunning] = useState<TableView[]>([])
-  useEffect(() => {
-    if (!horeca || !isDesktop) return
-    const load = () => v2.listTables().then((t) => setRunning(t.filter((x) => x.order_id !== null))).catch(() => {})
-    load()
-    const t = setInterval(load, 5000)
-    return () => clearInterval(t)
-  }, [horeca])
+export function Dashboard({ stats, bills, settings, horeca, onNewBill, onOpenOrder, onTables, go }: Props) {
   if (!stats) return null
   const goal = Number(settings.daily_goal) || 5000000
   const avg = stats.today_bills ? Math.round(stats.today_sales / stats.today_bills) : 0
@@ -73,23 +59,7 @@ export function Dashboard({ stats, bills, settings, horeca, onNewBill, onOpenTab
         </Button>
       </header>
 
-      {horeca && (
-        <Card className="animate-pop flex flex-wrap items-center gap-3 p-4">
-          <span className="flex items-center gap-2 pl-1 text-[15px] font-extrabold"><UtensilsCrossed className="size-5 text-primary" aria-hidden /> Running tables</span>
-          <span className="rounded-full bg-muted px-2.5 py-0.5 text-xs font-bold">{running.length}</span>
-          {running.map((t) => (
-            <button key={t.id} onClick={() => onOpenTable(t.id)} title="Open to add items or settle" className="flex cursor-pointer items-center gap-3 rounded-2xl bg-muted px-4 py-2.5 text-left transition-transform hover:-translate-y-0.5">
-              <span className="text-lg font-extrabold">{t.name}</span>
-              <span className="flex flex-col leading-tight">
-                <span className="num text-sm font-bold">{inr(t.amount)}</span>
-                <span className="flex items-center gap-1 text-[11px] font-semibold text-muted-foreground"><Clock className="size-3" aria-hidden />{since(t.opened_at)}{t.unsent > 0 && <span className="text-warning"> · {t.unsent} new</span>}</span>
-              </span>
-            </button>
-          ))}
-          {!running.length && <span className="text-sm text-muted-foreground">No table is running right now.</span>}
-          <Button variant="secondary" size="sm" className="ml-auto" onClick={onTables}><Plus className="size-4" aria-hidden /> Table order</Button>
-        </Card>
-      )}
+      {horeca && <RunningStrip onOpen={onOpenOrder} action={<Button variant="secondary" size="sm" onClick={onTables}><Plus className="size-4" aria-hidden /> Table order</Button>} />}
 
       <section className="flex flex-wrap gap-6">
         <Clickable title="Open today's Day Book" onClick={() => go('reports', { range: R.today })} className="animate-pop min-w-0 flex-[2_1_520px] p-7">
