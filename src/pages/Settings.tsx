@@ -1,13 +1,14 @@
 import QRCode from 'qrcode'
-import { BadgeCheck, Building2, CalendarRange, Cloud as CloudIcon, Download as DownloadIcon, FileSpreadsheet, HardDrive, MessageCircle, Plus, Printer, QrCode, RefreshCw, Trash2, Users as UsersIcon, Wifi } from 'lucide-react'
+import { Activity, BadgeCheck, ScrollText, Building2, CalendarRange, Cloud as CloudIcon, Download as DownloadIcon, FileSpreadsheet, HardDrive, MessageCircle, Plus, Printer, QrCode, RefreshCw, Trash2, Users as UsersIcon, Wifi } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
-import { Badge, Button, Card, Input } from '../components/ui'
+import { Badge, Button, Card, Input, Segmented } from '../components/ui'
 import { v2, v3, type Edition, type Role, type Settings as S, type TableView, type User, type WaMsg, type WaStatus } from '../lib/api'
 import { cn } from '../lib/utils'
 import { Field } from './Setup'
 import { Backup, BillNumbering, CloudSync, Import, PlanFeatures, Printing, Toggle, Updates } from './SettingsMore'
 import { loadPerms, useFeatures, type PermInfo } from '../lib/perms'
 import { BusinessDetails, DocumentsCard, LogoCard } from './SettingsBusiness'
+import { Logs, PrinterHealth } from './SettingsLogs'
 
 const SECTIONS = [
   { id: 'Printing', icon: Printer, color: 'var(--c-indigo)' },
@@ -21,12 +22,14 @@ const SECTIONS = [
   { id: 'Cloud sync', icon: CloudIcon, color: 'var(--c-blue)' },
   { id: 'Plan & features', icon: BadgeCheck, color: 'var(--c-teal)' },
   { id: 'Updates', icon: DownloadIcon, color: 'var(--c-blue)' },
+  { id: 'Printer health', icon: Activity, color: 'var(--c-green)' },
+  { id: 'Logs', icon: ScrollText, color: 'var(--c-orange)' },
 ] as const
 type Section = (typeof SECTIONS)[number]['id']
 
 export function Settings({ settings, edition, role, notify, onSaved, onChanged, initial }: { settings: S; edition: Edition; role: string; notify: (m: string) => void; onSaved: () => void; onChanged: () => void; initial?: string }) {
   const has = useFeatures()
-  const sections = SECTIONS.filter((s) => (s.id !== 'QR ordering' || (edition !== 'retail' && has('qr'))) && (s.id !== 'WhatsApp' || has('whatsapp')))
+  const sections = SECTIONS.filter((s) => (s.id !== 'QR ordering' || (edition !== 'retail' && has('qr'))) && (s.id !== 'WhatsApp' || has('whatsapp')) && (s.id !== 'Logs' || role === 'owner' || role === 'manager'))
   const [sec, setSec] = useState<Section>(SECTIONS.some((x) => x.id === initial) ? (initial as Section) : 'Printing')
   return (
     <div className="flex flex-col gap-5">
@@ -53,10 +56,30 @@ export function Settings({ settings, edition, role, notify, onSaved, onChanged, 
           {sec === 'Cloud sync' && <CloudSync role={role} notify={notify} />}
           {sec === 'Plan & features' && <PlanFeatures role={role} notify={notify} />}
           {sec === 'Updates' && <Updates role={role} notify={notify} />}
+          {sec === 'Printer health' && <PrinterHealth settings={settings} role={role} notify={notify} onSaved={onSaved} />}
+          {sec === 'Logs' && <Logs role={role} notify={notify} />}
           {sec === 'Bill number & year' && <BillNumbering settings={settings} role={role} notify={notify} onSaved={onSaved} />}
         </div>
       </div>
     </div>
+  )
+}
+
+const to12 = (t: string) => { const [h, m] = t.split(':').map(Number); return { h: ((h + 11) % 12) + 1, m: m || 0, pm: h >= 12 } }
+const fmt12 = (t: string) => { const x = to12(t); return `${x.h}:${String(x.m).padStart(2, '0')} ${x.pm ? 'PM' : 'AM'}` }
+
+/** Time in 12-hour form (hour, minute, AM / PM); stored as HH:MM. */
+function TimeAmPm({ value, onChange }: { value: string; onChange: (t: string) => void }) {
+  const { h, m, pm } = to12(value || '22:00')
+  const out = (hh: number, mm: number, p: boolean) => onChange(`${String((hh % 12) + (p ? 12 : 0)).padStart(2, '0')}:${String(mm).padStart(2, '0')}`)
+  const sel = 'h-9 cursor-pointer rounded-xl bg-muted px-2 text-sm font-semibold'
+  return (
+    <span className="flex items-center gap-1.5">
+      <select aria-label="Hour" className={sel} value={h} onChange={(e) => out(Number(e.target.value), m, pm)}>{Array.from({ length: 12 }, (_, i) => i + 1).map((x) => <option key={x} value={x}>{x}</option>)}</select>
+      <span>:</span>
+      <select aria-label="Minute" className={sel} value={m} onChange={(e) => out(h, Number(e.target.value), pm)}>{Array.from({ length: 12 }, (_, i) => i * 5).map((x) => <option key={x} value={x}>{String(x).padStart(2, '0')}</option>)}</select>
+      <Segmented options={['AM', 'PM'] as const} value={pm ? 'PM' : 'AM'} onChange={(v) => out(h, m, v === 'PM')} className="min-w-[110px]" />
+    </span>
   )
 }
 
@@ -65,14 +88,14 @@ function AutoDayBook({ settings, role, notify, onSaved }: { settings: S; role: s
   const [time, setTime] = useState(settings.wa_daybook_time || '22:00')
   const save = async (o: boolean, t: string) => {
     await v2.saveSettingsAny({ wa_daybook_auto: o ? '1' : '0', wa_daybook_time: t })
-    notify(o ? `Day Book will go to the owner's WhatsApp every day at ${t}` : 'Automatic Day Book switched off')
+    notify(o ? `Day Book will go to the owner's WhatsApp every day at ${fmt12(t)}` : 'Automatic Day Book switched off')
     onSaved()
   }
   return (
     <div className="flex flex-col gap-2 border-t pt-4">
       <Toggle checked={on} onChange={(v) => { if (role === 'cashier') return; setOn(v); save(v, time) }} label="Send Day Book to owner every day" hint="Sales, payments, expenses and cash in hand, on the owner's login mobile" />
       {on && (
-        <label className="flex items-center gap-2 pl-[52px] text-sm font-semibold">At <input type="time" value={time} onChange={(e) => setTime(e.target.value)} onBlur={() => save(true, time)} className="rounded-lg bg-muted px-2 py-1" /></label>
+        <div className="flex flex-wrap items-center gap-2 pl-[52px] text-sm font-semibold">At <TimeAmPm value={time} onChange={(t) => { setTime(t); save(true, t) }} /></div>
       )}
     </div>
   )
@@ -175,16 +198,20 @@ function QrOrdering({ notify, settings, onSaved }: { notify: (m: string) => void
   const [lan, setLan] = useState<{ ip: string | null; port: number; running: boolean } | null>(null)
   const [tables, setTables] = useState<TableView[]>([])
   const [imgs, setImgs] = useState<Record<number, string>>({})
+  const [links, setLinks] = useState<Record<number, string>>({})
   const [nt, setNt] = useState({ name: '', area: 'Ground', seats: '4' })
   const load = useCallback(async () => {
-    const [l, t] = await Promise.all([v2.lanInfo(), v2.listTables()])
+    const [l, t, cloud] = await Promise.all([v2.lanInfo(), v2.listTables(), v3.qrLinks().catch(() => ({} as Record<number, string>))])
     setLan(l)
     setTables(t)
-    if (l.ip) {
-      const out: Record<number, string> = {}
-      for (const tb of t) out[tb.id] = await QRCode.toDataURL(`http://${l.ip}:${l.port}/t/${tb.qr_token}`, { margin: 1, width: 220 })
-      setImgs(out)
+    setLinks(cloud)
+    const out: Record<number, string> = {}
+    for (const tb of t) {
+      // the cloud link works on the guest's own mobile data; otherwise the shop Wi-Fi link
+      const link = cloud[tb.id] ?? (l.ip ? `http://${l.ip}:${l.port}/t/${tb.qr_token}` : '')
+      if (link) out[tb.id] = await QRCode.toDataURL(link, { margin: 1, width: 220 })
     }
+    setImgs(out)
   }, [])
   useEffect(() => { load().catch((e) => notify(String(e))) }, [load, notify])
   const base = lan?.ip ? `http://${lan.ip}:${lan.port}` : ''
@@ -200,7 +227,10 @@ function QrOrdering({ notify, settings, onSaved }: { notify: (m: string) => void
           <div className="mt-3 max-w-[520px]">
             <Toggle checked={settings.qr_on !== '0'} onChange={async (v) => { await v2.saveSettingsAny({ qr_on: v ? '1' : '0' }); onSaved(); notify(v ? 'QR ordering is on' : 'QR ordering is off: guests see "ask your waiter"') }} label="QR ordering on" hint="Turn off when the kitchen is closed or busy. Guests can still see what they ordered." />
           </div>
-          <p className="mt-1 text-xs text-muted-foreground">Guests also get Call waiter, Water and Bill please buttons; requests pop up on every screen.</p>
+          <div className="max-w-[520px]">
+            <Toggle checked={settings.qr_cloud !== '0'} onChange={async (v) => { await v2.saveSettingsAny({ qr_cloud: v ? '1' : '0' }); onSaved(); notify(v ? 'QR codes now work on the guest\'s own internet (print them again)' : 'QR codes work on the shop Wi-Fi only (print them again)'); load().catch(() => {}) }} label="Guests order on their own internet" hint={Object.keys(links).length ? 'On: QR codes open the HoReCa One cloud, so mobile data works. New orders reach this PC in about 10 seconds.' : 'Needs Settings → Cloud sync to be connected. Until then QR codes work on the shop Wi-Fi.'} />
+          </div>
+          <p className="mt-1 text-xs text-muted-foreground">Guests also get Call waiter, Water and Bill please buttons; requests pop up on every screen. After changing how guests order, print the table QR codes again.</p>
           <p className="mt-1 text-xs text-muted-foreground">On first start Windows may ask to allow HoReCa One on private networks: choose Allow. Keep this PC's IP fixed in the router so printed QR codes keep working. Ordering over mobile data (cloud) comes with HoReCa One Cloud.</p>
         </div>
         <Button variant="secondary" onClick={() => window.print()}><Printer className="size-4" aria-hidden /> Print QR cards</Button>

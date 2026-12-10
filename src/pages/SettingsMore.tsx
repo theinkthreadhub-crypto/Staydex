@@ -519,17 +519,22 @@ export function CloudSync({ role, notify }: { role: string; notify: (m: string) 
   }, [load, notify])
   const owner = role === 'owner'
   const [pw, setPw] = useState('')
+  const [npw, setNpw] = useState<{ a: string; b: string } | null>(null)
   const connect = async () => {
     if (!f.hotel || !pw) return
+    if (npw && (npw.a.length < 6 || npw.a !== npw.b)) return notify(npw.a.length < 6 ? 'The new password needs at least 6 characters' : 'The two new passwords do not match')
     setBusy(true)
     try {
-      const r = await v3.cloudLink(f.url, f.hotel, pw)
+      const r = await v3.cloudLink(f.url, f.hotel, pw, npw?.a ?? '')
       setPw('')
+      setNpw(null)
       setF({ ...f, hotel: r.hotel, on: true })
       notify(`Connected to ${r.name || r.hotel}. Bills now go to the cloud by themselves.`)
       v3.cloudSyncNow().catch(() => {})
     } catch (err) {
-      notify(String(err))
+      const m = String(err).replace(/^Error: /, '')
+      if (m.startsWith('MUST_CHANGE_PASSWORD')) { setNpw({ a: '', b: '' }); notify('Choose your own password to finish connecting') }
+      else notify(m)
     } finally {
       setBusy(false)
       load()
@@ -579,6 +584,13 @@ export function CloudSync({ role, notify }: { role: string; notify: (m: string) 
         <p className="text-xs text-muted-foreground">Enter the Hotel ID and the owner password of the HoReCa One cloud. The sync key and your plan come by themselves; sync starts at once.</p>
         <Field label="Hotel ID"><Input disabled={!owner} value={f.hotel} onChange={(e) => setF({ ...f, hotel: e.target.value.toUpperCase().replace(/[^A-Z0-9-]/g, '') })} placeholder="e.g. SHUBH123" /></Field>
         <Field label="Owner password (cloud)"><Input disabled={!owner} type="password" value={pw} onChange={(e) => setPw(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') connect() }} placeholder="Not saved on this PC" /></Field>
+        {npw && (
+          <div className="flex flex-col gap-2 rounded-2xl bg-warning-soft p-3">
+            <p className="text-sm font-semibold text-warning">The password from support is temporary. Choose your own (at least 6 characters):</p>
+            <Input type="password" placeholder="New password" value={npw.a} onChange={(e) => setNpw({ ...npw, a: e.target.value })} />
+            <Input type="password" placeholder="New password again" value={npw.b} onChange={(e) => setNpw({ ...npw, b: e.target.value })} onKeyDown={(e) => { if (e.key === 'Enter') connect() }} />
+          </div>
+        )}
         <Button size="lg" disabled={!owner || busy || !f.hotel || !pw} onClick={connect}>{busy ? 'Connecting…' : st.configured ? 'Reconnect' : 'Connect'}</Button>
         {st.configured && <Toggle checked={f.on} onChange={(v) => { const n = { ...f, on: v }; setF(n); save(n) }} label="Sync to cloud" hint="Turn off to keep everything only on this PC" />}
         <details className="text-sm">

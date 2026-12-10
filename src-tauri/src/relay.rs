@@ -1,0 +1,189 @@
+//! QR ordering over the internet (guest's own mobile data) through the HoReCa One cloud.
+//!
+//! The PC publishes the menu and table QR codes to the cloud. A guest scans the table QR
+//! (https://<cloud>/o/<HOTEL>/<table token>), sees the menu, orders, and calls the waiter. Every few seconds the PC
+//! pulls new orders and calls from the cloud (they then pop up like Wi-Fi QR orders) and sends back what each table
+//! has ordered, so the guest's phone shows it. Billing never waits for any of this.
+
+use crate::cloud::{self, Config};
+use crate::db::{self, e, Res};
+use crate::{guestx, horeca};
+use rusqlite::{params, Connection};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+
+fn setting(conn: &Connection, key: &str) -> String {
+    conn.query_row("SELECT value FROM settings WHERE key=?1", params![key], |r| r.get::<_, String>(0)).unwrap_or_default()
+}
+
+fn put(conn: &Connection, key: &str, v: &str) -> Res<()> {
+    conn.execute("INSERT INTO settings(key,value) VALUES (?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value", params![key, v]).map_err(e)?;
+    Ok(())
+}
+
+/// QR codes point to the cloud when the cloud is connected and the owner has not chosen "Wi-Fi only".
+pub fn enabled(conn: &Connection) -> bool {
+    let c = cloud::config(conn);
+    c.on && !c.hotel.is_empty() && !c.key.is_empty() && setting(conn, "qr_cloud") != "0" && crate::licence::on(conn, "qr")
+}
+
+/// Guest link for a table's QR when ordering over the internet is on.
+/// Only after the cloud has taken the menu once (an older cloud without cloud QR keeps the Wi-Fi links).
+pub fn guest_url(conn: &Connection, token: &str) -> Option<String> {
+    if !enabled(conn) || setting(conn, "qr_cloud_ok") != "1" {
+        return None;
+    }
+    let c = cloud::config(conn);
+    Some(format!("{}/o/{}/{token}", c.url, c.hotel))
+}
+
+fn menu_doc(conn: &Connection) -> Res<Value> {
+    let s = db::get_settings(conn)?;
+    let mut st = conn.prepare("SELECT qr_token, name FROM hrc_tables WHERE deleted_at IS NULL ORDER BY sort, name").map_err(e)?;
+    let tables: Vec<Value> = st.query_map([], |r| Ok(json!({ "token": r.get::<_, String>(0)?, "name": r.get::<_, String>(1)? }))).map_err(e)?.collect::<Result<_, _>>().map_err(e)?;
+    let items: Vec<Value> = db::list_items(conn)?
+        .into_iter()
+        .filter(|i| i.kind == "menu")
+        // guests see the price they pay (GST included)
+        .map(|i| json!({ "id": i.id, "name": i.name, "cat": i.cat, "price": if i.gst_incl { i.price } else { i.price * (100 + i.gst) / 100 }, "gst": 0, "veg": i.veg }))
+        .collect();
+    Ok(json!({ "shop": s.get("shop_name").cloned().unwrap_or_default(), "on": guestx::qr_on(conn), "tables": tables, "items": items }))
+}
+
+fn call(cfg: &Config, path: &str, body: &Value) -> Res<Value> {
+    let r = ureq::post(&format!("{}{path}", cfg.url))
+        .set("X-Setu-Hotel", &cfg.hotel)
+        .set("X-Setu-Sync", &cfg.key)
+        .set("User-Agent", "HoReCa-One-Desktop/1.0")
+        .timeout(std::time::Duration::from_secs(15))
+        .send_json(body.clone());
+    match r {
+        Ok(resp) => resp.into_json().map_err(e),
+        Err(ureq::Error::Status(code, resp)) => {
+            let v: Value = resp.into_json().unwrap_or(Value::Null);
+            Err(format!("Cloud QR ({code}): {}", v["error"].as_str().unwrap_or("error")))
+        }
+        Err(_) => Err("No internet".into()),
+    }
+}
+
+/// One round: publish the menu when it changed (or every 10 minutes), take new orders and calls, send table status.
+pub fn tick(conn: &mut Connection, last_publish: &mut std::time::Instant) -> Res<usize> {
+    if !enabled(conn) {
+        return Ok(0);
+    }
+    // an older cloud without cloud QR: ask again only every 10 minutes
+    if setting(conn, "qr_cloud_ok") == "0" && last_publish.elapsed().as_secs() < 600 {
+        return Ok(0);
+    }
+    let cfg = cloud::config(conn);
+    let doc = menu_doc(conn)?;
+    let hash = hex::encode(Sha256::digest(doc.to_string().as_bytes()));
+    if hash != setting(conn, "qr_cloud_hash") || last_publish.elapsed().as_secs() > 600 {
+        if let Err(m) = call(&cfg, "/api/relay/publish", &doc) {
+            if m.contains("(404)") {
+                put(conn, "qr_cloud_ok", "0")?; // this cloud has no cloud QR yet: QR codes stay on Wi-Fi
+                *last_publish = std::time::Instant::now();
+            }
+            return Err(m);
+        }
+        put(conn, "qr_cloud_ok", "1")?;
+        put(conn, "qr_cloud_hash", &hash)?;
+        *last_publish = std::time::Instant::now();
+    }
+    let got = call(&cfg, "/api/relay/pull", &json!({}))?;
+    let mut done = vec![];
+    for it in got["items"].as_array().cloned().unwrap_or_default() {
+        let id = it["id"].as_str().unwrap_or("").to_string();
+        let token = it["token"].as_str().unwrap_or("");
+        let body: Value = serde_json::from_str(it["body"].as_str().unwrap_or("{}")).unwrap_or(Value::Null);
+        let res = if it["kind"] == "order" {
+            let lines: Vec<horeca::QrLine> = serde_json::from_value(body["lines"].clone()).unwrap_or_default();
+            horeca::create_qr_request(conn, token, body["name"].as_str().unwrap_or(""), body["phone"].as_str().unwrap_or(""), lines).map(|_| ())
+        } else {
+            guestx::guest_call(conn, token, it["kind"].as_str().unwrap_or("waiter"))
+        };
+        if let Err(m) = res {
+            db::log_error(conn, "cloud QR", &m, &format!("{} from table token {token}", it["kind"]));
+        }
+        done.push(id);
+    }
+    if !done.is_empty() {
+        call(&cfg, "/api/relay/ack", &json!({ "ids": done }))?;
+    }
+    // what each table has ordered so far (empty once billed), so the guest's phone shows it
+    let mut st = conn.prepare("SELECT qr_token FROM hrc_tables WHERE deleted_at IS NULL").map_err(e)?;
+    let tokens: Vec<String> = st.query_map([], |r| r.get(0)).map_err(e)?.collect::<Result<_, _>>().map_err(e)?;
+    drop(st);
+    let mut map = serde_json::Map::new();
+    for t in tokens {
+        if let Ok(s) = guestx::guest_status(conn, &t) {
+            if !s.lines.is_empty() || !s.calls.is_empty() {
+                map.insert(t, serde_json::to_value(&s).map_err(e)?);
+            }
+        }
+    }
+    let status = Value::Object(map);
+    let sh = hex::encode(Sha256::digest(status.to_string().as_bytes()));
+    if sh != setting(conn, "qr_cloud_status_hash") {
+        call(&cfg, "/api/relay/status", &json!({ "tables": status }))?;
+        put(conn, "qr_cloud_status_hash", &sh)?;
+    }
+    Ok(done.len())
+}
+
+/// Background thread: every 8 seconds while the cloud is connected.
+pub fn start(db_path: std::path::PathBuf) {
+    std::thread::spawn(move || {
+        let mut conn = match db::open(&db_path) {
+            Ok(c) => c,
+            Err(err) => return eprintln!("cloud QR: {err}"),
+        };
+        let mut last = std::time::Instant::now() - std::time::Duration::from_secs(3600);
+        let mut last_err = String::new();
+        loop {
+            match tick(&mut conn, &mut last) {
+                Ok(_) => last_err.clear(),
+                Err(m) => {
+                    if m != last_err && m != "No internet" {
+                        db::log_error(&conn, "cloud QR", &m, "");
+                    }
+                    last_err = m;
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_secs(if enabled(&conn) { 8 } else { 30 }));
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Against a local cloud: link, publish, guest order + call through the cloud, pull, status back.
+    #[test]
+    #[ignore]
+    fn live_relay_round_trip() {
+        let (url, hotel, pw, npw) = (std::env::var("CLOUD_TEST_URL").unwrap(), std::env::var("CLOUD_TEST_HOTEL").unwrap(), std::env::var("CLOUD_TEST_PW").unwrap(), std::env::var("CLOUD_TEST_NEWPW").unwrap_or_default());
+        let mut c = Connection::open_in_memory().unwrap();
+        db::migrate_for_tests(&c);
+        horeca::seed(&mut c, false).unwrap();
+        let e = cloud::link(&c, &url, &hotel, &pw, "").err();
+        println!("first link: {e:?}");
+        cloud::link(&c, &url, &hotel, &pw, &npw).or_else(|_| cloud::link(&c, &url, &hotel, &npw, "")).unwrap();
+        let mut last = std::time::Instant::now() - std::time::Duration::from_secs(3600);
+        assert_eq!(tick(&mut c, &mut last).unwrap(), 0);
+        let token: String = c.query_row("SELECT qr_token FROM hrc_tables ORDER BY sort LIMIT 1", [], |r| r.get(0)).unwrap();
+        let item: i64 = c.query_row("SELECT id FROM items WHERE kind='menu' LIMIT 1", [], |r| r.get(0)).unwrap();
+        println!("guest url: {}", guest_url(&c, &token).unwrap());
+        let g = |path: &str, body: Value| ureq::post(&format!("{url}{path}")).set("X-Setu-Hotel", &hotel).send_json(body).map(|r| r.into_string().unwrap()).unwrap_or_else(|e| format!("{e}"));
+        println!("order: {}", g("/api/relay/g/order", json!({ "t": token, "cid": "testorder1", "lines": [{ "item_id": item, "qty": 2 }] })));
+        println!("call: {}", g("/api/relay/g/call", json!({ "t": token, "kind": "water" })));
+        assert_eq!(tick(&mut c, &mut last).unwrap(), 2);
+        assert_eq!(horeca::list_qr_requests(&c).unwrap().len(), 1);
+        assert_eq!(guestx::list_calls(&c).unwrap().len(), 1);
+        let st = ureq::get(&format!("{url}/api/relay/g/status?t={token}")).set("X-Setu-Hotel", &hotel).call().unwrap().into_string().unwrap();
+        println!("status: {st}");
+        assert!(st.contains("waiting"));
+    }
+}

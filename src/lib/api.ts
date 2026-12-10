@@ -143,7 +143,14 @@ export type WaMsg = { id: number; to_number: string; body: string; kind: string;
 export type ItemInput = { id?: number; name: string; cat: string; price: number; gst: number; veg: boolean; kind: 'menu' | 'goods'; code?: string; gst_incl?: boolean }
 
 const desktopOnly = <T,>(): Promise<T> => Promise.reject(new Error('Available in the Setu desktop app'))
-const call = <T,>(cmd: string, args?: Record<string, unknown>): Promise<T> => (isDesktop ? invoke<T>(cmd, args) : desktopOnly<T>())
+const call = <T,>(cmd: string, args?: Record<string, unknown>): Promise<T> => (isDesktop ? invoke<T>(cmd, args).catch((err) => { reportError(`command ${cmd}`, err); throw err }) : desktopOnly<T>())
+
+/** Sends a failure to the Error log (Settings → Logs); never throws. */
+export function reportError(source: string, err: unknown, detail = '') {
+  if (!isDesktop || source === 'command log_error') return
+  const message = String((err as Error)?.message ?? err).replace(/^Error: /, '')
+  invoke('log_error', { source, message, detail: detail || String((err as Error)?.stack ?? '').slice(0, 2000) }).catch(() => {})
+}
 export const invokeRaw = call
 
 export const v2 = {
@@ -207,7 +214,7 @@ export type BillDetail = {
   lines: { item_id: number; name: string; qty: number; price: number; gst: number; amount: number }[]
   subtotal: number; discount: number; gst: number; round_off: number; total: number
   gst_rows: { rate: number; taxable: number; tax: number }[]; payments: [string, number][]; shop: Settings
-  mode: string; source: string; cancelled: boolean; cancel_reason: string
+  mode: string; source: string; cancelled: boolean; deleted?: boolean; cancel_reason: string
 }
 export type Customer = { id: number; phone: string; name: string; address: string; gstin: string; birthday: string; anniversary: string; notes: string; visits: number; spent: number; last_visit: string | null; due: number }
 export type CustomerInput = { phone: string; name: string; address: string; gstin: string; birthday: string; anniversary: string; notes: string }
@@ -220,7 +227,7 @@ export type SalaryRow = { employee_id: number; name: string; phone: string; pay_
 export type ImportResult = { added: number; updated: number; skipped: number; errors: string[] }
 export type BackupFile = { path: string; name: string; size: number; modified: string }
 export type BackupInfo = { default_dir: string; extra_dir: string; drives: string[]; backups: BackupFile[]; db_size: number }
-export type DayBook3 = DayBook & { income: number; expense: number; income_by: [string, number, number][]; expense_by: [string, number, number][]; cash_in_hand: number; net: number; reservations: number }
+export type DayBook3 = DayBook & { income: number; expense: number; income_by: [string, number, number][]; expense_by: [string, number, number][]; cash_in_hand: number; net: number; reservations: number; cancelled_bills: [number, number]; deleted_bills: [number, number] }
 
 export const v3 = {
   saveBill: (bill: NewBill & { split: Pay[]; whatsapp?: boolean; channel?: string; day?: string }): Promise<BillSummary> => (isDesktop ? invoke('save_bill', { bill }) : api.saveBill(bill)),
@@ -273,7 +280,7 @@ export const v3 = {
   checkUpdate: (): Promise<UpdateInfo> => call('check_update'),
   cloudStatus: (): Promise<CloudStatus> => call('cloud_status'),
   cloudSave: (url: string, hotel: string, key: string, on: boolean, every: number): Promise<void> => call('cloud_save', { url, hotel, key, on, every }),
-  cloudLink: (url: string, hotel: string, password: string): Promise<CloudLink> => call('cloud_link', { url, hotel, password }),
+  cloudLink: (url: string, hotel: string, password: string, newPassword = ''): Promise<CloudLink> => call('cloud_link', { url, hotel, password, newPassword }),
   cloudTest: (): Promise<string> => call('cloud_test'),
   cloudSyncNow: (): Promise<number> => call('cloud_sync_now'),
   installUpdate: (url: string): Promise<void> => call('install_update', { url }),
@@ -285,6 +292,14 @@ export const v3 = {
   setAttPin: (employeeId: number, pin: string): Promise<void> => call('set_att_pin', { employeeId, pin }),
   attPunches: (day: string): Promise<PunchRow[]> => call('att_punches', { day }),
   crmAudience: (kind: string): Promise<Customer[]> => call('crm_audience', { kind }),
+  qrLinks: (): Promise<Record<number, string>> => call('qr_links'),
+  printerHealth: (): Promise<PrinterHealth[]> => call('printer_health'),
+  clearPrintQueue: (printer: string, ids: number[]): Promise<number> => call('clear_print_queue', { printer, ids }),
+  setPrintingPaused: (paused: boolean): Promise<void> => call('set_printing_paused', { paused }),
+  printHistory: (): Promise<LogRow[]> => call('print_history'),
+  auditLog: (from: string, to: string, search: string): Promise<LogRow[]> => call('audit_log', { from, to, search }),
+  errorLog: (): Promise<LogRow[]> => call('error_log'),
+  clearErrorLog: (): Promise<void> => call('clear_error_log'),
   sendOffer: (phones: string[], message: string): Promise<number> => call('send_offer', { phones, message }),
   listDocuments: (): Promise<DocInfo[]> => call('list_documents'),
   addDocument: (path: string, name: string): Promise<void> => call('add_document', { path, name }),
@@ -312,7 +327,7 @@ export const v3 = {
   markAttendance: (day: string, marks: [number, string][]): Promise<void> => call('mark_attendance', { day, marks }),
   addAdvance: (employeeId: number, amount: number, mode: CashMode, note: string): Promise<void> => call('add_advance', { employeeId, amount, mode, note }),
   salarySheet: (month: string): Promise<SalaryRow[]> => call('salary_sheet', { month }),
-  paySalary: (employeeId: number, month: string, bonus: number, deduction: number, mode: CashMode): Promise<number> => call('pay_salary', { employeeId, month, bonus, deduction, mode }),
+  paySalary: (employeeId: number, month: string, bonus: number, deduction: number, mode: CashMode, days?: number): Promise<number> => call('pay_salary', { employeeId, month, bonus, deduction, mode, days: days ?? null }),
 
   importItems: (path: string, kind: 'menu' | 'goods', priceInclGst: boolean): Promise<ImportResult> => call('import_items', { path, kind, priceInclGst }),
   importBills: (path: string, ratesInclGst: boolean): Promise<ImportResult> => call('import_bills', { path, ratesInclGst }),
@@ -342,6 +357,8 @@ export type PurchaseRow = { id: number; day: string; supplier: string; invoice_n
 export type Token = { no: number; bill_no: string; status: 'preparing' | 'ready' | 'served'; at: string }
 export type OutletLink = { name: string; path: string }
 export type OutletSummary = { name: string; path: string; this_pc: boolean; bills: number; sales: number; gst: number; due: number; last_bill: string; error: string }
+export type PrinterHealth = { name: string; port: string; driver: string; is_default: boolean; state: 'ready' | 'offline' | 'paused' | 'error' | 'busy'; problems: string[]; jobs: { id: number; document: string; status: string; pages: number; submitted: string }[] }
+export type LogRow = { id: number; at: string; a: string; b: string; c: string; ok: boolean }
 export type GuestCall = { id: number; table: string; kind: 'waiter' | 'water' | 'bill'; created_at: string }
 export type PunchRow = { employee_id: number; name: string; first_in: string | null; last_out: string | null; inside: boolean }
 export type DocInfo = { id: number; name: string; file: string; size: number; user: string; created_at: string }

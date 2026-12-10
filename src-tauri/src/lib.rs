@@ -9,6 +9,7 @@ pub mod licence;
 pub mod ops;
 pub mod lan;
 pub mod print;
+pub mod relay;
 pub mod reports;
 pub mod wa;
 
@@ -686,6 +687,15 @@ fn done_call(db: State<Db>, id: i64) -> Res<()> {
     guestx::done_call(&c, id)
 }
 
+/// Link printed in each table's QR: the cloud page (works on mobile data) when ordering over the internet is on.
+#[tauri::command]
+fn qr_links(db: State<Db>) -> Res<std::collections::HashMap<i64, String>> {
+    let c = lock(&db)?;
+    let mut st = c.prepare("SELECT id, qr_token FROM hrc_tables WHERE deleted_at IS NULL").map_err(db::e)?;
+    let rows: Vec<(i64, String)> = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map_err(db::e)?.collect::<Result<_, _>>().map_err(db::e)?;
+    Ok(rows.into_iter().filter_map(|(id, t)| relay::guest_url(&c, &t).map(|u| (id, u))).collect())
+}
+
 /// Link for today's attendance QR (changes every day). Shown on the Staff page.
 #[tauri::command]
 fn attendance_link(db: State<Db>) -> Res<String> {
@@ -720,6 +730,110 @@ fn send_offer(db: State<Db>, phones: Vec<String>, message: String) -> Res<usize>
     let c = lock(&db)?;
     auth::can(&c, "customers")?;
     biz::send_offer(&c, &phones, &message)
+}
+
+// ---------------------------------------------------------------- printer health, audit log, error log
+
+#[tauri::command]
+async fn printer_health(db: State<'_, Db>) -> Res<Vec<print::PrinterHealth>> {
+    // network (IP) printers chosen in Settings → Printing are checked by connecting to them
+    let ips: Vec<String> = {
+        let c = lock(&db)?;
+        let s = db::get_settings(&c)?;
+        let mut v: Vec<String> = ["print_bill_printer", "print_kot_printer"].iter().filter_map(|k| s.get(*k).cloned()).filter(|p| p.to_lowercase().starts_with("ip:")).collect();
+        v.dedup();
+        v
+    };
+    Ok(tauri::async_runtime::spawn_blocking(move || {
+        let mut out = print::health();
+        for p in ips {
+            let addr = p[3..].to_string();
+            let addr = if addr.contains(':') { addr } else { format!("{addr}:9100") };
+            let ok = std::net::ToSocketAddrs::to_socket_addrs(&addr).ok().and_then(|mut a| a.next()).map(|sa| std::net::TcpStream::connect_timeout(&sa, std::time::Duration::from_secs(2)).is_ok()).unwrap_or(false);
+            out.insert(0, print::PrinterHealth {
+                name: p.clone(),
+                port: format!("Network {addr}"),
+                state: if ok { "ready".into() } else { "offline".into() },
+                problems: if ok { vec![] } else { vec!["Offline / not connected: check the printer is on and the cable or Wi-Fi".into()] },
+                ..Default::default()
+            });
+        }
+        out
+    })
+    .await
+    .unwrap_or_default())
+}
+
+#[tauri::command]
+fn clear_print_queue(db: State<Db>, printer: String, ids: Vec<u32>) -> Res<usize> {
+    let c = lock(&db)?;
+    auth::can(&c, "settings")?;
+    let n = print::clear_jobs(&printer, &ids)?;
+    db::audit(&c, "print_queue_cleared", &format!("{printer}: {n} jobs"))?;
+    Ok(n)
+}
+
+#[tauri::command]
+fn set_printing_paused(db: State<Db>, paused: bool) -> Res<()> {
+    let c = lock(&db)?;
+    auth::can(&c, "settings")?;
+    c.execute("INSERT INTO settings(key,value) VALUES ('print_paused',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value", [if paused { "1" } else { "0" }]).map_err(db::e)?;
+    db::audit(&c, if paused { "printing_stopped" } else { "printing_started" }, "")
+}
+
+#[derive(serde::Serialize)]
+struct LogRow {
+    id: i64,
+    at: String,
+    a: String,
+    b: String,
+    c: String,
+    ok: bool,
+}
+
+#[tauri::command]
+fn print_history(db: State<Db>) -> Res<Vec<LogRow>> {
+    let c = lock(&db)?;
+    let mut st = c.prepare("SELECT id, at, printer, kind || ' ' || ref, error, ok FROM print_log ORDER BY id DESC LIMIT 100").map_err(db::e)?;
+    let rows = st.query_map([], |r| Ok(LogRow { id: r.get(0)?, at: r.get(1)?, a: r.get(2)?, b: r.get(3)?, c: r.get(4)?, ok: r.get::<_, i64>(5)? == 1 })).map_err(db::e)?.collect::<Result<_, _>>().map_err(db::e)?;
+    Ok(rows)
+}
+
+/// Audit log (who did what): newest first, optional search.
+#[tauri::command]
+fn audit_log(db: State<Db>, from: String, to: String, search: String) -> Res<Vec<LogRow>> {
+    let c = lock(&db)?;
+    auth::can(&c, "reports")?;
+    let like = format!("%{}%", search.trim());
+    let mut st = c
+        .prepare("SELECT id, at, user, action, detail, 1 FROM audit_log WHERE substr(at,1,10) BETWEEN ?1 AND ?2 AND (action LIKE ?3 OR detail LIKE ?3 OR user LIKE ?3) ORDER BY id DESC LIMIT 1000")
+        .map_err(db::e)?;
+    let rows = st.query_map(rusqlite::params![from, to, like], |r| Ok(LogRow { id: r.get(0)?, at: r.get(1)?, a: r.get(2)?, b: r.get(3)?, c: r.get(4)?, ok: true })).map_err(db::e)?.collect::<Result<_, _>>().map_err(db::e)?;
+    Ok(rows)
+}
+
+#[tauri::command]
+fn error_log(db: State<Db>) -> Res<Vec<LogRow>> {
+    let c = lock(&db)?;
+    let mut st = c.prepare("SELECT id, at, source, message, detail || CASE WHEN user != '' THEN ' · user: ' || user ELSE '' END, 0 FROM error_log ORDER BY id DESC LIMIT 500").map_err(db::e)?;
+    let rows = st.query_map([], |r| Ok(LogRow { id: r.get(0)?, at: r.get(1)?, a: r.get(2)?, b: r.get(3)?, c: r.get(4)?, ok: false })).map_err(db::e)?.collect::<Result<_, _>>().map_err(db::e)?;
+    Ok(rows)
+}
+
+/// The screen reports a failure (a command that failed, a crash) for the Error log.
+#[tauri::command]
+fn log_error(db: State<Db>, source: String, message: String, detail: String) -> Res<()> {
+    let c = lock(&db)?;
+    db::log_error(&c, &source, &message, &detail);
+    Ok(())
+}
+
+#[tauri::command]
+fn clear_error_log(db: State<Db>) -> Res<()> {
+    let c = lock(&db)?;
+    require_owner()?;
+    c.execute("DELETE FROM error_log", []).map_err(db::e)?;
+    Ok(())
 }
 
 /// Opens a helpdesk link in the PC's browser / dialer (only WhatsApp chat and phone links).
@@ -834,7 +948,7 @@ fn cloud_status(db: State<Db>) -> Res<cloud::Status> {
 
 /// Connect with Hotel ID + owner cloud password. Allowed for the owner, or during first setup (no users yet).
 #[tauri::command]
-async fn cloud_link(db: State<'_, Db>, dir: State<'_, AppDir>, url: String, hotel: String, password: String) -> Res<cloud::LinkInfo> {
+async fn cloud_link(db: State<'_, Db>, dir: State<'_, AppDir>, url: String, hotel: String, password: String, new_password: Option<String>) -> Res<cloud::LinkInfo> {
     {
         let c = lock(&db)?;
         let users: i64 = c.query_row("SELECT COUNT(*) FROM users", [], |r| r.get(0)).map_err(db::e)?;
@@ -843,7 +957,7 @@ async fn cloud_link(db: State<'_, Db>, dir: State<'_, AppDir>, url: String, hote
         }
     }
     let path = dir.0.join("setu.db");
-    tauri::async_runtime::spawn_blocking(move || cloud::link(&db::open(&path)?, &url, &hotel, &password)).await.map_err(db::e)?
+    tauri::async_runtime::spawn_blocking(move || cloud::link(&db::open(&path)?, &url, &hotel, &password, new_password.as_deref().unwrap_or(""))).await.map_err(db::e)?
 }
 
 #[tauri::command]
@@ -935,17 +1049,40 @@ async fn list_printers() -> Vec<print::PrinterInfo> {
     print::list_printers()
 }
 
+/// Sends a print job unless printing is stopped (Printer health), and keeps the result in the print log.
+fn printed(db: &State<'_, Db>, kind: &str, reference: &str, job: (String, Vec<u8>, usize)) -> Res<()> {
+    let printer = job.0.clone();
+    {
+        let c = lock(db)?;
+        if c.query_row("SELECT value FROM settings WHERE key='print_paused'", [], |r| r.get::<_, String>(0)).ok().as_deref() == Some("1") {
+            let msg = "Printing is stopped. Start it again in Settings → Printer health.".to_string();
+            let _ = c.execute("INSERT INTO print_log(at, printer, kind, ref, ok, error) VALUES (?1,?2,?3,?4,0,?5)", rusqlite::params![db::now_iso(), printer, kind, reference, msg]);
+            return Err(msg);
+        }
+    }
+    let res = print::run_job(job);
+    if let Ok(c) = lock(db) {
+        let err = res.as_ref().err().cloned().unwrap_or_default();
+        let _ = c.execute("INSERT INTO print_log(at, printer, kind, ref, ok, error) VALUES (?1,?2,?3,?4,?5,?6)", rusqlite::params![db::now_iso(), printer, kind, reference, res.is_ok() as i64, err]);
+        let _ = c.execute("DELETE FROM print_log WHERE id <= (SELECT MAX(id) - 500 FROM print_log)", []);
+        if let Err(m) = &res {
+            db::log_error(&c, "printer", m, &format!("{kind} {reference} on {printer}"));
+        }
+    }
+    res
+}
+
 /// Prints a bill on the bill printer. The database is unlocked before the printer is contacted.
 #[tauri::command]
 async fn print_bill(db: State<'_, Db>, no: String) -> Res<()> {
     let job = { let c = lock(&db)?; print::bill_job(&c, &no)? };
-    print::run_job(job)
+    printed(&db, "bill", &no, job)
 }
 
 #[tauri::command]
 async fn print_kot(db: State<'_, Db>, kot_no: i64) -> Res<()> {
     let job = { let c = lock(&db)?; print::kot_job(&c, kot_no)? };
-    print::run_job(job)
+    printed(&db, "kot", &format!("KOT #{kot_no}"), job)
 }
 
 /// KOT for the counter / takeaway bill: kitchen WhatsApp, then the KOT printer.
@@ -956,7 +1093,7 @@ async fn counter_kot(db: State<'_, Db>, lines: Vec<db::NewLine>, customer: Strin
         horeca::counter_kot(&mut c, &lines, &customer)?
     };
     if print && !printer.is_empty() {
-        print::run_job((printer, bytes, copies)).map_err(|err| format!("KOT #{} sent, but printing failed: {err}", k.no))?;
+        printed(&db, "kot", &format!("KOT #{}", k.no), (printer, bytes, copies)).map_err(|err| format!("KOT #{} sent, but printing failed: {err}", k.no))?;
     }
     Ok(k.no)
 }
@@ -970,7 +1107,7 @@ fn latest_kot_no(db: State<Db>) -> Res<Option<i64>> {
 #[tauri::command]
 async fn print_order(db: State<'_, Db>, order_id: i64, discount: i64) -> Res<()> {
     let job = { let c = lock(&db)?; print::order_job(&c, order_id, discount)? };
-    print::run_job(job)
+    printed(&db, "pre-bill", &format!("order {order_id}"), job)
 }
 
 #[tauri::command]
@@ -1132,10 +1269,10 @@ fn salary_sheet(db: State<Db>, month: String) -> Res<Vec<biz::SalaryRow>> {
 }
 
 #[tauri::command]
-fn pay_salary(db: State<Db>, employee_id: i64, month: String, bonus: i64, deduction: i64, mode: String) -> Res<i64> {
+fn pay_salary(db: State<Db>, employee_id: i64, month: String, bonus: i64, deduction: i64, mode: String, days: Option<f64>) -> Res<i64> {
     auth::can(&*lock(&db)?, "staff")?;
     let mut c = lock(&db)?;
-    biz::pay_salary(&mut c, employee_id, &month, bonus, deduction, &mode)
+    biz::pay_salary(&mut c, employee_id, &month, bonus, deduction, &mode, days)
 }
 
 // ---------------------------------------------------------------- bulk upload
@@ -1366,6 +1503,7 @@ pub fn run() {
             app.manage(Wa(bridge));
 
             // Backups and the automatic Day Book run on their own thread and connection, so billing never waits
+            relay::start(db_path.clone());
             start_scheduler(db_path, dir.join("backups"));
             // a second copy was started: bring this window to the front
             let handle = app.handle().clone();
@@ -1396,7 +1534,7 @@ pub fn run() {
             list_tables, add_table, open_table, get_order, add_order_item, set_line_qty, set_order_customer, send_kot,
             bill_order, cancel_order, list_qr_requests, accept_qr_request, reject_qr_request, lan_info,
             list_rooms, check_in, room_service_order, check_out, set_room_status,
-            run_report, day_book, send_day_book, bill_register, export_csv, save_download, fy_sessions, licence_info, apply_feature_key, set_edition, list_materials, save_material, delete_material, adjust_stock, list_moves, get_recipe, recipe_items, save_recipe, list_suppliers, save_supplier, pay_supplier, save_purchase, list_purchases, cancel_purchase, list_tokens, set_token, open_token_tv, outlet_links, set_outlet_links, outlets, check_update, install_update, install_update_file, open_link, list_calls, done_call, attendance_link, set_att_pin, att_punches, crm_audience, send_offer, list_documents, add_document, open_document, remove_document, cancel_bill, delete_bill, open_counter_order, list_running, kots_after, edit_bill, bill_history, cloud_status, cloud_link, cloud_save, cloud_test, cloud_sync_now, list_kots, report_bills, permissions, set_role_perms,
+            run_report, day_book, send_day_book, bill_register, export_csv, save_download, fy_sessions, licence_info, apply_feature_key, set_edition, list_materials, save_material, delete_material, adjust_stock, list_moves, get_recipe, recipe_items, save_recipe, list_suppliers, save_supplier, pay_supplier, save_purchase, list_purchases, cancel_purchase, list_tokens, set_token, open_token_tv, outlet_links, set_outlet_links, outlets, check_update, install_update, install_update_file, open_link, list_calls, done_call, attendance_link, set_att_pin, att_punches, crm_audience, send_offer, qr_links, printer_health, clear_print_queue, set_printing_paused, print_history, audit_log, error_log, log_error, clear_error_log, list_documents, add_document, open_document, remove_document, cancel_bill, delete_bill, open_counter_order, list_running, kots_after, edit_bill, bill_history, cloud_status, cloud_link, cloud_save, cloud_test, cloud_sync_now, list_kots, report_bills, permissions, set_role_perms,
             wa_status, wa_start, wa_stop, wa_logout, wa_recent, wa_retry, wa_test, wa_send_text,
             list_printers, print_bill, print_kot, print_order, latest_kot_no, counter_kot, print_test, print_preview, bill_detail,
             list_customers, find_customer, save_customer, customer_bills, list_dues, receive_due,

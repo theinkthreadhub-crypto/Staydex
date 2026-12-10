@@ -163,6 +163,10 @@ pub struct DayBook {
     pub cash_in_hand: i64,
     pub net: i64, // money received: sales − credit given + other income − expenses
     pub reservations: i64,
+    /// cancelled bills (still listed, not in sales): count, amount
+    pub cancelled_bills: (i64, i64),
+    /// deleted wrong bills (kept as a record only): count, amount
+    pub deleted_bills: (i64, i64),
 }
 
 pub fn day_book(conn: &Connection, from: &str, to: &str) -> Res<DayBook> {
@@ -174,6 +178,9 @@ pub fn day_book(conn: &Connection, from: &str, to: &str) -> Res<DayBook> {
     let mut d = DayBook { from: from.into(), to: to.into(), ..Default::default() };
     let w = "deleted_at IS NULL AND day BETWEEN ?1 AND ?2";
     d.bills = one(&format!("SELECT COUNT(*) FROM bills WHERE {w}"))?;
+    let two = |sql: &str| -> Res<(i64, i64)> { conn.query_row(sql, p, |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<i64>>(1)?.unwrap_or(0)))).map_err(e) };
+    d.cancelled_bills = two("SELECT COUNT(*), SUM(total) FROM bills WHERE deleted_at IS NOT NULL AND hidden=0 AND day BETWEEN ?1 AND ?2")?;
+    d.deleted_bills = two("SELECT COUNT(*), SUM(total) FROM bills WHERE hidden=1 AND day BETWEEN ?1 AND ?2")?;
     d.sales = one(&format!("SELECT SUM(total) FROM bills WHERE {w}"))?;
     d.gst = one(&format!("SELECT SUM(gst) FROM bills WHERE {w}"))?;
     d.discount = one(&format!("SELECT SUM(discount) FROM bills WHERE {w}"))?;
@@ -229,6 +236,16 @@ pub fn day_book_text(conn: &Connection, d: &DayBook) -> Res<String> {
     let mut t = format!("*Day Book · {}*\n{}\n\n", s.get("shop_name").cloned().unwrap_or_default(), period);
     t.push_str(&format!("*Sales ₹{}* · {} bills\n", rupees(d.sales), d.bills));
     t.push_str(&format!("Taxable ₹{} · GST ₹{} · Discount ₹{}\n", rupees(d.taxable), rupees(d.gst), rupees(d.discount)));
+    if d.cancelled_bills.0 + d.deleted_bills.0 > 0 {
+        t.push_str(&format!(
+            "Billed ₹{} · Cancelled ₹{} ({}) · Deleted ₹{} ({})\n",
+            rupees(d.sales + d.cancelled_bills.1 + d.deleted_bills.1),
+            rupees(d.cancelled_bills.1),
+            d.cancelled_bills.0,
+            rupees(d.deleted_bills.1),
+            d.deleted_bills.0
+        ));
+    }
     if let (Some(a), Some(b)) = (&d.first_bill, &d.last_bill) {
         t.push_str(&format!("First bill {a} · Last bill {b}\n"));
     }
@@ -305,9 +322,9 @@ pub fn bill_register(conn: &Connection, from: &str, to: &str, search: &str, mode
     let mut st = conn
         .prepare(
             "SELECT no, created_at, customer, phone,
-                    CASE WHEN deleted_at IS NOT NULL THEN 'Cancelled' WHEN split=1 THEN (SELECT group_concat(p.mode || ' ' || printf('%.2f', p.amount/100.0), ' + ') FROM bill_payments p WHERE p.bill_id=bills.id) ELSE mode END,
+                    CASE WHEN hidden=1 THEN 'Deleted' WHEN deleted_at IS NOT NULL THEN 'Cancelled' WHEN split=1 THEN (SELECT group_concat(p.mode || ' ' || printf('%.2f', p.amount/100.0), ' + ') FROM bill_payments p WHERE p.bill_id=bills.id) ELSE mode END,
                     source, user, discount, gst, total FROM bills
-             WHERE hidden = 0 AND day BETWEEN ?1 AND ?2 AND (no LIKE ?3 OR customer LIKE ?3 OR phone LIKE ?3)
+             WHERE (hidden = 0 OR ?6 = 'Cancelled') AND day BETWEEN ?1 AND ?2 AND (no LIKE ?3 OR customer LIKE ?3 OR phone LIKE ?3)
                AND CASE WHEN ?6 = 'Cancelled' THEN deleted_at IS NOT NULL ELSE deleted_at IS NULL AND
                    (?6 = '' OR mode = ?6 OR (split = 1 AND EXISTS (SELECT 1 FROM bill_payments p WHERE p.bill_id = bills.id AND p.mode = ?6))) END
                AND (?7 = '' OR source = ?7)

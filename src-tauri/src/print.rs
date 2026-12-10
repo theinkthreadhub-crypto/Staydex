@@ -63,6 +63,38 @@ pub fn send(printer: &str, data: &[u8]) -> Res<()> {
     os::send_raw(printer, data)
 }
 
+#[derive(Serialize, Debug, Clone, Default)]
+pub struct PrintJob {
+    pub id: u32,
+    pub document: String,
+    pub status: String,
+    pub pages: u32,
+    pub submitted: String,
+}
+
+#[derive(Serialize, Debug, Clone, Default)]
+pub struct PrinterHealth {
+    pub name: String,
+    pub port: String,
+    pub driver: String,
+    pub is_default: bool,
+    /// ready | offline | paused | error | busy
+    pub state: String,
+    /// plain words for each problem Windows reports (paper out, door open…)
+    pub problems: Vec<String>,
+    pub jobs: Vec<PrintJob>,
+}
+
+/// Every printer with its state and waiting jobs (Windows print queue).
+pub fn health() -> Vec<PrinterHealth> {
+    os::health()
+}
+
+/// Removes waiting jobs from a printer's queue (all when `ids` is empty). Returns how many were removed.
+pub fn clear_jobs(printer: &str, ids: &[u32]) -> Res<usize> {
+    os::clear_jobs(printer, ids)
+}
+
 #[cfg(windows)]
 mod os {
     use crate::db::Res;
@@ -111,6 +143,129 @@ mod os {
         }
     }
 
+    const FLAGS: &[(u32, &str)] = &[
+        (PRINTER_STATUS_PAUSED, "Paused in Windows"),
+        (PRINTER_STATUS_ERROR, "Printer error"),
+        (PRINTER_STATUS_PAPER_JAM, "Paper jam"),
+        (PRINTER_STATUS_PAPER_OUT, "Out of paper"),
+        (PRINTER_STATUS_PAPER_PROBLEM, "Paper problem"),
+        (PRINTER_STATUS_OFFLINE, "Offline / not connected"),
+        (PRINTER_STATUS_DOOR_OPEN, "Cover open"),
+        (PRINTER_STATUS_NOT_AVAILABLE, "Not available"),
+        (PRINTER_STATUS_NO_TONER, "No toner / ribbon"),
+        (PRINTER_STATUS_OUTPUT_BIN_FULL, "Output tray full"),
+        (PRINTER_STATUS_USER_INTERVENTION, "Needs attention"),
+        (PRINTER_STATUS_PENDING_DELETION, "Being removed"),
+    ];
+
+    pub fn health() -> Vec<super::PrinterHealth> {
+        let (names, default) = printers();
+        names.into_iter().map(|n| one(&n, default.as_deref() == Some(n.as_str()))).collect()
+    }
+
+    fn one(name: &str, is_default: bool) -> super::PrinterHealth {
+        let mut out = super::PrinterHealth { name: name.to_string(), is_default, state: "ready".into(), ..Default::default() };
+        unsafe {
+            let w = wide(name);
+            let mut h: HANDLE = std::ptr::null_mut();
+            if OpenPrinterW(w.as_ptr(), &mut h, std::ptr::null()) == 0 {
+                out.state = "offline".into();
+                out.problems.push("Windows cannot open this printer".into());
+                return out;
+            }
+            let mut needed = 0u32;
+            GetPrinterW(h, 2, std::ptr::null_mut(), 0, &mut needed);
+            if needed > 0 {
+                let mut buf = vec![0u8; needed as usize];
+                if GetPrinterW(h, 2, buf.as_mut_ptr(), needed, &mut needed) != 0 {
+                    let i = &*(buf.as_ptr() as *const PRINTER_INFO_2W);
+                    out.port = from_wide(i.pPortName);
+                    out.driver = from_wide(i.pDriverName);
+                    for (f, label) in FLAGS {
+                        if i.Status & f != 0 {
+                            out.problems.push((*label).to_string());
+                        }
+                    }
+                    if i.Attributes & PRINTER_ATTRIBUTE_WORK_OFFLINE != 0 {
+                        out.problems.push("Set to \"Use printer offline\"".into());
+                    }
+                }
+            }
+            let (mut needed, mut count) = (0u32, 0u32);
+            EnumJobsW(h, 0, 100, 1, std::ptr::null_mut(), 0, &mut needed, &mut count);
+            if needed > 0 {
+                let mut buf = vec![0u8; needed as usize];
+                if EnumJobsW(h, 0, 100, 1, buf.as_mut_ptr(), needed, &mut needed, &mut count) != 0 {
+                    let jobs = buf.as_ptr() as *const JOB_INFO_1W;
+                    for k in 0..count as usize {
+                        let j = &*jobs.add(k);
+                        let st = from_wide(j.pStatus);
+                        let flag = j.Status;
+                        let status = if !st.is_empty() {
+                            st
+                        } else if flag & JOB_STATUS_ERROR != 0 {
+                            "Error".into()
+                        } else if flag & JOB_STATUS_PAUSED != 0 {
+                            "Paused".into()
+                        } else if flag & JOB_STATUS_PRINTING != 0 {
+                            "Printing".into()
+                        } else if flag & JOB_STATUS_OFFLINE != 0 {
+                            "Printer offline".into()
+                        } else if flag & JOB_STATUS_DELETING != 0 {
+                            "Removing".into()
+                        } else {
+                            "Waiting".into()
+                        };
+                        let t = j.Submitted;
+                        out.jobs.push(super::PrintJob {
+                            id: j.JobId,
+                            document: from_wide(j.pDocument),
+                            status,
+                            pages: j.TotalPages,
+                            submitted: format!("{:04}-{:02}-{:02} {:02}:{:02} UTC", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute),
+                        });
+                    }
+                }
+            }
+            ClosePrinter(h);
+        }
+        out.state = if out.problems.iter().any(|p| p.starts_with("Offline") || p.starts_with("Set to") || p.starts_with("Not available")) {
+            "offline"
+        } else if out.problems.iter().any(|p| p.starts_with("Paused")) {
+            "paused"
+        } else if !out.problems.is_empty() {
+            "error"
+        } else if !out.jobs.is_empty() {
+            "busy"
+        } else {
+            "ready"
+        }
+        .into();
+        out
+    }
+
+    pub fn clear_jobs(printer: &str, ids: &[u32]) -> Res<usize> {
+        let jobs = one(printer, false).jobs;
+        let mut n = 0;
+        unsafe {
+            let w = wide(printer);
+            let mut h: HANDLE = std::ptr::null_mut();
+            if OpenPrinterW(w.as_ptr(), &mut h, std::ptr::null()) == 0 {
+                return Err(format!("Printer \"{printer}\" not found"));
+            }
+            for j in jobs.iter().filter(|j| ids.is_empty() || ids.contains(&j.id)) {
+                if SetJobW(h, j.id, 0, std::ptr::null(), JOB_CONTROL_DELETE) != 0 {
+                    n += 1;
+                }
+            }
+            ClosePrinter(h);
+        }
+        if n == 0 && !jobs.is_empty() {
+            return Err("Windows did not allow removing these jobs. Open Windows Settings → Printers and cancel them there.".into());
+        }
+        Ok(n)
+    }
+
     pub fn send_raw(printer: &str, data: &[u8]) -> Res<()> {
         unsafe {
             let name = wide(printer);
@@ -144,6 +299,15 @@ mod os {
 #[cfg(not(windows))]
 mod os {
     use crate::db::{e, Res};
+
+    pub fn health() -> Vec<super::PrinterHealth> {
+        let (names, _) = printers();
+        names.into_iter().map(|n| super::PrinterHealth { name: n, state: "ready".into(), ..Default::default() }).collect()
+    }
+
+    pub fn clear_jobs(_printer: &str, _ids: &[u32]) -> Res<usize> {
+        Ok(0)
+    }
 
     /// Development on Linux/macOS: CUPS printers if any. Printing writes the data to a file for checking.
     pub fn printers() -> (Vec<String>, Option<String>) {
@@ -409,6 +573,9 @@ pub struct BillDetail {
     pub mode: String,
     pub source: String,
     pub cancelled: bool,
+    /// a wrong bill the owner deleted (kept as a record only)
+    #[serde(default)]
+    pub deleted: bool,
     pub cancel_reason: String,
     #[serde(default)]
     pub token: i64,
@@ -463,7 +630,9 @@ pub fn bill_detail(conn: &Connection, no: &str) -> Res<BillDetail> {
     let (customer_gstin, customer_address): (String, String) = conn
         .query_row("SELECT gstin, address FROM customers WHERE phone=?1 AND ?1 != ''", params![phone], |r| Ok((r.get(0)?, r.get(1)?)))
         .unwrap_or_default();
+    let deleted: bool = conn.query_row("SELECT hidden=1 FROM bills WHERE id=?1", params![id], |r| r.get(0)).unwrap_or(false);
     Ok(BillDetail {
+        deleted,
         no: no.into(),
         created_at,
         customer,
@@ -539,6 +708,7 @@ pub fn order_detail(conn: &Connection, order_id: i64, discount: i64) -> Res<Bill
         mode: String::new(),
         source: "table".into(),
         cancelled: false,
+        deleted: false,
         cancel_reason: String::new(),
         token: 0,
         channel: String::new(),

@@ -75,7 +75,7 @@ async fn menu(State(db): State<Db>, Path(token): Path<String>) -> Response {
         .unwrap_or_default()
         .into_iter()
         .filter(|i| i.kind == "menu")
-        .map(|i| MenuItem { id: i.id, name: i.name, cat: i.cat, price: i.price, gst: i.gst, veg: i.veg })
+        .map(|i| MenuItem { id: i.id, name: i.name, cat: i.cat, price: if i.gst_incl { i.price } else { i.price * (100 + i.gst) / 100 }, gst: 0, veg: i.veg })
         .collect();
     Json(serde_json::json!({ "shop": shop, "table": t.name, "items": items })).into_response()
 }

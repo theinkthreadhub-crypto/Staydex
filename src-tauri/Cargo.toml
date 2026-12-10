@@ -1,6 +1,6 @@
 [package]
 name = "setu"
-version = "0.5.2"
+version = "0.5.3"
 description = "Setu — offline-first business software"
 authors = ["Aghanya Devanya Enterprises"]
 edition = "2021"
@@ -38,7 +38,7 @@ rfd = { version = "=0.18.0", default-features = false, features = ["gtk3", "comm
 
 [target.'cfg(windows)'.dependencies]
 # printing straight to the Windows printer queue (RAW ESC/POS)
-windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Graphics_Printing", "Win32_Graphics_Gdi"] }
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Graphics_Printing", "Win32_Graphics_Gdi", "Win32_Security"] }
 
 [profile.release]
 codegen-units = 1

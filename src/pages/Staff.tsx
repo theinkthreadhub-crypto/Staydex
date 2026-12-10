@@ -94,17 +94,20 @@ function Attendance({ staff, notify }: { staff: Employee[]; notify: (m: string) 
 function Salary({ notify }: { notify: (m: string) => void }) {
   const [month, setMonth] = useState(thisMonth())
   const [rows, setRows] = useState<SalaryRow[]>([])
-  const [extra, setExtra] = useState<Record<number, { bonus: string; ded: string; mode: CashMode }>>({})
+  const [extra, setExtra] = useState<Record<number, { bonus: string; ded: string; mode: CashMode; days?: string }>>({})
   const load = useCallback(() => v3.salarySheet(month).then(setRows).catch((e) => notify(String(e))), [month, notify])
   useEffect(() => { load() }, [load])
   const ex = (id: number) => extra[id] ?? { bonus: '', ded: '', mode: 'Cash' as CashMode }
   const rs = (v: string) => Math.round((parseFloat(v) || 0) * 100)
-  const net = (r: SalaryRow) => Math.max(0, r.gross + rs(ex(r.employee_id).bonus) - rs(ex(r.employee_id).ded) - r.advance)
+  /** present days typed by hand, if any */
+  const manual = (r: SalaryRow) => { const d = ex(r.employee_id).days; return d === undefined || d === '' ? null : Math.min(r.days_in_month, Math.max(0, Math.round(parseFloat(d) * 2) / 2 || 0)) }
+  const gross = (r: SalaryRow) => { const d = manual(r); return d === null ? r.gross : Math.round(r.pay_type === 'monthly' ? (r.rate * d) / r.days_in_month : r.rate * d) }
+  const net = (r: SalaryRow) => Math.max(0, gross(r) + rs(ex(r.employee_id).bonus) - rs(ex(r.employee_id).ded) - r.advance)
   const pay = async (r: SalaryRow) => {
     const e = ex(r.employee_id)
     if (!confirm(`Pay ${r.name} ${inr(net(r))} for ${month} by ${e.mode}?`)) return
     try {
-      const n = await v3.paySalary(r.employee_id, month, rs(e.bonus), rs(e.ded), e.mode)
+      const n = await v3.paySalary(r.employee_id, month, rs(e.bonus), rs(e.ded), e.mode, manual(r) ?? undefined)
       notify(`${r.name}: ${inr(n)} paid${r.phone ? ' · salary slip queued on WhatsApp' : ''}`)
       load()
     } catch (err) {
@@ -141,8 +144,13 @@ function Salary({ notify }: { notify: (m: string) => void }) {
               return (
                 <tr key={r.employee_id} className="border-t align-middle">
                   <td className="px-3 py-3"><p className="font-semibold">{r.name}</p><p className="text-xs text-muted-foreground">{r.pay_type === 'monthly' ? `${inr(r.rate)}/month` : `${inr(r.rate)}/day`}</p></td>
-                  <td className="px-3"><p className="num font-semibold">{r.paid_days} / {r.days_in_month}</p><p className="text-xs text-muted-foreground">{r.present}P · {r.half}H · {r.absent}A · {r.leave}L{r.unmarked ? ` · ${r.unmarked} not marked` : ''}</p></td>
-                  <td className="num px-3 text-right">{inr(r.gross)}</td>
+                  <td className="px-3">
+                    {r.paid
+                      ? <p className="num font-semibold">{r.paid_days} / {r.days_in_month}</p>
+                      : <p className="flex items-center gap-1 font-semibold"><input aria-label={`Present days for ${r.name}`} title="Type the present days by hand, or leave as counted from attendance" value={e.days ?? String(r.paid_days)} inputMode="decimal" onChange={(x) => setE({ days: x.target.value.replace(/[^\d.]/g, '').slice(0, 4) })} className={cn('num h-8 w-14 rounded-lg px-2 text-right', manual(r) !== null && manual(r) !== r.paid_days ? 'bg-warning-soft text-warning' : 'bg-muted')} /><span className="num">/ {r.days_in_month}</span></p>}
+                    <p className="text-xs text-muted-foreground">{r.present}P · {r.half}H · {r.absent}A · {r.leave}L{r.unmarked ? ` · ${r.unmarked} not marked` : ''}</p>
+                  </td>
+                  <td className="num px-3 text-right">{inr(gross(r))}</td>
                   <td className="num px-3 text-right">{r.advance ? `−${inr(r.advance)}` : '—'}</td>
                   {r.paid ? (
                     <>

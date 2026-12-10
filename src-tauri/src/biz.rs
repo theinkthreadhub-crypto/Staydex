@@ -650,11 +650,20 @@ pub fn salary_sheet(conn: &Connection, month: &str) -> Res<Vec<SalaryRow>> {
 }
 
 /// Pays one month's salary: saved in salaries, written to the cash book, slip queued on WhatsApp.
-pub fn pay_salary(conn: &mut Connection, employee_id: i64, month: &str, bonus: i64, deduction: i64, mode: &str) -> Res<i64> {
+/// `days` = present days typed by hand (instead of the attendance count), when given.
+pub fn pay_salary(conn: &mut Connection, employee_id: i64, month: &str, bonus: i64, deduction: i64, mode: &str, days: Option<f64>) -> Res<i64> {
     if bonus < 0 || deduction < 0 {
         return Err("Bonus and deduction cannot be negative".into());
     }
-    let row = salary_sheet(conn, month)?.into_iter().find(|r| r.employee_id == employee_id).ok_or("Employee not found")?;
+    let mut row = salary_sheet(conn, month)?.into_iter().find(|r| r.employee_id == employee_id).ok_or("Employee not found")?;
+    if let Some(d) = days {
+        if !(0.0..=row.days_in_month as f64).contains(&d) || (d * 2.0).fract() != 0.0 {
+            return Err(format!("Days must be between 0 and {} (half days allowed)", row.days_in_month));
+        }
+        row.paid_days = d;
+        row.gross = if row.pay_type == "monthly" { (row.rate as f64 * d / row.days_in_month as f64).round() as i64 } else { (row.rate as f64 * d).round() as i64 };
+        db::audit(conn, "salary_days_manual", &format!("{} {month}: {d} days", row.name))?;
+    }
     if row.paid.is_some() {
         return Err(format!("{}'s salary for {month} is already paid", row.name));
     }
@@ -716,9 +725,9 @@ mod tests {
         assert_eq!(ra.advance, 200_000);
         let rb = s.iter().find(|r| r.employee_id == b).unwrap();
         assert_eq!(rb.gross, 75_000); // 500 × 1.5
-        let net = pay_salary(&mut c, a, "2026-11", 100_000, 0, "Cash").unwrap();
+        let net = pay_salary(&mut c, a, "2026-11", 100_000, 0, "Cash", None).unwrap();
         assert_eq!(net, 2_750_000);
-        assert!(pay_salary(&mut c, a, "2026-11", 0, 0, "Cash").is_err());
+        assert!(pay_salary(&mut c, a, "2026-11", 0, 0, "Cash", None).is_err());
         // joined on the 16th: paid for 15 of 30 days
         let j = save_employee(&c, Employee { id: None, name: "New".into(), phone: "".into(), job: "".into(), pay_type: "monthly".into(), salary: 3_000_000, joined: "2026-11-16".into(), active: true }).unwrap();
         let rj = salary_sheet(&c, "2026-11").unwrap().into_iter().find(|r| r.employee_id == j).unwrap();

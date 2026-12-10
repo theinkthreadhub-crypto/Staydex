@@ -80,6 +80,7 @@ function DayBookView({ range, role, notify, open, go }: { range: Range; role: st
       </div>
       <div className="grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-4">
         {stat('Sales', inr(d.sales), `${d.bills} bill${d.bills === 1 ? "" : "s"} · see all`, () => open('Bill register'))}
+        {stat('Cancelled & deleted', inr(d.cancelled_bills[1] + d.deleted_bills[1]), `Billed ${inr(d.sales + d.cancelled_bills[1] + d.deleted_bills[1])} · ${d.cancelled_bills[0]} cancelled · ${d.deleted_bills[0]} deleted`, () => open('Bill register', { mode: 'Cancelled' }))}
         {stat('Taxable value', inr(d.taxable), `Discount ${inr(d.discount)}`, () => open('Reports', { report: 'Discounts by day' }))}
         {stat('GST', inr(d.gst), 'CGST + SGST', () => open('Reports', { report: 'GST on items by GST rate' }))}
         {stat('Due outstanding', inr(d.credit_outstanding), 'All customers · receive dues', () => go('customers', { tab: 'Dues' }))}
@@ -287,7 +288,7 @@ function BillRegister({ range, settings, notify, initial = {}, go }: { range: Ra
       <div className="mb-3 flex flex-wrap gap-3">
         <Input aria-label="Search bills" placeholder="Search bill no., customer or mobile" value={search} onChange={(e) => setSearch(e.target.value)} className="max-w-[380px]" />
         <div className="flex flex-wrap items-center gap-1.5">
-          {MODE_F.map((m) => chip(mode === m, m === '' ? 'All modes' : m === 'Credit' ? 'Due' : m, () => setMode(m)))}
+          {MODE_F.map((m) => chip(mode === m, m === '' ? 'All modes' : m === 'Credit' ? 'Due' : m === 'Cancelled' ? 'Cancelled & deleted' : m, () => setMode(m)))}
           <span className="mx-1 h-5 w-px bg-border" />
           {SRC_F.map((s) => chip(source === s, s === '' ? 'All places' : where(s), () => setSource(s)))}
         </div>
@@ -301,12 +302,12 @@ function BillRegister({ range, settings, notify, initial = {}, go }: { range: Ra
           <thead><tr className="bg-muted text-left text-xs text-muted-foreground"><th className="px-3 py-2.5">Bill</th><th className="px-3">Date & time</th><th className="px-3">Customer</th><th className="px-3">Where</th><th className="px-3">Mode</th><th className="px-3">Cashier</th><th className="px-3 text-right">GST</th><th className="px-3 text-right">Total</th><th className="px-3" /></tr></thead>
           <tbody>
             {rows.map((b) => (
-              <tr key={b.no} className={cn('cursor-pointer border-t hover:bg-muted/60', b.mode === 'Cancelled' && 'text-muted-foreground line-through decoration-1')} onClick={(e) => { if (!(e.target as HTMLElement).closest('button')) setView(b.no) }} title="Open bill detail">
+              <tr key={b.no} className={cn('cursor-pointer border-t hover:bg-muted/60', (b.mode === 'Cancelled' || b.mode === 'Deleted') && 'text-muted-foreground line-through decoration-1')} onClick={(e) => { if (!(e.target as HTMLElement).closest('button')) setView(b.no) }} title="Open bill detail">
                 <td className="px-3 py-2.5 font-semibold text-primary">{b.no}</td>
                 <td className="px-3 text-muted-foreground">{new Date(b.created_at).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: 'numeric', minute: '2-digit' })}</td>
                 <td className="px-3">{b.customer}{b.phone && <span className="text-muted-foreground"> · {b.phone.replace(/^91/, '')}</span>}</td>
                 <td className="px-3">{where(b.source)}</td>
-                <td className="px-3"><Badge tone={b.mode === 'Cancelled' ? 'danger' : b.mode.includes('Credit') ? 'warning' : 'success'}>{b.mode.replace(/Credit/g, 'Due')}</Badge></td>
+                <td className="px-3"><Badge tone={b.mode === 'Cancelled' || b.mode === 'Deleted' ? 'danger' : b.mode.includes('Credit') ? 'warning' : 'success'}>{b.mode.replace(/Credit/g, 'Due')}</Badge></td>
                 <td className="px-3 text-muted-foreground">{b.user || '—'}</td>
                 <td className="px-3 text-right">{inr(b.gst, 2)}</td>
                 <td className="px-3 text-right font-bold">{inr(b.total)}</td>

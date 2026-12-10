@@ -21,6 +21,9 @@ export async function loadPerms(): Promise<PermInfo | null> {
 /** True when the signed-in role has this permission (the owner always does; browser demo allows all). */
 export const can = (perm: string) => !isDesktop || info === null || info.role === 'owner' || info.perms.includes(perm)
 
+/** Signed-in role ('' in the browser demo). */
+export const myRole = () => (isDesktop ? info?.role ?? '' : 'owner')
+
 /** Re-renders when permissions change; returns `can`. */
 export function usePerms(): (perm: string) => boolean {
   useSyncExternalStore((f) => { subs.add(f); return () => subs.delete(f) }, () => info)

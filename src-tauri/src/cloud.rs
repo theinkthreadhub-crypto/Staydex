@@ -250,6 +250,10 @@ pub fn push(conn: &Connection) -> Res<usize> {
     let (code, body) = match post(&cfg, "/api/sync/ops", &json!({ "batch": [env] })) {
         Ok(x) => x,
         Err(err) => {
+            // only log when the message changes, so an offline evening is one line, not hundreds
+            if setting(conn, "cloud_last_error") != err {
+                db::log_error(conn, "cloud sync", &err, "");
+            }
             put(conn, "cloud_last_error", &err)?;
             return Err(err);
         }
@@ -268,6 +272,9 @@ pub fn push(conn: &Connection) -> Res<usize> {
         return Ok(ids.len());
     }
     let err = if code == 200 { format!("Cloud did not take the bills: {}", res["error"].as_str().or(res["reason"].as_str()).unwrap_or("unknown")) } else { plain_error(code, &body) };
+    if setting(conn, "cloud_last_error") != err {
+        db::log_error(conn, "cloud sync", &err, &format!("HTTP {code}"));
+    }
     put(conn, "cloud_last_error", &err)?;
     Err(err)
 }
@@ -328,7 +335,8 @@ fn apply_cloud_features(conn: &Connection, f: &Value) -> Res<Vec<String>> {
 
 /// Connects this PC to the hotel's cloud account with the Hotel ID and the owner's cloud password.
 /// The cloud answers with the sync key and the plan; sync starts by itself. The password is not stored.
-pub fn link(conn: &Connection, url: &str, hotel: &str, password: &str) -> Res<LinkInfo> {
+/// `new_password`: the owner's own password when the cloud asks to replace the temporary one from support.
+pub fn link(conn: &Connection, url: &str, hotel: &str, password: &str, new_password: &str) -> Res<LinkInfo> {
     let hotel = hotel.trim().to_uppercase();
     if hotel.is_empty() || password.trim().is_empty() {
         return Err("Enter the Hotel ID and the password".into());
@@ -338,13 +346,22 @@ pub fn link(conn: &Connection, url: &str, hotel: &str, password: &str) -> Res<Li
         .set("User-Agent", "HoReCa-One-Desktop/1.0")
         .set("X-Setu-Caps", "secure1")
         .timeout(std::time::Duration::from_secs(25))
-        .send_json(json!({ "hotelId": hotel, "username": "owner", "password": password.trim() }));
+        .send_json(json!({ "hotelId": hotel, "username": "owner", "password": password.trim(), "newPassword": new_password.trim() }));
     let (code, body): (u16, Value) = match r {
         Ok(resp) => (resp.status(), resp.into_json().unwrap_or(Value::Null)),
         Err(ureq::Error::Status(c, resp)) => (c, resp.into_json().unwrap_or(Value::Null)),
         Err(_) => return Err("No internet. Connect to the internet and try again (billing works without it).".into()),
     };
     if code != 200 {
+        let c = body["code"].as_str().unwrap_or("");
+        // the UI shows "choose your own password" when the error starts with this code
+        match c {
+            "MUST_CHANGE_PASSWORD" => return Err("MUST_CHANGE_PASSWORD: This is the temporary password from support. Choose your own password to finish connecting.".into()),
+            "WEAK_NEW_PASSWORD" | "SAME_PASSWORD" | "WEAK_PASSWORD" => return Err(body["error"].as_str().unwrap_or("Choose a stronger password").to_string()),
+            "PENDING_ACTIVATION" => return Err("This hotel is waiting for activation. Contact HoReCa One support: 92772 08955.".into()),
+            "SUSPENDED" => return Err("This hotel's cloud account is suspended. Contact HoReCa One support: 92772 08955.".into()),
+            _ => {}
+        }
         return Err(match code {
             404 => "Hotel ID not found. Check the Hotel ID.".into(),
             401 | 403 => body["error"].as_str().map(|m| if m.to_lowercase().contains("password") || m.to_lowercase().contains("wrong") { "Wrong password".to_string() } else { m.to_string() }).unwrap_or_else(|| "Wrong password".into()),
@@ -439,9 +456,9 @@ mod tests {
         let mut c = Connection::open_in_memory().unwrap();
         db::migrate_for_tests(&c);
         crate::horeca::seed(&mut c, false).unwrap();
-        println!("wrong pw -> {}", link(&c, &url, &hotel, "nope-wrong").unwrap_err());
-        println!("bad id -> {}", link(&c, &url, "NOSUCH999", &pw).unwrap_err());
-        let info = link(&c, &url, &hotel, &pw).unwrap();
+        println!("wrong pw -> {}", link(&c, &url, &hotel, "nope-wrong", "").unwrap_err());
+        println!("bad id -> {}", link(&c, &url, "NOSUCH999", &pw, "").unwrap_err());
+        let info = link(&c, &url, &hotel, &pw, &std::env::var("CLOUD_TEST_NEWPW").unwrap_or_default()).unwrap();
         println!("{} {} {} {:?} mask={}", info.hotel, info.name, info.business_type, info.features, setting(&c, "feature_mask"));
         assert!(status(&c).unwrap().configured);
         println!("{}", test(&c).unwrap());

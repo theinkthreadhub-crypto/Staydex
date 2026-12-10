@@ -18,21 +18,23 @@ export function Setup({ onDone }: { onDone: (v: SetupValues) => Promise<void> })
   const [pin2, setPin2] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [cloud, setCloud] = useState({ open: false, hotel: '', pw: '', busy: false, linked: '' })
+  const [cloud, setCloud] = useState({ open: false, hotel: '', pw: '', busy: false, linked: '', npw: null as null | { a: string; b: string } })
 
   // Existing HoReCa One cloud account: Hotel ID + password fills the details and connects sync.
   const linkCloud = async () => {
     setError('')
+    if (cloud.npw && (cloud.npw.a.length < 6 || cloud.npw.a !== cloud.npw.b)) return setError(cloud.npw.a.length < 6 ? 'The new password needs at least 6 characters' : 'The two new passwords do not match')
     setCloud((c) => ({ ...c, busy: true }))
     try {
-      const r = await v3.cloudLink('', cloud.hotel, cloud.pw)
+      const r = await v3.cloudLink('', cloud.hotel, cloud.pw, cloud.npw?.a ?? '')
       const ed: Edition = /hotel|resort|lodge/.test(r.business_type) ? 'hotel' : /retail|shop|store|bakery|sweet/.test(r.business_type) ? 'retail' : 'restaurant'
       const phone = r.phone.replace(/\D/g, '').slice(-10)
       setV((s) => ({ ...s, edition: ed, shop_name: r.name || s.shop_name, owner_name: r.owner || s.owner_name, phone: /^[6-9]\d{9}$/.test(phone) ? phone : s.phone }))
-      setCloud((c) => ({ ...c, pw: '', busy: false, linked: r.name || r.hotel }))
+      setCloud((c) => ({ ...c, pw: '', busy: false, linked: r.name || r.hotel, npw: null }))
     } catch (err) {
-      setError(String(err))
-      setCloud((c) => ({ ...c, busy: false }))
+      const m = String(err).replace(/^Error: /, '')
+      if (m.startsWith('MUST_CHANGE_PASSWORD')) { setCloud((c) => ({ ...c, busy: false, npw: { a: '', b: '' } })); setError('The password from support is temporary. Choose your own below.') }
+      else { setError(m); setCloud((c) => ({ ...c, busy: false })) }
     }
   }
 
@@ -73,6 +75,12 @@ export function Setup({ onDone }: { onDone: (v: SetupValues) => Promise<void> })
                 <Field label="Hotel ID"><Input value={cloud.hotel} onChange={(e) => setCloud((c) => ({ ...c, hotel: e.target.value.toUpperCase().replace(/[^A-Z0-9-]/g, '') }))} placeholder="SHUBH123" /></Field>
                 <Field label="Owner password"><Input type="password" value={cloud.pw} onChange={(e) => setCloud((c) => ({ ...c, pw: e.target.value }))} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); linkCloud() } }} /></Field>
               </div>
+              {cloud.npw && (
+                <div className="grid grid-cols-2 gap-3">
+                  <Field label="Your new password"><Input type="password" value={cloud.npw.a} onChange={(e) => setCloud((c) => ({ ...c, npw: { a: e.target.value, b: c.npw?.b ?? '' } }))} /></Field>
+                  <Field label="New password again"><Input type="password" value={cloud.npw.b} onChange={(e) => setCloud((c) => ({ ...c, npw: { a: c.npw?.a ?? '', b: e.target.value } }))} /></Field>
+                </div>
+              )}
               <Button type="button" variant="secondary" disabled={cloud.busy || !cloud.hotel || !cloud.pw} onClick={linkCloud}>{cloud.busy ? 'Connecting…' : 'Connect and fill details'}</Button>
             </div>
           )}

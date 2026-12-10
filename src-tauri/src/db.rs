@@ -454,6 +454,24 @@ const MIGRATIONS: &[&str] = &[
      );
      CREATE INDEX idx_punch_day ON att_punches(employee_id, day);
      ALTER TABLE employees ADD COLUMN att_pin TEXT NOT NULL DEFAULT '';",
+    // v13: printing results and an error log for support / developers
+    "CREATE TABLE print_log (
+        id      INTEGER PRIMARY KEY,
+        at      TEXT NOT NULL,
+        printer TEXT NOT NULL DEFAULT '',
+        kind    TEXT NOT NULL,
+        ref     TEXT NOT NULL DEFAULT '',
+        ok      INTEGER NOT NULL,
+        error   TEXT NOT NULL DEFAULT ''
+     );
+     CREATE TABLE error_log (
+        id      INTEGER PRIMARY KEY,
+        at      TEXT NOT NULL,
+        source  TEXT NOT NULL,
+        message TEXT NOT NULL,
+        detail  TEXT NOT NULL DEFAULT '',
+        user    TEXT NOT NULL DEFAULT ''
+     );",
 ];
 
 #[cfg(test)]
@@ -1014,6 +1032,11 @@ fn open_bill(tx: &Connection, no: &str) -> Res<(i64, String)> {
 pub fn cancel_bill(conn: &mut Connection, no: &str, reason: &str) -> Res<()> {
     let tx = conn.transaction().map_err(e)?;
     crate::auth::can(&tx, "bill_cancel")?;
+    // owner's rule: only the owner or a manager cancels a bill, whatever the role permissions say
+    let role = crate::auth::current_role();
+    if !(role.is_empty() || role == "owner" || role == "manager") {
+        return Err("Only the owner or a manager can cancel a bill".into());
+    }
     if reason.trim().len() < 3 {
         return Err("Write a reason for cancelling".into());
     }
@@ -1435,6 +1458,14 @@ pub fn audit(conn: &Connection, action: &str, detail: &str) -> Res<()> {
 /// Name of the signed-in user, recorded on bills and in the audit log.
 pub static CURRENT_USER: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
 
+/// Keeps an error for the Error log (Settings → Logs). Old rows beyond 2,000 are dropped.
+pub fn log_error(conn: &Connection, source: &str, message: &str, detail: &str) {
+    let msg: String = message.chars().take(600).collect();
+    let det: String = detail.chars().take(4000).collect();
+    let _ = conn.execute("INSERT INTO error_log(at, source, message, detail, user) VALUES (?1,?2,?3,?4,?5)", params![now_iso(), source.chars().take(60).collect::<String>(), msg, det, current_user()]);
+    let _ = conn.execute("DELETE FROM error_log WHERE id <= (SELECT MAX(id) - 2000 FROM error_log)", []);
+}
+
 pub fn current_user() -> String {
     CURRENT_USER.lock().map(|u| u.clone()).unwrap_or_default()
 }
@@ -1507,6 +1538,10 @@ pub fn wa_mark(conn: &Connection, id: i64, ok: bool, err: &str) -> Res<()> {
             params![err, id],
         )
         .map_err(e)?;
+        let failed: bool = conn.query_row("SELECT status='failed' FROM wa_outbox WHERE id=?1", params![id], |r| r.get(0)).unwrap_or(false);
+        if failed {
+            log_error(conn, "whatsapp", err, &format!("message {id} stopped after 5 tries"));
+        }
     }
     Ok(())
 }

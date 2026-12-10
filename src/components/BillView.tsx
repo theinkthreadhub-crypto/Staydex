@@ -1,7 +1,7 @@
 import { Ban, FileDown, FileText, History, Pencil, Printer, Trash2, X } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import { v3, type BillDetail, type Settings } from '../lib/api'
-import { usePerms } from '../lib/perms'
+import { myRole, usePerms } from '../lib/perms'
 import { downloadPdf, printA4, printBill } from '../lib/print'
 import { cn, inr } from '../lib/utils'
 import { Badge, Button, Input } from './ui'
@@ -74,13 +74,13 @@ export function BillView({ no, settings, notify, onClose, onEdit, onChanged }: {
         <div className="flex items-start gap-3 border-b p-6 pb-4">
           <div className="min-w-0">
             <p className="text-sm font-semibold text-muted-foreground">{d ? `${where(d.source)}${d.place ? ` · ${d.place}` : ''} · ${time!.toLocaleDateString('en-IN')} · ${time!.toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}` : '…'}</p>
-            <h2 className="flex flex-wrap items-center gap-2 text-2xl font-extrabold tracking-tight">{no} {d?.cancelled && <Badge tone="danger">Cancelled</Badge>}{hist.some((h) => h[2] === 'edit') && <Badge tone="warning">Edited</Badge>}</h2>
+            <h2 className="flex flex-wrap items-center gap-2 text-2xl font-extrabold tracking-tight">{no} {d?.cancelled && <Badge tone="danger">{d.deleted ? 'Deleted' : 'Cancelled'}</Badge>}{hist.some((h) => h[2] === 'edit') && <Badge tone="warning">Edited</Badge>}</h2>
           </div>
           <Button variant="ghost" size="icon" className="ml-auto" aria-label="Close" onClick={onClose}><X className="size-5" /></Button>
         </div>
         {d && (
           <div className="flex-1 overflow-y-auto p-6 pt-4">
-            {d.cancelled && <p className="mb-3 rounded-xl bg-danger-soft px-3 py-2 text-sm text-danger">Cancelled{d.cancel_reason ? `: ${d.cancel_reason}` : ''}. Not counted in sales.</p>}
+            {d.cancelled && <p className="mb-3 rounded-xl bg-danger-soft px-3 py-2 text-sm text-danger">{d.deleted ? 'Deleted (wrong bill)' : 'Cancelled'}{d.cancel_reason ? `: ${d.cancel_reason}` : ''}. Not counted in sales; kept here as a record.</p>}
             <div className="mb-3 grid grid-cols-2 gap-3 text-sm">
               <div className="rounded-2xl bg-muted px-4 py-3"><p className="text-xs font-semibold text-muted-foreground">Customer</p><p className="font-bold">{d.customer}</p>{d.phone && <p className="text-muted-foreground">{d.phone.replace(/^91/, '')}</p>}</div>
               <div className="rounded-2xl bg-muted px-4 py-3"><p className="text-xs font-semibold text-muted-foreground">Payment</p><p className="font-bold">{d.payments.map(([m, a]) => `${m === 'Credit' ? 'Due' : m} ${inr(a)}`).join(' + ')}</p>{d.user && <p className="text-muted-foreground">By {d.user}</p>}</div>
@@ -131,8 +131,8 @@ export function BillView({ no, settings, notify, onClose, onEdit, onChanged }: {
               <Button variant="secondary" size="sm" onClick={() => downloadPdf(no).then((p) => notify(`PDF saved: ${p}`)).catch((e) => notify(String(e)))}><FileDown className="size-4" aria-hidden /> PDF</Button>
             </>}
             <span className="flex-1" />
-            {can('bill_delete') && del === null && cancel === null && <Button variant="ghost" size="sm" className="text-danger" onClick={() => setDel('')}><Trash2 className="size-4" aria-hidden /> Delete</Button>}
-            {editable && can('bill_cancel') && cancel === null && del === null && <Button variant="ghost" size="sm" className="text-danger" onClick={() => setCancel('')}><Ban className="size-4" aria-hidden /> Cancel bill</Button>}
+            {can('bill_delete') && !d.deleted && del === null && cancel === null && <Button variant="ghost" size="sm" className="text-danger" onClick={() => setDel('')}><Trash2 className="size-4" aria-hidden /> Delete</Button>}
+            {editable && can('bill_cancel') && ['owner', 'manager'].includes(myRole()) && cancel === null && del === null && <Button variant="ghost" size="sm" className="text-danger" onClick={() => setCancel('')}><Ban className="size-4" aria-hidden /> Cancel bill</Button>}
             {editable && can('bill_edit') && onEdit && <Button size="sm" className={cn()} onClick={() => onEdit(no)}><Pencil className="size-4" aria-hidden /> Edit bill</Button>}
           </div>
         )}
