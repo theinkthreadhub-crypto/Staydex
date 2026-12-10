@@ -62,9 +62,10 @@ export function BusinessDetails({ settings, canEdit, notify, onSaved }: { settin
 
 /** Resizes the logo for screens and A4 bills, and makes a 1-bit picture for thermal printers. */
 async function prepareLogo(file: File): Promise<{ png: string; w: number; h: number; hex: string }> {
-  const url = URL.createObjectURL(file)
-  try {
-    const img = await new Promise<HTMLImageElement>((ok, bad) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => bad(new Error('This picture cannot be read')); i.src = url })
+  // read as a data: URL (the app's security rules allow data: pictures, not blob: links)
+  const url = await new Promise<string>((ok, bad) => { const r = new FileReader(); r.onload = () => ok(String(r.result)); r.onerror = () => bad(new Error('This file cannot be opened')); r.readAsDataURL(file) })
+  {
+    const img = await new Promise<HTMLImageElement>((ok, bad) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => bad(new Error('This picture cannot be read. Use a PNG or JPG file.')); i.src = url })
     const scale = Math.min(1, 320 / Math.max(img.width, img.height))
     const c = document.createElement('canvas')
     c.width = Math.max(1, Math.round(img.width * scale)); c.height = Math.max(1, Math.round(img.height * scale))
@@ -85,8 +86,6 @@ async function prepareLogo(file: File): Promise<{ png: string; w: number; h: num
       if (0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2] < 150) bytes[y * (w / 8) + (x >> 3)] |= 0x80 >> (x & 7)
     }
     return { png, w, h, hex: Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('') }
-  } finally {
-    URL.revokeObjectURL(url)
   }
 }
 
@@ -114,7 +113,7 @@ export function LogoCard({ settings, canEdit, notify, onSaved }: { settings: S; 
         </div>
         <p className="text-xs text-muted-foreground">PNG or JPG, square or wide. A dark logo on a white background prints best on thermal paper.</p>
       </div>
-      <input ref={input} type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={(e) => { upload(e.target.files?.[0]); e.target.value = '' }} />
+      <input ref={input} type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp" className="hidden" onChange={(e) => { upload(e.target.files?.[0]); e.target.value = '' }} />
       <div className="flex gap-2">
         <Button className="flex-1" disabled={!canEdit} onClick={() => input.current?.click()}><ImagePlus className="size-4" aria-hidden /> {logo ? 'Change logo' : 'Upload logo'}</Button>
         {logo && <Button variant="secondary" disabled={!canEdit} onClick={async () => { await v2.saveSettingsAny({ logo_png: '', logo_raster: '', logo_raster_w: '', logo_raster_h: '' }); notify('Logo removed'); onSaved() }}>Remove</Button>}
