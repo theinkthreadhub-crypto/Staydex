@@ -192,6 +192,8 @@ export const v2 = {
   dayBook: (from: string, to: string): Promise<DayBook> => call('day_book', { from, to }),
   sendDayBook: (from: string, to: string): Promise<string> => call('send_day_book', { from, to }),
   billRegister: (from: string, to: string, search: string, limit = 100, offset = 0, mode = '', source = ''): Promise<BillRow[]> => call('bill_register', { from, to, search, mode, source, limit, offset }),
+  registerSummary: (from: string, to: string, search: string, mode = '', source = ''): Promise<RegisterSummary> => call('register_summary', { from, to, search, mode, source }),
+  sendReportWhatsapp: (to: string, text: string, name: string, bytes: Uint8Array): Promise<string> => call('send_report_whatsapp', { to, text, name, bytes: Array.from(bytes) }),
   exportCsv: (name: string, content: string): Promise<string> => call('export_csv', { name, content }),
 
   waStatus: (): Promise<WaStatus> => call('wa_status'),
@@ -292,6 +294,8 @@ export const v3 = {
   setAttPin: (employeeId: number, pin: string): Promise<void> => call('set_att_pin', { employeeId, pin }),
   attPunches: (day: string): Promise<PunchRow[]> => call('att_punches', { day }),
   crmAudience: (kind: string): Promise<Customer[]> => call('crm_audience', { kind }),
+  mobileInfo: (): Promise<MobileInfo> => call('mobile_info'),
+  mobileSignOut: (id: number): Promise<void> => call('mobile_sign_out', { id }),
   qrLinks: (): Promise<Record<number, string>> => call('qr_links'),
   printerHealth: (): Promise<PrinterHealth[]> => call('printer_health'),
   clearPrintQueue: (printer: string, ids: number[]): Promise<number> => call('clear_print_queue', { printer, ids }),
@@ -358,6 +362,8 @@ export type Token = { no: number; bill_no: string; status: 'preparing' | 'ready'
 export type OutletLink = { name: string; path: string }
 export type OutletSummary = { name: string; path: string; this_pc: boolean; bills: number; sales: number; gst: number; due: number; last_bill: string; error: string }
 export type PrinterHealth = { name: string; port: string; driver: string; is_default: boolean; state: 'ready' | 'offline' | 'paused' | 'error' | 'busy'; problems: string[]; jobs: { id: number; document: string; status: string; pages: number; submitted: string }[] }
+export type MobileInfo = { address: string | null; running: boolean; devices: [number, string, string, string, string][] }
+export type RegisterSummary = { bills: number; total: number; gst: number; discount: number; cancelled: [number, number]; deleted: [number, number] }
 export type LogRow = { id: number; at: string; a: string; b: string; c: string; ok: boolean }
 export type GuestCall = { id: number; table: string; kind: 'waiter' | 'water' | 'bill'; created_at: string }
 export type PunchRow = { employee_id: number; name: string; first_in: string | null; last_out: string | null; inside: boolean }

@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>HoReCa One</title>
+<style>
+:root{--bg:#F5F5F7;--ink:#1D1D1F;--mute:#6E6E73;--blue:#0071E3;--soft:#E8F2FD;--red:#D70015}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased;padding:calc(48px + env(safe-area-inset-top)) 22px 40px}
+.wrap{max-width:420px;margin:0 auto}
+img{width:68px;height:68px;border-radius:18px}
+h1{margin:18px 0 4px;font-size:30px;font-weight:800;letter-spacing:-.035em}
+p{margin:0;color:var(--mute);font-size:15px;line-height:1.45}
+.card{background:#fff;border-radius:20px;padding:16px;margin-top:18px;box-shadow:0 1px 2px rgba(0,0,0,.04),0 6px 18px rgba(0,0,0,.05)}
+.shop{display:flex;align-items:center;gap:12px;width:100%;border:0;background:var(--soft);border-radius:16px;padding:14px;margin-top:10px;text-align:left;font-family:inherit}
+.shop b{display:block;font-size:17px;color:var(--ink)} .shop span{font-size:13px;color:var(--blue);font-weight:600}
+.btn{width:100%;height:52px;border:0;border-radius:16px;background:var(--blue);color:#fff;font-family:inherit;font-weight:700;font-size:16px;margin-top:12px}
+.btn.sec{background:#F2F2F7;color:var(--ink)}
+input{width:100%;height:50px;border:0;border-radius:14px;background:#F2F2F7;padding:0 16px;font-family:inherit;font-size:17px;margin-top:10px}
+.err{color:var(--red);font-size:14px;font-weight:600;min-height:20px;margin-top:8px}
+.foot{text-align:center;color:var(--mute);font-size:12px;margin-top:26px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <img src="logo.png" alt="">
+  <h1>HoReCa One</h1>
+  <p>One app for the owner and the staff. Connect this phone to the shop Wi-Fi, then find the shop PC.</p>
+  <div class="card">
+    <b>Shop PC</b>
+    <p id="state" style="margin-top:4px">Looking for HoReCa One on this Wi-Fi…</p>
+    <div id="found"></div>
+    <button class="btn sec" id="again" type="button">Search again</button>
+  </div>
+  <div class="card">
+    <b>Or type the PC address</b>
+    <p style="margin-top:4px">Shown on the PC: Settings → Phone app (for example 192.168.1.6)</p>
+    <input id="ip" inputmode="decimal" placeholder="192.168.1.6" autocomplete="off">
+    <div class="err" id="err"></div>
+    <button class="btn" id="go" type="button">Connect</button>
+  </div>
+  <div class="foot">HoReCa One · Help 92772 08955</div>
+</div>
+<script>
+const $ = (id) => document.getElementById(id)
+const esc = (s) => String(s || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
+const bridge = window.SA || { wifiIp: () => '', saved: () => '', open: (a) => (location.href = 'http://' + a + '/m') }
+async function ping(addr, ms) {
+  const c = new AbortController(); const t = setTimeout(() => c.abort(), ms)
+  try { const r = await fetch(`http://${addr}/m/api/ping`, { signal: c.signal, cache: 'no-store' }); const d = await r.json(); return d.app === 'horeca-one' ? d : null }
+  catch { return null } finally { clearTimeout(t) }
+}
+let hits = []
+function show() {
+  $('found').innerHTML = hits.map((h, i) => `<button class="shop" type="button" data-i="${i}"><span style="flex:1"><b>${esc(h.shop || 'HoReCa One')}</b><span>${esc(h.addr)}</span></span><span>Open ›</span></button>`).join('')
+  $('found').querySelectorAll('[data-i]').forEach((b) => (b.onclick = () => bridge.open(hits[+b.dataset.i].addr)))
+}
+async function scan() {
+  hits = []; show(); $('again').disabled = true
+  const saved = (bridge.saved() || '').replace(/^http:\/\//, '').replace(/\/.*$/, '')
+  if (saved) { $('ip').value = saved.replace(/:8787$/, ''); const d = await ping(saved, 1500); if (d) { hits.push({ ...d, addr: saved }); show() } }
+  const me = bridge.wifiIp()
+  if (!/^\d+\.\d+\.\d+\.\d+$/.test(me)) { $('state').textContent = hits.length ? 'Found:' : 'This phone is not on Wi-Fi. Connect to the shop Wi-Fi and search again.'; $('again').disabled = false; return }
+  const base = me.split('.').slice(0, 3).join('.')
+  $('state').textContent = `Searching ${base}.x …`
+  const all = []
+  for (let n = 1; n < 255; n++) all.push(`${base}.${n}:8787`)
+  // 32 at a time so the phone and the router are not flooded
+  for (let i = 0; i < all.length; i += 32) {
+    const part = await Promise.all(all.slice(i, i + 32).map(async (a) => (a === saved ? null : [a, await ping(a, 1200)])))
+    for (const p of part) if (p && p[1] && !hits.some((h) => h.addr === p[0])) { hits.push({ ...p[1], addr: p[0] }); show() }
+  }
+  $('state').textContent = hits.length ? (hits.length === 1 ? 'Found the shop PC:' : 'Found these shop PCs:') : 'Not found. Is HoReCa One open on the shop PC? Or type its address below.'
+  $('again').disabled = false
+  if (hits.length === 1 && !saved) bridge.open(hits[0].addr)
+}
+$('again').onclick = scan
+$('go').onclick = async () => {
+  const a = $('ip').value.trim().replace(/^https?:\/\//, '').replace(/\/.*$/, '')
+  if (!/^\d{1,3}(\.\d{1,3}){3}(:\d{2,5})?$/.test(a)) return ($('err').textContent = 'Enter the address shown on the PC, e.g. 192.168.1.6')
+  const addr = a.includes(':') ? a : a + ':8787'
+  $('err').textContent = 'Connecting…'
+  if (await ping(addr, 3000)) bridge.open(addr)
+  else $('err').textContent = 'No HoReCa One at this address. Check the PC is on the same Wi-Fi.'
+}
+$('ip').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('go').click() })
+scan()
+</script>
+</body>
+</html>

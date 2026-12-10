@@ -1,0 +1,348 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#F5F5F7">
+<title>HoReCa One</title>
+<style>
+:root{--bg:#F5F5F7;--card:#fff;--ink:#1D1D1F;--mute:#6E6E73;--line:#E8E8ED;--blue:#0071E3;--soft:#E8F2FD;--green:#1A7F37;--gsoft:#E8F5EC;--red:#D70015;--rsoft:#FDECEE;--amber:#C93400;--asoft:#FFF4E5}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased;letter-spacing:-.01em}
+button,input{font-family:inherit}
+header{position:sticky;top:0;z-index:5;background:rgba(245,245,247,.92);backdrop-filter:blur(16px);padding:calc(14px + env(safe-area-inset-top)) 18px 10px}
+h1{margin:0;font-size:28px;font-weight:800;letter-spacing:-.035em}
+.sub{color:var(--mute);font-size:14px;font-weight:600;margin-top:2px}
+main{padding:6px 14px calc(96px + env(safe-area-inset-bottom))}
+.card{background:var(--card);border-radius:20px;padding:16px;margin-bottom:12px;box-shadow:0 1px 2px rgba(0,0,0,.04),0 6px 18px rgba(0,0,0,.05)}
+.card h3{margin:0 0 10px;font-size:15px;color:var(--mute);font-weight:700}
+.big{font-size:34px;font-weight:800;letter-spacing:-.04em}
+.row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 0;font-size:15px}
+.row+.row{border-top:1px solid var(--line)}
+.muted{color:var(--mute)} .b{font-weight:700}
+.chips{display:flex;gap:8px;overflow-x:auto;padding:4px 0 8px;scrollbar-width:none}
+.chips::-webkit-scrollbar{display:none}
+.chip{flex:0 0 auto;height:34px;padding:0 14px;border:0;border-radius:999px;background:#fff;color:var(--mute);font-weight:600;font-size:13px;box-shadow:0 1px 2px rgba(0,0,0,.06)}
+.chip.on{background:var(--ink);color:#fff}
+.btn{height:50px;border:0;border-radius:16px;background:var(--blue);color:#fff;font-weight:700;font-size:16px;width:100%}
+.btn.sec{background:#fff;color:var(--ink);box-shadow:0 1px 2px rgba(0,0,0,.06),0 6px 16px rgba(0,0,0,.06)}
+.btn.green{background:var(--green)} .btn.red{background:var(--red)}
+.btn:disabled{opacity:.45}
+input.f{width:100%;height:50px;border:0;border-radius:14px;background:#fff;padding:0 16px;font-size:17px;font-weight:500;margin-top:8px;box-shadow:0 1px 2px rgba(0,0,0,.06)}
+label{display:block;font-size:13px;font-weight:600;color:var(--mute);margin-top:14px}
+.err{color:var(--red);font-size:14px;font-weight:600;min-height:20px;margin-top:10px}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.tbl{border:0;border-radius:18px;background:#fff;min-height:86px;padding:10px;text-align:left;box-shadow:0 1px 2px rgba(0,0,0,.05),0 6px 16px rgba(0,0,0,.05);color:var(--ink);position:relative}
+.tbl b{display:block;font-size:19px;font-weight:800}
+.tbl span{display:block;font-size:12px;color:var(--mute);font-weight:600;margin-top:4px}
+.tbl.run{background:var(--soft)} .tbl.run span{color:var(--blue)}
+.dot{position:absolute;top:8px;right:8px;min-width:20px;height:20px;border-radius:10px;background:var(--amber);color:#fff;font-size:11px;font-weight:800;display:flex;align-items:center;justify-content:center;padding:0 5px}
+.badge{font-size:11px;font-weight:700;border-radius:999px;padding:3px 9px;white-space:nowrap}
+.badge.g{background:var(--gsoft);color:var(--green)} .badge.b{background:var(--soft);color:var(--blue)} .badge.r{background:var(--rsoft);color:var(--red)} .badge.a{background:var(--asoft);color:var(--amber)}
+.item{display:flex;align-items:center;gap:12px;background:#fff;border-radius:16px;padding:12px 14px;margin-bottom:8px;box-shadow:0 1px 2px rgba(0,0,0,.04)}
+.item .nm{flex:1;min-width:0}.item .nm b{display:block;font-size:15px}.item .nm span{font-size:13px;color:var(--mute)}
+.add{height:36px;min-width:70px;border:0;border-radius:999px;background:var(--soft);color:var(--blue);font-weight:700;font-size:14px}
+.qty{display:flex;align-items:center;background:#F2F2F7;border-radius:999px}
+.qty button{width:36px;height:36px;border:0;background:none;font-weight:700;font-size:18px;color:var(--ink)}
+.qty b{min-width:22px;text-align:center}
+.veg{width:12px;height:12px;border:2px solid var(--green);border-radius:3px;flex:0 0 auto;position:relative}
+.veg::after{content:"";position:absolute;inset:2px;border-radius:50%;background:var(--green)}
+.veg.nv{border-color:var(--red)}.veg.nv::after{background:var(--red)}
+nav{position:fixed;left:0;right:0;bottom:0;z-index:6;display:flex;background:rgba(255,255,255,.94);backdrop-filter:blur(16px);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
+nav button{flex:1;height:60px;border:0;background:none;color:var(--mute);font-size:12px;font-weight:700;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px}
+nav button svg{width:22px;height:22px}
+nav button.on{color:var(--blue)}
+.bar{position:fixed;left:12px;right:12px;bottom:calc(72px + env(safe-area-inset-bottom));z-index:6;display:flex;gap:8px}
+.bar .btn{box-shadow:0 10px 24px -10px rgba(0,113,227,.8)}
+.toast{position:fixed;left:50%;top:calc(14px + env(safe-area-inset-top));transform:translateX(-50%);background:#1D1D1F;color:#fff;border-radius:18px;padding:10px 18px;font-weight:600;font-size:14px;display:none;z-index:30;max-width:90vw;text-align:center}
+.sheet{position:fixed;inset:0;background:rgba(0,0,0,.35);display:none;align-items:flex-end;z-index:20}
+.panel{background:#fff;width:100%;border-radius:24px 24px 0 0;padding:20px 18px calc(20px + env(safe-area-inset-bottom));max-height:88vh;overflow:auto}
+.panel h2{margin:0 0 10px;font-size:21px}
+.back{border:0;background:none;color:var(--blue);font-size:16px;font-weight:600;padding:0;margin-bottom:6px}
+.search{width:100%;height:44px;border:0;border-radius:12px;background:#fff;padding:0 14px;font-size:16px;box-shadow:0 1px 2px rgba(0,0,0,.06)}
+.strike{text-decoration:line-through;color:var(--mute)}
+.empty{text-align:center;color:var(--mute);padding:40px 20px;font-weight:600}
+.login{max-width:420px;margin:0 auto;padding:calc(40px + env(safe-area-inset-top)) 22px 40px}
+.logo{width:64px;height:64px;border-radius:18px;background:var(--ink);color:#fff;font-size:28px;font-weight:800;display:flex;align-items:center;justify-content:center;margin-bottom:18px}
+.pin{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:14px}
+.pin button{height:56px;border:0;border-radius:16px;background:#fff;font-size:22px;font-weight:700;box-shadow:0 1px 2px rgba(0,0,0,.06)}
+.foot{text-align:center;color:var(--mute);font-size:12px;margin-top:26px}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<div class="toast" id="toast"></div>
+<div class="sheet" id="sheet"><div class="panel" id="panel"></div></div>
+<script>
+const $ = (id) => document.getElementById(id)
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
+const rs = (p) => '₹' + (p / 100).toLocaleString('en-IN', { maximumFractionDigits: 2 })
+const day = (d = 0) => { const t = new Date(); t.setDate(t.getDate() + d); return t.toLocaleDateString('en-CA') }
+const time = (iso) => new Date(iso).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })
+const store = { get: (k) => { try { return localStorage.getItem(k) || '' } catch { return '' } }, set: (k, v) => { try { v ? localStorage.setItem(k, v) : localStorage.removeItem(k) } catch {} } }
+let token = store.get('ho_token'), me = JSON.parse(store.get('ho_me') || 'null'), tab = 'home', timer = 0
+const boss = () => me && (me.role === 'owner' || me.role === 'manager')
+
+async function api(path, body) {
+  const r = await fetch('/m/api/' + path, { method: body === undefined ? 'GET' : 'POST', headers: { 'Content-Type': 'application/json', 'X-Setu-Token': token }, body: body === undefined ? undefined : JSON.stringify(body) })
+  let d = {}
+  try { d = await r.json() } catch {}
+  if (r.status === 401 && path !== 'login') { signOut(true); throw new Error(d.error || 'Please sign in') }
+  if (!r.ok) throw new Error(d.error || 'Could not connect to the shop PC')
+  return d
+}
+function toast(t) { const x = $('toast'); x.textContent = t; x.style.display = 'block'; clearTimeout(toast.t); toast.t = setTimeout(() => (x.style.display = 'none'), 2800) }
+function sheet(html) { $('panel').innerHTML = html; $('sheet').style.display = html ? 'flex' : 'none' }
+$('sheet').addEventListener('click', (e) => { if (e.target.id === 'sheet') sheet('') })
+
+const ICON = {
+  home: '<path d="M3 11l9-8 9 8v9a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/>',
+  tables: '<rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/>',
+  bills: '<path d="M6 2h12v20l-3-2-3 2-3-2-3 2z"/><path d="M9 7h6M9 11h6M9 15h4"/>',
+  me: '<circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/>',
+}
+const svg = (k) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICON[k]}</svg>`
+
+// ------------------------------------------------------------ sign in
+let pin = ''
+async function showLogin(msg = '') {
+  clearInterval(timer)
+  let shop = ''
+  try { shop = (await (await fetch('/m/api/ping')).json()).shop } catch {}
+  pin = ''
+  $('app').innerHTML = `<div class="login">
+    <div class="logo">${esc((shop || 'H').trim()[0] || 'H').toUpperCase()}</div>
+    <h1>${esc(shop || 'HoReCa One')}</h1>
+    <div class="sub">Sign in with the mobile number and PIN the owner gave you</div>
+    <label for="ph">Mobile number</label><input class="f" id="ph" inputmode="numeric" autocomplete="tel" maxlength="13" value="${esc(store.get('ho_phone'))}">
+    <label>PIN</label><div class="big" id="pinv" style="letter-spacing:.3em;margin-top:8px;min-height:44px">&nbsp;</div>
+    <div class="pin">${[1, 2, 3, 4, 5, 6, 7, 8, 9, 'C', 0, '⌫'].map((k) => `<button type="button" data-k="${k}">${k}</button>`).join('')}</div>
+    <div class="err" id="err">${esc(msg)}</div>
+    <button class="btn" id="go" type="button">Sign in</button>
+    <div class="foot">HoReCa One · Help 92772 08955</div></div>`
+  const show = () => ($('pinv').innerHTML = pin ? '•'.repeat(pin.length) : '&nbsp;')
+  $('app').querySelectorAll('[data-k]').forEach((b) => (b.onclick = () => {
+    const k = b.dataset.k
+    if (k === 'C') pin = ''
+    else if (k === '⌫') pin = pin.slice(0, -1)
+    else if (pin.length < 6) pin += k
+    show()
+  }))
+  $('go').onclick = async () => {
+    const phone = $('ph').value.replace(/\D/g, '').slice(-10)
+    if (phone.length !== 10) return ($('err').textContent = 'Enter your 10-digit mobile number')
+    if (pin.length < 4) return ($('err').textContent = 'Enter your PIN')
+    $('go').disabled = true; $('go').textContent = 'Signing in…'
+    try {
+      const d = await api('login', { phone, pin, device: (navigator.userAgent.match(/\(Linux; Android [^;]*; ([^)]+)\)/) || [])[1] || 'Phone' })
+      token = d.token; me = { name: d.name, role: d.role, shop: d.shop }
+      store.set('ho_token', token); store.set('ho_me', JSON.stringify(me)); store.set('ho_phone', phone)
+      tab = 'home'; render()
+    } catch (e) { $('err').textContent = e.message; pin = ''; show() } finally { $('go').disabled = false; $('go').textContent = 'Sign in' }
+  }
+}
+async function signOut(silent) {
+  if (!silent) { try { await api('logout', {}) } catch {} }
+  token = ''; me = null; store.set('ho_token', ''); store.set('ho_me', '')
+  showLogin(silent ? 'Please sign in again' : '')
+}
+
+// ------------------------------------------------------------ shell
+function render() {
+  $('kbar')?.remove()
+  if (!token || !me) return showLogin()
+  clearInterval(timer)
+  const tabs = [['home', 'Home'], ['tables', 'Tables'], ...(boss() ? [['bills', 'Bills']] : []), ['me', 'Me']]
+  $('app').innerHTML = `<header><div class="sub" id="hsub">${esc(me.shop)}</div><h1 id="htitle"></h1></header><main id="main"></main>
+    <nav>${tabs.map(([k, l]) => `<button type="button" class="${tab === k ? 'on' : ''}" data-tab="${k}">${svg(k)}${l}</button>`).join('')}</nav>`
+  $('app').querySelectorAll('[data-tab]').forEach((b) => (b.onclick = () => { tab = b.dataset.tab; sheet(''); render() }))
+  ;({ home: homeView, tables: tablesView, bills: billsView, me: meView })[tab]()
+}
+const title = (t) => ($('htitle').textContent = t)
+const fail = (e) => { const m = $('main'); if (m) m.innerHTML = `<div class="empty">${esc(e.message)}<br><br><button class="btn sec" style="max-width:220px" onclick="render()">Try again</button></div>` }
+
+// ------------------------------------------------------------ home
+async function homeView() {
+  title('Today')
+  const load = async () => {
+    const d = await api('home')
+    let h = ''
+    if (d.day_book) {
+      const b = d.day_book
+      const cx = b.cancelled_bills || [0, 0], dl = b.deleted_bills || [0, 0]
+      h += `<div class="card"><h3>Sale today</h3><div class="big">${rs(b.sales)}</div>
+        <div class="muted b" style="margin-top:2px">${b.bills} bills · GST ${rs(b.gst)}${b.discount ? ' · Discount ' + rs(b.discount) : ''}</div>
+        <div style="margin-top:10px">${b.by_mode.map(([m, n, a]) => `<div class="row"><span>${esc(m === 'Credit' ? 'Due' : m)} <span class="muted">· ${n}</span></span><b>${rs(a)}</b></div>`).join('')}</div>
+        ${cx[0] || dl[0] ? `<div class="row"><span class="muted">Not in sale: Cancelled ${cx[0]} · Deleted ${dl[0]}</span><span class="muted">${rs(cx[1] + dl[1])}</span></div>` : ''}
+        <div class="row"><span>Cash in hand</span><b>${rs(b.cash_in_hand)}</b></div>
+        <div class="row"><span>Expenses</span><b>${rs(b.expense)}</b></div></div>`
+    }
+    h += `<div class="card"><h3>Running now</h3><div class="row"><span>${d.open_orders} ${d.open_orders === 1 ? 'table' : 'tables'} open</span><b>${rs(d.open_amount)}</b></div>
+      <button class="btn sec" style="margin-top:8px" type="button" onclick="tab='tables';render()">Open tables</button></div>`
+    if (d.calls.length) h += callsCard(d.calls)
+    if (d.is_staff) {
+      const inside = (d.attendance || '').startsWith('in')
+      h += `<div class="card"><h3>My attendance</h3><div class="row"><span>${d.attendance ? (inside ? 'IN since ' : 'OUT at ') + esc(d.attendance.split(' ')[1]) : 'Not marked today'}</span>${d.attendance ? `<span class="badge ${inside ? 'g' : 'a'}">${inside ? 'IN' : 'OUT'}</span>` : ''}</div>
+        <button class="btn ${inside ? 'red' : 'green'}" style="margin-top:8px" type="button" onclick="punch('${inside ? 'out' : 'in'}')">Mark ${inside ? 'OUT' : 'IN'}</button></div>`
+    }
+    if ($('main') && tab === 'home') $('main').innerHTML = h
+  }
+  load().catch(fail)
+  timer = setInterval(() => load().catch(() => {}), 15000)
+}
+function callsCard(calls) {
+  const L = { waiter: 'Call waiter', water: 'Water', bill: 'Bill please' }
+  return `<div class="card" style="background:var(--asoft)"><h3 style="color:var(--amber)">Guests are calling</h3>${calls.map((c) => `<div class="row"><span><b>Table ${esc(c.table)}</b> · ${esc(L[c.kind] || c.kind)} <span class="muted">${time(c.created_at)}</span></span><button class="add" type="button" onclick="callDone(${c.id})">Done</button></div>`).join('')}</div>`
+}
+async function callDone(id) { try { await api(`call/${id}/done`, {}); render() } catch (e) { toast(e.message) } }
+function punch(kind) {
+  sheet(`<h2>Mark ${kind.toUpperCase()}</h2><div class="muted">Your attendance PIN (from the owner)</div>
+    <input class="f" id="apin" type="password" inputmode="numeric" maxlength="6" autocomplete="off">
+    <div class="err" id="aerr"></div><button class="btn ${kind === 'in' ? 'green' : 'red'}" id="ago" type="button">Mark ${kind.toUpperCase()}</button>`)
+  $('apin').focus()
+  $('ago').onclick = async () => {
+    try { const p = await api('attendance', { kind, pin: $('apin').value }); sheet(''); toast(`${p.name}: ${kind.toUpperCase()} at ${time(p.at)}`); render() }
+    catch (e) { $('aerr').textContent = e.message }
+  }
+}
+
+// ------------------------------------------------------------ tables and orders
+async function tablesView() {
+  title('Tables')
+  const load = async () => {
+    const d = await api('tables')
+    if (tab !== 'tables' || !$('main')) return
+    const areas = [...new Set(d.tables.map((t) => t.area || ''))]
+    let h = d.calls.length ? callsCard(d.calls) : ''
+    for (const a of areas) {
+      const list = d.tables.filter((t) => (t.area || '') === a)
+      if (a) h += `<h3 class="muted" style="margin:14px 4px 8px;font-size:14px">${esc(a)}</h3>`
+      h += `<div class="grid">${list.map((t) => `<button class="tbl ${t.order_id ? 'run' : ''}" type="button" onclick="orderView(${t.id})">
+        ${t.pending_qr ? `<span class="dot">QR</span>` : t.unsent ? `<span class="dot">${t.unsent}</span>` : ''}
+        <b>${esc(t.name)}</b><span>${t.order_id ? rs(t.amount) + ' · ' + time(t.opened_at) : 'Free'}</span></button>`).join('')}</div>`
+    }
+    $('main').innerHTML = h || '<div class="empty">No tables yet. Add tables on the shop PC.</div>'
+  }
+  load().catch(fail)
+  timer = setInterval(() => load().catch(() => {}), 10000)
+}
+
+let menu = null, cart = {}, cat = 'All', q = ''
+async function orderView(table) {
+  clearInterval(timer)
+  cart = {}; cat = 'All'; q = ''
+  try {
+    const [o, m] = await Promise.all([api(`order/${table}`), menu ? Promise.resolve(menu) : api('menu')])
+    menu = m
+    drawOrder(table, o)
+  } catch (e) { toast(e.message) }
+}
+function drawOrder(table, o) {
+  title('Table ' + o.table)
+  $('hsub').innerHTML = `<button class="back" type="button" onclick="tab='tables';render()">‹ Tables</button>`
+  const lines = o.order ? o.order.lines : []
+  const sent = lines.reduce((s, l) => s + l.qty * l.price, 0)
+  let h = ''
+  if (lines.length) {
+    h += `<div class="card"><h3>On the table</h3>${lines.map((l) => `<div class="row"><span>${l.qty} × ${esc(l.name)}${l.note ? ` <span class="muted">(${esc(l.note)})</span>` : ''}</span>
+      <span style="display:flex;align-items:center;gap:8px">${l.kot_no ? `<span class="badge g">KOT ${l.kot_no}</span>` : '<span class="badge a">Not sent</span>'}
+      <button class="add" style="min-width:44px" type="button" onclick="lineQty(${table},${l.id},${l.qty - 1})" aria-label="Remove one">−</button></span></div>`).join('')}
+      <div class="row"><span class="b">Total so far <span class="muted" style="font-weight:600;font-size:13px">before GST</span></span><b>${rs(sent)}</b></div>
+      <button class="btn sec" style="margin-top:8px" type="button" onclick="printBill(${table})">Print bill at counter</button></div>`
+  }
+  const cats = ['All', ...new Set(menu.items.map((i) => i.cat))]
+  h += `<input class="search" id="q" placeholder="Search item or code" value="${esc(q)}">
+    <div class="chips">${cats.map((c) => `<button class="chip ${c === cat ? 'on' : ''}" type="button" data-cat="${esc(c)}">${esc(c)}</button>`).join('')}</div><div id="items"></div>`
+  $('main').innerHTML = h
+  $('q').oninput = (e) => { q = e.target.value; drawItems(table) }
+  $('main').querySelectorAll('[data-cat]').forEach((b) => (b.onclick = () => { cat = b.dataset.cat; $('main').querySelectorAll('[data-cat]').forEach((x) => x.classList.toggle('on', x === b)); drawItems(table) }))
+  drawItems(table)
+}
+function drawItems(table) {
+  const t = q.trim().toLowerCase()
+  const list = menu.items.filter((i) => (cat === 'All' || i.cat === cat) && (!t || i.name.toLowerCase().includes(t) || (i.code || '').toLowerCase() === t)).slice(0, 200)
+  $('items').innerHTML = list.map((i) => {
+    const n = cart[i.id] || 0
+    return `<div class="item"><span class="veg ${i.veg ? '' : 'nv'}"></span><div class="nm"><b>${esc(i.name)}</b><span>${rs(i.price)}</span></div>${n
+      ? `<div class="qty"><button type="button" data-m="${i.id}" aria-label="Remove one">−</button><b>${n}</b><button type="button" data-p="${i.id}" aria-label="Add one">+</button></div>`
+      : `<button class="add" type="button" data-p="${i.id}">Add</button>`}</div>`
+  }).join('') || '<div class="empty">No items</div>'
+  $('items').querySelectorAll('[data-p]').forEach((b) => (b.onclick = () => { cart[b.dataset.p] = Math.min((cart[b.dataset.p] || 0) + 1, 99); drawItems(table) }))
+  $('items').querySelectorAll('[data-m]').forEach((b) => (b.onclick = () => { cart[b.dataset.m]--; if (cart[b.dataset.m] <= 0) delete cart[b.dataset.m]; drawItems(table) }))
+  const n = Object.values(cart).reduce((a, b) => a + b, 0)
+  const amt = menu.items.reduce((s, i) => s + (cart[i.id] || 0) * i.price, 0)
+  $('kbar')?.remove()
+  if (n) {
+    const bar = document.createElement('div'); bar.className = 'bar'; bar.id = 'kbar'
+    bar.innerHTML = `<button class="btn" type="button" id="kot">Send KOT · ${n} item${n > 1 ? 's' : ''} · ${rs(amt)}</button>`
+    document.body.appendChild(bar)
+    $('kot').onclick = () => sendKot(table)
+  }
+}
+async function sendKot(table) {
+  const b = $('kot'); b.disabled = true; b.textContent = 'Sending…'
+  try {
+    const d = await api(`order/${table}/kot`, { guests: 1, lines: Object.entries(cart).map(([item_id, qty]) => ({ item_id: +item_id, qty, note: '' })) })
+    $('kbar')?.remove()
+    toast(d.printed ? `KOT #${d.kot} sent and printed` : `KOT #${d.kot} sent${d.print_error ? ' (not printed: ' + d.print_error + ')' : ''}`)
+    orderView(table)
+  } catch (e) { toast(e.message); b.disabled = false; b.textContent = 'Send KOT' }
+}
+async function lineQty(table, id, qty) {
+  if (!confirm(qty < 1 ? 'Remove this item?' : 'Reduce by one?')) return
+  try { await api(`line/${id}`, { qty }); orderView(table) } catch (e) { toast(e.message) }
+}
+async function printBill(table) { try { await api(`order/${table}/print`, {}); toast('Bill is printing at the counter') } catch (e) { toast(e.message) } }
+
+// ------------------------------------------------------------ bills (owner / manager)
+let bRange = 'today', bMode = ''
+async function billsView() {
+  title('Bills')
+  const R = { today: [day(), day()], yesterday: [day(-1), day(-1)], week: [day(-6), day()], month: [day().slice(0, 8) + '01', day()] }
+  const M = [['', 'All bills'], ['Bills', 'Sale bills only'], ['Cash', 'Cash'], ['UPI', 'UPI'], ['Card', 'Card'], ['Credit', 'Due'], ['Cancelled', 'Cancelled & deleted']]
+  $('main').innerHTML = `<div class="chips">${[['today', 'Today'], ['yesterday', 'Yesterday'], ['week', 'Last 7 days'], ['month', 'This month']].map(([k, l]) => `<button class="chip ${bRange === k ? 'on' : ''}" type="button" data-r="${k}">${l}</button>`).join('')}</div>
+    <div class="chips">${M.map(([k, l]) => `<button class="chip ${bMode === k ? 'on' : ''}" type="button" data-mo="${k}">${l}</button>`).join('')}</div><div id="blist"><div class="empty">Loading…</div></div>`
+  $('main').querySelectorAll('[data-r]').forEach((b) => (b.onclick = () => { bRange = b.dataset.r; billsView() }))
+  $('main').querySelectorAll('[data-mo]').forEach((b) => (b.onclick = () => { bMode = b.dataset.mo; billsView() }))
+  try {
+    const [from, to] = R[bRange]
+    const d = await api(`bills?from=${from}&to=${to}&mode=${encodeURIComponent(bMode)}`)
+    const s = d.summary
+    let h = s ? `<div class="card"><div class="big">${rs(s.total)}</div><div class="muted b">${s.bills} bills in sale · GST ${rs(s.gst)}</div>
+      ${s.cancelled[0] || s.deleted[0] ? `<div class="muted" style="margin-top:6px;font-size:14px">Not in sale: Cancelled ${s.cancelled[0]} (${rs(s.cancelled[1])}) · Deleted ${s.deleted[0]} (${rs(s.deleted[1])})</div>` : ''}</div>` : ''
+    h += d.rows.length ? `<div class="card">${d.rows.map((b) => {
+      const gone = b.mode === 'Cancelled' || b.mode === 'Deleted'
+      return `<div class="row" onclick="billDetail('${esc(b.no)}')"><span><b class="${gone ? 'strike' : ''}">${esc(b.no)}</b><br><span class="muted" style="font-size:13px">${time(b.created_at)}${b.customer ? ' · ' + esc(b.customer) : ''}</span></span>
+        <span style="text-align:right"><b class="${gone ? 'strike' : ''}">${rs(b.total)}</b><br><span class="badge ${gone ? 'r' : b.mode.includes('Credit') ? 'a' : 'g'}">${esc(b.mode.replace(/Credit/g, 'Due'))}</span></span></div>`
+    }).join('')}</div>` : '<div class="empty">No bills</div>'
+    if (tab === 'bills') $('blist').innerHTML = h
+  } catch (e) { fail(e) }
+}
+async function billDetail(no) {
+  try {
+    const b = await api('bill/' + encodeURIComponent(no))
+    sheet(`<h2>${esc(b.no)}</h2>${b.deleted ? '<span class="badge r">Deleted</span>' : b.cancelled ? '<span class="badge r">Cancelled</span>' : ''}
+      <div class="muted" style="margin:4px 0 10px">${new Date(b.created_at).toLocaleString('en-IN')} · ${esc(b.place || '')}${b.user ? ' · ' + esc(b.user) : ''}</div>
+      ${b.lines.map((l) => `<div class="row"><span>${l.qty} × ${esc(l.name)}</span><span>${rs(l.amount)}</span></div>`).join('')}
+      ${b.discount ? `<div class="row"><span>Discount</span><span>− ${rs(b.discount)}</span></div>` : ''}
+      <div class="row"><span>GST</span><span>${rs(b.gst)}</span></div>
+      <div class="row"><b>Total</b><b>${rs(b.total)}</b></div>
+      <div class="muted" style="margin-top:6px">${b.payments.map(([m, a]) => `${m === 'Credit' ? 'Due' : m} ${rs(a)}`).join(' + ')}</div>
+      <button class="btn sec" style="margin-top:14px" type="button" onclick="sheet('')">Close</button>`)
+  } catch (e) { toast(e.message) }
+}
+
+// ------------------------------------------------------------ me
+function meView() {
+  title('Me')
+  const R = { owner: 'Owner', manager: 'Manager', cashier: 'Cashier', waiter: 'Waiter' }
+  $('main').innerHTML = `<div class="card"><div class="big" style="font-size:26px">${esc(me.name)}</div><div class="muted b">${esc(R[me.role] || me.role)} · ${esc(me.shop)}</div></div>
+    <button class="btn sec" type="button" onclick="signOut()">Sign out</button>
+    ${window.SA ? '<button class="btn sec" style="margin-top:10px" type="button" onclick="SA.change()">Connect to another shop PC</button>' : ''}
+    <div class="foot">HoReCa One · Help 92772 08955</div>`
+}
+
+render()
+</script>
+</body>
+</html>

@@ -1,5 +1,5 @@
 /* Bill printing from the screen: thermal (via Rust, ESC/POS) or A4 invoice (via the system print dialog). */
-import { v3, type BillDetail, type Settings } from './api'
+import { v3, type BillDetail, type BillRow, type Settings } from './api'
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!)
 const rs = (p: number) => (p / 100).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
@@ -184,4 +184,29 @@ export async function billPdf(d: BillDetail): Promise<Uint8Array> {
 export async function downloadPdf(no: string): Promise<string> {
   const bytes = await billPdf(await v3.billDetail(no))
   return v3.saveDownload(`Bill ${fileNo(no)}.pdf`, bytes, true)
+}
+
+/** Bill register as an A4 PDF: title, period, filter, totals and one row per bill. */
+export async function registerPdf(o: { shop: string; title: string; period: string; filter: string; summary: string[]; rows: BillRow[] }): Promise<Uint8Array> {
+  const [{ jsPDF }, { default: autoTable }] = await Promise.all([import('jspdf'), import('jspdf-autotable')])
+  const doc = new jsPDF({ unit: 'mm', format: 'a4' })
+  const M = 12, W = 210
+  doc.setFont('helvetica', 'bold').setFontSize(15).text(o.shop, M, 16)
+  doc.setFontSize(11).text(o.title, W - M, 16, { align: 'right' })
+  doc.setFont('helvetica', 'normal').setFontSize(9).setTextColor(90).text(`${o.period} · ${o.filter}`, M, 22)
+  doc.setTextColor(20).setFontSize(9.5)
+  o.summary.forEach((t, i) => doc.text(t, M, 29 + i * 5))
+  const place = (s: string) => ({ table: 'Dine-in', room: 'Room', counter: 'Counter' })[s] ?? s
+  autoTable(doc, {
+    startY: 31 + o.summary.length * 5,
+    margin: { left: M, right: M },
+    head: [['Bill', 'Date & time', 'Customer', 'Where', 'Mode', 'Cashier', ...['GST', 'Total'].map((content) => ({ content, styles: { halign: 'right' as const } }))]],
+    body: o.rows.map((b) => [b.no, new Date(b.created_at).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: 'numeric', minute: '2-digit' }), [b.customer, b.phone.replace(/^91/, '')].filter(Boolean).join(' · '), place(b.source), b.mode.replace(/Credit/g, 'Due'), b.user, rs(b.gst), rs(b.total)]),
+    styles: { fontSize: 8, cellPadding: 1.6 },
+    headStyles: { fillColor: [240, 240, 240], textColor: 20, fontStyle: 'bold' },
+    columnStyles: { 6: { halign: 'right' }, 7: { halign: 'right', fontStyle: 'bold' } },
+    didParseCell: (h) => { if (h.section === 'body' && /^(Cancelled|Deleted)$/.test(String((h.row.raw as string[])[4]))) h.cell.styles.textColor = [170, 40, 40] },
+    theme: 'striped',
+  })
+  return new Uint8Array(doc.output('arraybuffer'))
 }

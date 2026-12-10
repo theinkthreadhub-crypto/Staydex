@@ -9,7 +9,8 @@
 // Uses the unofficial Baileys library: WhatsApp may restrict numbers that send bulk or spam messages.
 
 import makeWASocket, { DisconnectReason, fetchLatestBaileysVersion, fetchLatestWaWebVersion, useMultiFileAuthState } from 'baileys'
-import { rmSync } from 'node:fs'
+import { readFileSync, rmSync } from 'node:fs'
+import { basename } from 'node:path'
 import readline from 'node:readline'
 import pino from 'pino'
 
@@ -75,13 +76,20 @@ async function start() {
   })
 }
 
-async function send(id, to, text) {
+async function send(id, to, text, file) {
   if (!ready || !sock) return out({ id, ok: false, error: 'WhatsApp is not connected' })
   try {
     const digits = String(to).replace(/\D/g, '')
     const [hit] = await sock.onWhatsApp(digits + '@s.whatsapp.net')
     if (!hit?.exists) return out({ id, ok: false, error: 'Number is not on WhatsApp' })
-    await sock.sendMessage(hit.jid, { text: String(text).slice(0, 4000) })
+    if (file) {
+      // a report as a document; the text goes with it as the caption
+      const name = basename(String(file))
+      const mimetype = name.toLowerCase().endsWith('.pdf') ? 'application/pdf' : name.toLowerCase().endsWith('.csv') ? 'text/csv' : 'application/octet-stream'
+      await sock.sendMessage(hit.jid, { document: readFileSync(String(file)), fileName: name, mimetype, caption: String(text).slice(0, 1000) })
+    } else {
+      await sock.sendMessage(hit.jid, { text: String(text).slice(0, 4000) })
+    }
     out({ id, ok: true })
   } catch (e) {
     out({ id, ok: false, error: String(e?.message || e) })
@@ -92,7 +100,7 @@ const rl = readline.createInterface({ input: process.stdin })
 rl.on('line', async (line) => {
   let m
   try { m = JSON.parse(line) } catch { return }
-  if (m.cmd === 'send') return send(m.id, m.to, m.text)
+  if (m.cmd === 'send') return send(m.id, m.to, m.text, m.file)
   if (m.cmd === 'logout') {
     ready = false
     try { await sock?.logout() } catch {}

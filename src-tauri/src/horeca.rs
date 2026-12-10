@@ -1039,6 +1039,24 @@ mod tests {
         let shown: i64 = c.query_row("SELECT COUNT(*) FROM bills WHERE no=?1 AND hidden=1 AND deleted_at IS NOT NULL", params![bill.no], |r| r.get(0)).unwrap();
         assert_eq!(shown, 1);
         assert!(db::delete_bill(&mut c, &bill.no, "again").is_err());
+        // a second bill, then cancelled: the register shows each where it belongs
+        let id3 = open_counter_order(&mut c, "Sita", "", &[db::NewLine { item_id: b, qty: 1 }], &[], None).unwrap();
+        let ok = bill_order(&mut c, BillOrderInput { order_id: id3, mode: "UPI".into(), discount: 0, customer: "Sita".into(), phone: "".into(), split: vec![], whatsapp: Some(false) }).unwrap();
+        let id4 = open_counter_order(&mut c, "Gita", "", &[db::NewLine { item_id: b, qty: 2 }], &[], None).unwrap();
+        let gone = bill_order(&mut c, BillOrderInput { order_id: id4, mode: "Cash".into(), discount: 0, customer: "Gita".into(), phone: "".into(), split: vec![], whatsapp: Some(false) }).unwrap();
+        db::cancel_bill(&mut c, &gone.no, "guest left").unwrap();
+        let d = db::today();
+        let nos = |mode: &str| crate::reports::bill_register(&c, &d, &d, "", mode, "", 100, 0).unwrap().into_iter().map(|r| (r.no, r.mode)).collect::<Vec<_>>();
+        assert_eq!(nos("").len(), 3, "all modes: valid, cancelled and deleted");
+        assert_eq!(nos("Bills"), vec![(ok.no.clone(), "UPI".to_string())], "only valid bills");
+        let cx = nos("Cancelled");
+        assert!(cx.contains(&(gone.no.clone(), "Cancelled".into())) && cx.contains(&(bill.no.clone(), "Deleted".into())));
+        assert!(nos("Cash").is_empty(), "a cancelled cash bill is not a cash sale");
+        let sum = crate::reports::register_summary(&c, &d, &d, "", "", "").unwrap();
+        assert_eq!((sum.bills, sum.total, sum.cancelled.0, sum.deleted.0), (1, ok.total, 1, 1));
+        // a bill dated yesterday and cancelled today shows under today's Cancelled
+        c.execute("UPDATE bills SET day='2000-01-01' WHERE no=?1", params![gone.no]).unwrap();
+        assert!(nos("Cancelled").iter().any(|r| r.0 == gone.no));
     }
 
     #[test]

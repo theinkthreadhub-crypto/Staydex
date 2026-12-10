@@ -10,6 +10,7 @@ pub mod ops;
 pub mod lan;
 pub mod print;
 pub mod relay;
+pub mod mobile;
 pub mod reports;
 pub mod wa;
 
@@ -384,6 +385,51 @@ fn send_day_book(db: State<Db>, from: String, to: String) -> Res<String> {
 fn bill_register(db: State<Db>, from: String, to: String, search: String, mode: Option<String>, source: Option<String>, limit: i64, offset: i64) -> Res<Vec<reports::BillListRow>> {
     let c = lock(&db)?;
     reports::bill_register(&c, &from, &to, &search, mode.as_deref().unwrap_or(""), source.as_deref().unwrap_or(""), limit, offset)
+}
+
+/// Settings → Phone app: this PC's address on the Wi-Fi and the phones signed in.
+#[tauri::command]
+fn mobile_info(db: State<Db>) -> Res<serde_json::Value> {
+    let c = lock(&db)?;
+    let ip = lan::lan_ip();
+    Ok(serde_json::json!({
+        "address": ip.map(|i| format!("{i}:{}", lan::PORT)),
+        "running": LAN_STARTED.load(Ordering::SeqCst),
+        "devices": mobile::devices(&c)?,
+    }))
+}
+
+#[tauri::command]
+fn mobile_sign_out(db: State<Db>, id: i64) -> Res<()> {
+    require_manager()?;
+    let c = lock(&db)?;
+    mobile::sign_out(&c, id)?;
+    db::audit(&c, "app_signed_out", &format!("session {id}"))
+}
+
+#[tauri::command]
+fn register_summary(db: State<Db>, from: String, to: String, search: String, mode: Option<String>, source: Option<String>) -> Res<reports::RegisterSummary> {
+    let c = lock(&db)?;
+    reports::register_summary(&c, &from, &to, &search, mode.as_deref().unwrap_or(""), source.as_deref().unwrap_or(""))
+}
+
+/// Sends a report PDF (made on screen) and its summary to any WhatsApp number.
+#[tauri::command]
+fn send_report_whatsapp(app: tauri::AppHandle, db: State<Db>, to: String, text: String, name: String, bytes: Vec<u8>) -> Res<String> {
+    if auth::current_role() == "cashier" {
+        return Err("Only an owner or manager can send reports".into());
+    }
+    let digits: String = to.chars().filter(|c| c.is_ascii_digit()).collect();
+    let number = match digits.len() {
+        10 => format!("91{digits}"),
+        12 if digits.starts_with("91") => digits,
+        _ => return Err("Enter a 10-digit mobile number".into()),
+    };
+    let path = save_download(app, name, bytes, false)?;
+    let c = lock(&db)?;
+    db::wa_queue_file(&c, &number, &text, "report", &path)?;
+    db::audit(&c, "report_sent", &format!("Bill register to {}", &number[2..]))?;
+    Ok(number[2..].to_string())
 }
 
 /// Saves a CSV report to Downloads\Setu and returns the full path. Excel opens CSV files directly.
@@ -1051,9 +1097,15 @@ async fn list_printers() -> Vec<print::PrinterInfo> {
 
 /// Sends a print job unless printing is stopped (Printer health), and keeps the result in the print log.
 fn printed(db: &State<'_, Db>, kind: &str, reference: &str, job: (String, Vec<u8>, usize)) -> Res<()> {
+    printed_on(&db.0, kind, reference, job)
+}
+
+/// Prints one job unless printing is stopped, and keeps the result in the print log (errors also in the error log).
+/// The database is not held while the printer is contacted.
+pub fn printed_on(db: &Mutex<Connection>, kind: &str, reference: &str, job: (String, Vec<u8>, usize)) -> Res<()> {
     let printer = job.0.clone();
     {
-        let c = lock(db)?;
+        let c = db.lock().map_err(|_| "Database is busy, please try again".to_string())?;
         if c.query_row("SELECT value FROM settings WHERE key='print_paused'", [], |r| r.get::<_, String>(0)).ok().as_deref() == Some("1") {
             let msg = "Printing is stopped. Start it again in Settings → Printer health.".to_string();
             let _ = c.execute("INSERT INTO print_log(at, printer, kind, ref, ok, error) VALUES (?1,?2,?3,?4,0,?5)", rusqlite::params![db::now_iso(), printer, kind, reference, msg]);
@@ -1061,7 +1113,7 @@ fn printed(db: &State<'_, Db>, kind: &str, reference: &str, job: (String, Vec<u8
         }
     }
     let res = print::run_job(job);
-    if let Ok(c) = lock(db) {
+    if let Ok(c) = db.lock() {
         let err = res.as_ref().err().cloned().unwrap_or_default();
         let _ = c.execute("INSERT INTO print_log(at, printer, kind, ref, ok, error) VALUES (?1,?2,?3,?4,?5,?6)", rusqlite::params![db::now_iso(), printer, kind, reference, res.is_ok() as i64, err]);
         let _ = c.execute("DELETE FROM print_log WHERE id <= (SELECT MAX(id) - 500 FROM print_log)", []);
@@ -1534,7 +1586,7 @@ pub fn run() {
             list_tables, add_table, open_table, get_order, add_order_item, set_line_qty, set_order_customer, send_kot,
             bill_order, cancel_order, list_qr_requests, accept_qr_request, reject_qr_request, lan_info,
             list_rooms, check_in, room_service_order, check_out, set_room_status,
-            run_report, day_book, send_day_book, bill_register, export_csv, save_download, fy_sessions, licence_info, apply_feature_key, set_edition, list_materials, save_material, delete_material, adjust_stock, list_moves, get_recipe, recipe_items, save_recipe, list_suppliers, save_supplier, pay_supplier, save_purchase, list_purchases, cancel_purchase, list_tokens, set_token, open_token_tv, outlet_links, set_outlet_links, outlets, check_update, install_update, install_update_file, open_link, list_calls, done_call, attendance_link, set_att_pin, att_punches, crm_audience, send_offer, qr_links, printer_health, clear_print_queue, set_printing_paused, print_history, audit_log, error_log, log_error, clear_error_log, list_documents, add_document, open_document, remove_document, cancel_bill, delete_bill, open_counter_order, list_running, kots_after, edit_bill, bill_history, cloud_status, cloud_link, cloud_save, cloud_test, cloud_sync_now, list_kots, report_bills, permissions, set_role_perms,
+            run_report, day_book, send_day_book, bill_register, register_summary, mobile_info, mobile_sign_out, send_report_whatsapp, export_csv, save_download, fy_sessions, licence_info, apply_feature_key, set_edition, list_materials, save_material, delete_material, adjust_stock, list_moves, get_recipe, recipe_items, save_recipe, list_suppliers, save_supplier, pay_supplier, save_purchase, list_purchases, cancel_purchase, list_tokens, set_token, open_token_tv, outlet_links, set_outlet_links, outlets, check_update, install_update, install_update_file, open_link, list_calls, done_call, attendance_link, set_att_pin, att_punches, crm_audience, send_offer, qr_links, printer_health, clear_print_queue, set_printing_paused, print_history, audit_log, error_log, log_error, clear_error_log, list_documents, add_document, open_document, remove_document, cancel_bill, delete_bill, open_counter_order, list_running, kots_after, edit_bill, bill_history, cloud_status, cloud_link, cloud_save, cloud_test, cloud_sync_now, list_kots, report_bills, permissions, set_role_perms,
             wa_status, wa_start, wa_stop, wa_logout, wa_recent, wa_retry, wa_test, wa_send_text,
             list_printers, print_bill, print_kot, print_order, latest_kot_no, counter_kot, print_test, print_preview, bill_detail,
             list_customers, find_customer, save_customer, customer_bills, list_dues, receive_due,

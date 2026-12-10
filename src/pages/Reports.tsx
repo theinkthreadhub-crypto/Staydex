@@ -3,8 +3,8 @@ import { useEffect, useMemo, useState } from 'react'
 import { Badge, Button, Card, Input, Segmented } from '../components/ui'
 import { Clickable } from '../components/Clickable'
 import { BillView } from '../components/BillView'
-import { v2, v3, type BillRow, type DayBook3, type Edition, type ReportRow, type Settings } from '../lib/api'
-import { downloadPdf, printA4, printBill } from '../lib/print'
+import { v2, v3, type BillRow, type DayBook3, type RegisterSummary, type Edition, type ReportRow, type Settings } from '../lib/api'
+import { downloadPdf, printA4, printBill, registerPdf } from '../lib/print'
 import { hourName, REPORTS, weekdayName, type ReportDef } from '../lib/reportCatalog'
 import { cn, inr } from '../lib/utils'
 
@@ -79,7 +79,7 @@ function DayBookView({ range, role, notify, open, go }: { range: Range; role: st
         {role !== 'cashier' && <Button className="ml-auto" onClick={send}><Send className="size-4" aria-hidden /> Send to owner on WhatsApp</Button>}
       </div>
       <div className="grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-4">
-        {stat('Sales', inr(d.sales), `${d.bills} bill${d.bills === 1 ? "" : "s"} · see all`, () => open('Bill register'))}
+        {stat('Sales', inr(d.sales), `${d.bills} bill${d.bills === 1 ? "" : "s"} · see all`, () => open('Bill register', { mode: 'Bills' }))}
         {stat('Cancelled & deleted', inr(d.cancelled_bills[1] + d.deleted_bills[1]), `Billed ${inr(d.sales + d.cancelled_bills[1] + d.deleted_bills[1])} · ${d.cancelled_bills[0]} cancelled · ${d.deleted_bills[0]} deleted`, () => open('Bill register', { mode: 'Cancelled' }))}
         {stat('Taxable value', inr(d.taxable), `Discount ${inr(d.discount)}`, () => open('Reports', { report: 'Discounts by day' }))}
         {stat('GST', inr(d.gst), 'CGST + SGST', () => open('Reports', { report: 'GST on items by GST rate' }))}
@@ -265,7 +265,8 @@ function ReportView({ range, catalog, role, notify, initial, settings, go }: { r
 
 const where = (s: string) => ({ table: 'Dine-in', room: 'Room', counter: 'Counter', import: 'Imported' })[s] ?? s
 
-const MODE_F = ['', 'Cash', 'UPI', 'Card', 'Credit', 'Cancelled'] as const
+const MODE_F = ['', 'Bills', 'Cash', 'UPI', 'Card', 'Credit', 'Cancelled'] as const
+const modeName = (m: string) => (m === '' ? 'All bills' : m === 'Bills' ? 'Sale bills only' : m === 'Credit' ? 'Due' : m === 'Cancelled' ? 'Cancelled & deleted' : m)
 const SRC_F = ['', 'counter', 'table', 'room'] as const
 
 function BillRegister({ range, settings, notify, initial = {}, go }: { range: Range; settings: Settings; notify: (m: string) => void; initial?: NavOpts; go: Go }) {
@@ -282,19 +283,68 @@ function BillRegister({ range, settings, notify, initial = {}, go }: { range: Ra
     const t = setTimeout(() => v2.billRegister(range.from, range.to, search, 100, page * 100, mode, source).then(setRows).catch((e) => notify(String(e))), 200)
     return () => clearTimeout(t)
   }, [range, search, mode, source, page, notify, reload])
+  const [sum, setSum] = useState<RegisterSummary | null>(null)
+  useEffect(() => {
+    const t = setTimeout(() => v2.registerSummary(range.from, range.to, search, mode, source).then(setSum).catch(() => setSum(null)), 200)
+    return () => clearTimeout(t)
+  }, [range, search, mode, source, reload])
+  const [busy, setBusy] = useState('')
+  const [waOpen, setWaOpen] = useState(false)
+  const period = range.from === range.to ? fmtDay(range.from) : `${fmtDay(range.from)} to ${fmtDay(range.to)}`
+  const filterName = [modeName(mode), source ? where(source) : '', search ? `"${search}"` : ''].filter(Boolean).join(' · ')
+  const lines = (s: RegisterSummary) => [
+    `Sale: ${s.bills} bills · Rs. ${(s.total / 100).toLocaleString('en-IN', { minimumFractionDigits: 2 })} (GST Rs. ${(s.gst / 100).toLocaleString('en-IN', { minimumFractionDigits: 2 })})`,
+    ...(s.cancelled[0] || s.deleted[0] ? [`Not in sale: Cancelled ${s.cancelled[0]} (Rs. ${(s.cancelled[1] / 100).toLocaleString('en-IN')}) · Deleted ${s.deleted[0]} (Rs. ${(s.deleted[1] / 100).toLocaleString('en-IN')})`] : []),
+  ]
+  /** Every bill the filter matches, not just this page. */
+  const allRows = async () => {
+    const out: BillRow[] = []
+    for (let off = 0; off < 20000; off += 1000) {
+      const part = await v2.billRegister(range.from, range.to, search, 1000, off, mode, source)
+      out.push(...part)
+      if (part.length < 1000) break
+    }
+    return out
+  }
+  const fileName = `Bill register ${range.from}${range.to !== range.from ? ` to ${range.to}` : ''}`
+  const makePdf = async () => {
+    const [rows, s] = await Promise.all([allRows(), v2.registerSummary(range.from, range.to, search, mode, source)])
+    return { s, bytes: await registerPdf({ shop: settings.shop_name ?? '', title: 'Bill register', period, filter: filterName, summary: lines(s), rows }) }
+  }
+  const run = (what: string, f: () => Promise<void>) => { setBusy(what); f().catch((e) => notify(String(e))).finally(() => setBusy('')) }
+  const pdf = () => run('pdf', async () => { const { bytes } = await makePdf(); notify(`PDF saved: ${await v3.saveDownload(`${fileName}.pdf`, bytes, true)}`) })
+  const excel = () => run('excel', async () => {
+    const rows = await allRows()
+    const q = (v: string) => `"${v.replace(/"/g, '""')}"`
+    const body = rows.map((b) => [b.no, new Date(b.created_at).toLocaleString('en-IN'), b.customer, b.phone.replace(/^91/, ''), where(b.source), b.mode.replace(/Credit/g, 'Due'), b.user, (b.discount / 100).toFixed(2), (b.gst / 100).toFixed(2), (b.total / 100).toFixed(2)].map((v) => q(String(v))).join(','))
+    notify(`Saved: ${await v2.exportCsv(fileName, ['Bill,Date & time,Customer,Mobile,Where,Mode,Cashier,Discount,GST,Total', ...body].join('\n'))}`)
+  })
   const chip = (on: boolean, label: string, f: () => void) => <button key={label} onClick={f} className={cn('h-8 cursor-pointer rounded-full px-3 text-xs font-semibold', on ? 'bg-foreground text-background' : 'bg-muted text-muted-foreground')}>{label}</button>
   return (
     <Card className="p-4">
       <div className="mb-3 flex flex-wrap gap-3">
         <Input aria-label="Search bills" placeholder="Search bill no., customer or mobile" value={search} onChange={(e) => setSearch(e.target.value)} className="max-w-[380px]" />
         <div className="flex flex-wrap items-center gap-1.5">
-          {MODE_F.map((m) => chip(mode === m, m === '' ? 'All modes' : m === 'Credit' ? 'Due' : m === 'Cancelled' ? 'Cancelled & deleted' : m, () => setMode(m)))}
+          {MODE_F.map((m) => chip(mode === m, modeName(m), () => setMode(m)))}
           <span className="mx-1 h-5 w-px bg-border" />
           {SRC_F.map((s) => chip(source === s, s === '' ? 'All places' : where(s), () => setSource(s)))}
         </div>
         <div className="ml-auto flex gap-2">
           <Button variant="secondary" disabled={page === 0} onClick={() => setPage((p) => p - 1)}>Previous</Button>
           <Button variant="secondary" disabled={rows.length < 100} onClick={() => setPage((p) => p + 1)}>Next</Button>
+        </div>
+      </div>
+      <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-2xl bg-muted/60 px-4 py-3 text-sm">
+        {sum ? (
+          <>
+            <span><b className="text-lg font-extrabold">{inr(sum.total)}</b> <span className="text-muted-foreground">· {sum.bills} {sum.bills === 1 ? 'bill' : 'bills'} in sale · GST {inr(sum.gst, 2)}</span></span>
+            {(sum.cancelled[0] > 0 || sum.deleted[0] > 0) && <span className="text-muted-foreground">Not in sale: Cancelled {sum.cancelled[0]} ({inr(sum.cancelled[1])}) · Deleted {sum.deleted[0]} ({inr(sum.deleted[1])})</span>}
+          </>
+        ) : <span className="text-muted-foreground">…</span>}
+        <div className="ml-auto flex gap-2">
+          <Button variant="secondary" size="sm" disabled={!!busy || !sum} onClick={pdf}><FileDown className="size-4" aria-hidden /> {busy === 'pdf' ? 'Making…' : 'PDF'}</Button>
+          <Button variant="secondary" size="sm" disabled={!!busy || !sum} onClick={excel}><Download className="size-4" aria-hidden /> {busy === 'excel' ? 'Saving…' : 'Excel'}</Button>
+          <Button size="sm" disabled={!!busy || !sum} onClick={() => setWaOpen(true)}><MessageCircle className="size-4" aria-hidden /> WhatsApp</Button>
         </div>
       </div>
       <div className="overflow-x-auto">
@@ -323,7 +373,43 @@ function BillRegister({ range, settings, notify, initial = {}, go }: { range: Ra
         {!rows.length && <p className="py-12 text-center text-sm text-muted-foreground">No bills match.</p>}
       </div>
       {view && <BillView no={view} settings={settings} notify={notify} onClose={() => setView(null)} onEdit={(no) => go('billing', { edit: no })} onChanged={() => setReload((n) => n + 1)} />}
+      {waOpen && (
+        <SendWhatsApp
+          onClose={() => setWaOpen(false)}
+          send={async (to) => {
+            const { s, bytes } = await makePdf()
+            const text = [`*${settings.shop_name ?? ''}* — Bill register`, `${period} · ${filterName}`, ...lines(s)].join('\n')
+            const n = await v2.sendReportWhatsapp(to, text, `${fileName}.pdf`, bytes)
+            notify(`Bill register PDF queued on WhatsApp to ${n}`)
+            setWaOpen(false)
+          }}
+        />
+      )}
     </Card>
+  )
+}
+
+const fmtDay = (d: string) => new Date(`${d}T00:00:00`).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
+
+function SendWhatsApp({ onClose, send }: { onClose: () => void; send: (to: string) => Promise<void> }) {
+  const [to, setTo] = useState('')
+  const [err, setErr] = useState('')
+  const [busy, setBusy] = useState(false)
+  const ok = to.replace(/\D/g, '').length === 10
+  const go = () => { setBusy(true); setErr(''); send(to).catch((e) => setErr(String(e))).finally(() => setBusy(false)) }
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label="Send on WhatsApp" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="animate-pop w-full max-w-[420px] rounded-3xl bg-card p-6 shadow-[0_24px_80px_-12px_rgba(0,0,0,.45)]">
+        <h2 className="text-xl font-extrabold tracking-tight">Send on WhatsApp</h2>
+        <p className="mt-1 text-sm text-muted-foreground">The bill register PDF and its totals go to this number from the shop's WhatsApp.</p>
+        <Input autoFocus inputMode="numeric" aria-label="Mobile number" placeholder="10-digit mobile number" value={to} maxLength={14} onChange={(e) => setTo(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && ok && !busy) go() }} className="mt-4" />
+        {err && <p className="mt-2 text-sm font-semibold text-danger">{err}</p>}
+        <div className="mt-5 flex justify-end gap-2">
+          <Button variant="secondary" onClick={onClose}>Cancel</Button>
+          <Button disabled={!ok || busy} onClick={go}><Send className="size-4" aria-hidden /> {busy ? 'Sending…' : 'Send'}</Button>
+        </div>
+      </div>
+    </div>
   )
 }
 

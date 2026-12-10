@@ -39,7 +39,7 @@ export function Dashboard({ stats, bills, settings, horeca, onNewBill, onOpenOrd
 
   const R = { today: PRESETS[0].get(), week: PRESETS[2].get(), month: PRESETS[4].get() }
   const kpis = [
-    { label: 'Bills today', value: String(stats.today_bills), sub: `Avg ${inr(avg)}`, color: 'var(--c-blue)', icon: ReceiptText, open: () => go('reports', { tab: 'Bill register', range: R.today }) },
+    { label: 'Bills today', value: String(stats.today_bills), sub: `Avg ${inr(avg)}`, color: 'var(--c-blue)', icon: ReceiptText, open: () => go('reports', { tab: 'Bill register', mode: 'Bills', range: R.today }) },
     { label: 'To receive', value: inr(stats.credit_total), sub: `${stats.credit_customers} customers`, color: 'var(--c-orange)', icon: Wallet, open: () => go('customers', { tab: 'Dues' }) },
     { label: 'Low stock', value: String(stats.low_stock.length), sub: stats.low_stock.length ? stats.low_stock.map((n) => n.split(' ')[0]).join(', ') : 'All items in stock', color: 'var(--c-pink)', icon: AlertTriangle, open: () => go('menu') },
     { label: 'This week', value: inr(weekTotal), sub: 'Last 7 days', color: 'var(--c-green)', icon: ShoppingBag, open: () => go('reports', { range: R.week }) },
@@ -121,7 +121,7 @@ export function Dashboard({ stats, bills, settings, horeca, onNewBill, onOpenOrd
         <Card className="min-w-0 flex-[2_1_520px] p-3">
           <div className="flex items-center px-4 pt-4 pb-2">
             <h2 className="text-lg font-bold tracking-tight">Recent bills</h2>
-            <button onClick={() => go('reports', { tab: 'Bill register', range: R.today })} className="ml-auto cursor-pointer text-[13px] font-semibold text-primary hover:underline">{stats.today_bills} today · see all</button>
+            <button onClick={() => go('reports', { tab: 'Bill register', mode: 'Bills', range: R.today })} className="ml-auto cursor-pointer text-[13px] font-semibold text-primary hover:underline">{stats.today_bills} today · see all</button>
           </div>
           {bills.length === 0 && (
             <div className="px-4 py-10 text-center">

@@ -183,13 +183,18 @@ impl WaBridge {
     }
 
     pub fn send(&self, to: &str, text: &str) -> Result<(), String> {
+        self.send_file(to, text, "")
+    }
+
+    /// Sends text, or a file (as a document with the text as caption) when `file` is a path.
+    pub fn send_file(&self, to: &str, text: &str, file: &str) -> Result<(), String> {
         if self.status().state != "open" {
             return Err("WhatsApp is not connected".into());
         }
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
         let (tx, rx) = channel();
         self.pending.lock().unwrap().insert(id, tx);
-        if let Err(e) = self.write(serde_json::json!({"id": id, "cmd": "send", "to": to, "text": text})) {
+        if let Err(e) = self.write(serde_json::json!({"id": id, "cmd": "send", "to": to, "text": text, "file": file})) {
             self.pending.lock().unwrap().remove(&id);
             return Err(e);
         }
@@ -216,7 +221,7 @@ pub fn start_outbox_worker(db: Arc<Mutex<Connection>>, wa: Arc<WaBridge>) {
             Err(_) => continue,
         };
         for m in batch {
-            let r = wa.send(&m.to_number, &m.body);
+            let r = wa.send_file(&m.to_number, &m.body, &m.file);
             if let Ok(c) = db.lock() {
                 let _ = db::wa_mark(&c, m.id, r.is_ok(), r.as_ref().err().map(String::as_str).unwrap_or(""));
             }

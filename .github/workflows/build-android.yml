@@ -1,0 +1,68 @@
+# Builds the HoReCa One phone app (one app for the owner and the staff; it opens the shop PC's /m page on the Wi-Fi).
+# Download: Releases -> horeca-app-v<version> -> HoReCa-One-App-<version>.apk
+# Signed with repo secrets HORECA_APP_KEYSTORE (base64 PKCS12) + HORECA_APP_KSPASS, so updates install over the old app.
+name: Build HoReCa One app
+
+on:
+  push:
+    branches: [setu-desktop]
+    paths: ['android/**', '.github/workflows/build-android.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Build and sign
+        env:
+          KS_B64: ${{ secrets.HORECA_APP_KEYSTORE }}
+          KSPASS: ${{ secrets.HORECA_APP_KSPASS }}
+        run: |
+          set -e
+          BT="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
+          JAR="$ANDROID_HOME/platforms/$(ls "$ANDROID_HOME/platforms" | grep -E '^android-[0-9]+$' | sort -t- -k2 -n | tail -1)/android.jar"
+          echo "build-tools: $BT  platform: $JAR"
+          B=build; rm -rf $B; mkdir -p $B/classes
+          "$BT/aapt2" compile --dir res -o $B/res.zip
+          "$BT/aapt2" link -o $B/base.apk -I "$JAR" --manifest AndroidManifest.xml -A assets $B/res.zip --java $B/gen
+          javac --release 8 -nowarn -cp "$JAR" -d $B/classes $(find src $B/gen -name '*.java')
+          "$BT/d8" --min-api 23 --lib "$JAR" --output $B $(find $B/classes -name '*.class')
+          cp $B/base.apk $B/unsigned.apk && (cd $B && zip -q unsigned.apk classes.dex)
+          "$BT/zipalign" -f 4 $B/unsigned.apk $B/aligned.apk
+          if [ -n "$KS_B64" ] && [ -n "$KSPASS" ]; then
+            echo "$KS_B64" | base64 -d > $B/key.p12
+          else
+            echo "::warning::HORECA_APP_KEYSTORE / HORECA_APP_KSPASS not set: signing with a one-time key (the next build will need an uninstall first)."
+            KSPASS=$(openssl rand -hex 16)
+            keytool -genkeypair -keystore $B/key.p12 -storetype PKCS12 -storepass "$KSPASS" -alias horeca -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=HoReCa One, O=Aghanya Devanya Enterprises, C=IN"
+          fi
+          V=$(grep -o 'versionName="[^"]*"' AndroidManifest.xml | cut -d'"' -f2)
+          "$BT/apksigner" sign --ks $B/key.p12 --ks-pass "pass:$KSPASS" --out "HoReCa-One-App-$V.apk" $B/aligned.apk
+          "$BT/apksigner" verify "HoReCa-One-App-$V.apk"
+          rm -f $B/key.p12
+          echo "V=$V" >> "$GITHUB_ENV"
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          T="horeca-app-v$V"
+          sha256sum "HoReCa-One-App-$V.apk" | tee "HoReCa-One-App-$V.apk.sha256"
+          if gh release view "$T" > /dev/null 2>&1; then
+            gh release upload "$T" "HoReCa-One-App-$V.apk" "HoReCa-One-App-$V.apk.sha256" --clobber
+          else
+            gh release create "$T" "HoReCa-One-App-$V.apk" "HoReCa-One-App-$V.apk.sha256" --target "$GITHUB_SHA" --title "HoReCa One phone app v$V" \
+              --notes "One app for the owner and the staff. Install, connect the phone to the shop Wi-Fi, open the app: it finds the shop PC (HoReCa One 0.5.4 or newer). Sign in with the mobile number and PIN from Settings → Users."
+          fi

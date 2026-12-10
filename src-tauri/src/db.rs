@@ -472,6 +472,17 @@ const MIGRATIONS: &[&str] = &[
         detail  TEXT NOT NULL DEFAULT '',
         user    TEXT NOT NULL DEFAULT ''
      );",
+    // v14: a WhatsApp message can carry a file (PDF report) sent as a document
+    "ALTER TABLE wa_outbox ADD COLUMN file TEXT NOT NULL DEFAULT '';",
+    // v15: phones signed in to the HoReCa One app (owner and staff); only a hash of each token is kept
+    "CREATE TABLE mobile_sessions (
+        id         INTEGER PRIMARY KEY,
+        token_hash TEXT NOT NULL UNIQUE,
+        user_id    INTEGER NOT NULL REFERENCES users(id),
+        device     TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        last_seen  TEXT NOT NULL
+     );",
 ];
 
 #[cfg(test)]
@@ -1467,6 +1478,9 @@ pub fn log_error(conn: &Connection, source: &str, message: &str, detail: &str) {
 }
 
 pub fn current_user() -> String {
+    if let Some((name, _)) = crate::auth::AS_USER.with(|a| a.borrow().clone()) {
+        return name;
+    }
     CURRENT_USER.lock().map(|u| u.clone()).unwrap_or_default()
 }
 
@@ -1485,6 +1499,19 @@ pub fn wa_queue(conn: &Connection, to: &str, body: &str, kind: &str) -> Res<()> 
     Ok(())
 }
 
+/// Queues a WhatsApp message with a file (sent as a document, the text as its caption).
+pub fn wa_queue_file(conn: &Connection, to: &str, body: &str, kind: &str, file: &str) -> Res<()> {
+    if !crate::licence::on(conn, "whatsapp") {
+        return Err("WhatsApp is not in this plan".into());
+    }
+    let to: String = to.chars().filter(|c| c.is_ascii_digit()).collect();
+    if to.len() < 10 {
+        return Err("Invalid WhatsApp number".into());
+    }
+    conn.execute("INSERT INTO wa_outbox(to_number, body, kind, created_at, file) VALUES (?1,?2,?3,?4,?5)", params![to, body, kind, now_iso(), file]).map_err(e)?;
+    Ok(())
+}
+
 #[derive(Serialize, Debug, Clone)]
 pub struct WaMsg {
     pub id: i64,
@@ -1495,6 +1522,7 @@ pub struct WaMsg {
     pub attempts: i64,
     pub last_error: String,
     pub created_at: String,
+    pub file: String,
 }
 
 pub fn wa_pending(conn: &Connection, limit: i64) -> Res<Vec<WaMsg>> {
@@ -1507,7 +1535,7 @@ pub fn wa_recent(conn: &Connection, limit: i64) -> Res<Vec<WaMsg>> {
 
 fn wa_list(conn: &Connection, tail: &str, limit: i64) -> Res<Vec<WaMsg>> {
     let mut st = conn
-        .prepare(&format!("SELECT id, to_number, body, kind, status, attempts, last_error, created_at FROM wa_outbox {tail}"))
+        .prepare(&format!("SELECT id, to_number, body, kind, status, attempts, last_error, created_at, file FROM wa_outbox {tail}"))
         .map_err(e)?;
     let rows = st
         .query_map(params![limit], |r| {
@@ -1520,6 +1548,7 @@ fn wa_list(conn: &Connection, tail: &str, limit: i64) -> Res<Vec<WaMsg>> {
                 attempts: r.get(5)?,
                 last_error: r.get(6)?,
                 created_at: r.get(7)?,
+                file: r.get(8)?,
             })
         })
         .map_err(e)?

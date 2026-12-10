@@ -33,6 +33,7 @@ pub async fn serve(db: Db) {
         .route("/api/call/:token", post(call))
         .route("/a/:code", get(att_page))
         .route("/api/att/:code", post(att_punch))
+        .merge(crate::mobile::routes())
         .layer(DefaultBodyLimit::max(32 * 1024))
         .with_state(db);
     match tokio::net::TcpListener::bind(("0.0.0.0", PORT)).await {

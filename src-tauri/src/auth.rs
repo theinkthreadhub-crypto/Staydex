@@ -21,7 +21,57 @@ pub struct User {
 static CURRENT_ROLE: Mutex<String> = Mutex::new(String::new());
 
 pub fn current_role() -> String {
+    if let Some((_, role)) = AS_USER.with(|a| a.borrow().clone()) {
+        return role;
+    }
     CURRENT_ROLE.lock().map(|r| r.clone()).unwrap_or_default()
+}
+
+thread_local! {
+    /// The phone-app user a request runs as (name, role); None = the user signed in on this PC.
+    pub static AS_USER: std::cell::RefCell<Option<(String, String)>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Runs `f` as a phone-app user, so permissions and the audit log name that person, not the PC's user.
+/// Only for synchronous work on one thread (no await inside).
+pub fn as_user<T>(name: &str, role: &str, f: impl FnOnce() -> T) -> T {
+    AS_USER.with(|a| *a.borrow_mut() = Some((name.to_string(), role.to_string())));
+    let out = f();
+    AS_USER.with(|a| *a.borrow_mut() = None);
+    out
+}
+
+/// Checks a mobile number and PIN without signing anyone in on this PC (used by the phone app).
+pub fn verify(conn: &Connection, phone: &str, pin: &str) -> Res<User> {
+    let phone = normalize_phone(phone)?;
+    {
+        let mut g = FAILS.lock().map_err(e)?;
+        let map = g.get_or_insert_with(HashMap::new);
+        if let Some((n, at)) = map.get(&phone) {
+            if *n >= 5 && at.elapsed() < Duration::from_secs(300) {
+                return Err("Too many wrong PINs. Try again in 5 minutes.".into());
+            }
+        }
+    }
+    let row: Option<(i64, String, String, String)> = conn
+        .query_row("SELECT id, name, role, pin_hash FROM users WHERE phone=?1 AND active=1", params![phone], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+        .optional()
+        .map_err(e)?;
+    let ok = row.as_ref().map(|(_, _, _, h)| PasswordHash::new(h).map(|ph| Argon2::default().verify_password(pin.as_bytes(), &ph).is_ok()).unwrap_or(false)) == Some(true);
+    let mut g = FAILS.lock().map_err(e)?;
+    let map = g.get_or_insert_with(HashMap::new);
+    match row {
+        Some((id, name, role, _)) if ok => {
+            map.remove(&phone);
+            Ok(User { id, phone, name, role })
+        }
+        _ => {
+            let entry = map.entry(phone).or_insert((0, Instant::now()));
+            entry.0 += 1;
+            entry.1 = Instant::now();
+            Err("Wrong mobile number or PIN".into())
+        }
+    }
 }
 
 /// Wrong-PIN counter per phone: 5 failures lock that login for 5 minutes.

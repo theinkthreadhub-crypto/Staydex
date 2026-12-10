@@ -312,27 +312,36 @@ pub struct BillListRow {
     pub total: i64,
 }
 
-/// Bill register with custom date range and optional search (bill no, customer or phone).
-/// `mode` ('' = all) also matches the parts of split bills; `source` is counter / table / room ('' = all).
-pub fn bill_register(conn: &Connection, from: &str, to: &str, search: &str, mode: &str, source: &str, limit: i64, offset: i64) -> Res<Vec<BillListRow>> {
+/// The bill register's filter, shared by the list and its totals.
+/// `mode`: '' = every bill, cancelled and deleted included (marked); 'Bills' = only valid bills;
+/// Cash / UPI / Card / Credit = valid bills paid that way (parts of split bills too);
+/// 'Cancelled' = cancelled and deleted bills, by bill date or by the day they were cancelled.
+/// `source` is counter / table / room ('' = all).
+const REGISTER_WHERE: &str = "(CASE WHEN ?4 = 'Cancelled' THEN deleted_at IS NOT NULL AND (day BETWEEN ?1 AND ?2 OR substr(deleted_at,1,10) BETWEEN ?1 AND ?2)
+         ELSE day BETWEEN ?1 AND ?2 AND (?4 = '' OR (deleted_at IS NULL AND hidden = 0 AND (?4 = 'Bills' OR mode = ?4
+              OR (split = 1 AND EXISTS (SELECT 1 FROM bill_payments p WHERE p.bill_id = bills.id AND p.mode = ?4))))) END)
+     AND (no LIKE ?3 OR customer LIKE ?3 OR phone LIKE ?3) AND (?5 = '' OR source = ?5)";
+
+fn register_args(from: &str, to: &str, search: &str, mode: &str, source: &str) -> Res<[String; 5]> {
     if !valid_date(from) || !valid_date(to) || from > to {
         return Err("Choose a valid date range".into());
     }
-    let like = format!("%{}%", search.trim().replace(['%', '_'], ""));
-    let mut st = conn
-        .prepare(
-            "SELECT no, created_at, customer, phone,
-                    CASE WHEN hidden=1 THEN 'Deleted' WHEN deleted_at IS NOT NULL THEN 'Cancelled' WHEN split=1 THEN (SELECT group_concat(p.mode || ' ' || printf('%.2f', p.amount/100.0), ' + ') FROM bill_payments p WHERE p.bill_id=bills.id) ELSE mode END,
-                    source, user, discount, gst, total FROM bills
-             WHERE (hidden = 0 OR ?6 = 'Cancelled') AND day BETWEEN ?1 AND ?2 AND (no LIKE ?3 OR customer LIKE ?3 OR phone LIKE ?3)
-               AND CASE WHEN ?6 = 'Cancelled' THEN deleted_at IS NOT NULL ELSE deleted_at IS NULL AND
-                   (?6 = '' OR mode = ?6 OR (split = 1 AND EXISTS (SELECT 1 FROM bill_payments p WHERE p.bill_id = bills.id AND p.mode = ?6))) END
-               AND (?7 = '' OR source = ?7)
-             ORDER BY id DESC LIMIT ?4 OFFSET ?5",
-        )
-        .map_err(e)?;
+    let mode = if ["", "Bills", "Cash", "UPI", "Card", "Credit", "Cancelled"].contains(&mode) { mode } else { "" };
+    let source = if ["", "counter", "table", "room"].contains(&source) { source } else { "" };
+    Ok([from.into(), to.into(), format!("%{}%", search.trim().replace(['%', '_'], "")), mode.into(), source.into()])
+}
+
+pub fn bill_register(conn: &Connection, from: &str, to: &str, search: &str, mode: &str, source: &str, limit: i64, offset: i64) -> Res<Vec<BillListRow>> {
+    let [a1, a2, a3, a4, a5] = register_args(from, to, search, mode, source)?;
+    let sql = format!(
+        "SELECT no, created_at, customer, phone,
+                CASE WHEN hidden=1 THEN 'Deleted' WHEN deleted_at IS NOT NULL THEN 'Cancelled' WHEN split=1 THEN (SELECT group_concat(p.mode || ' ' || printf('%.2f', p.amount/100.0), ' + ') FROM bill_payments p WHERE p.bill_id=bills.id) ELSE mode END,
+                source, user, discount, gst, total FROM bills
+         WHERE {REGISTER_WHERE} ORDER BY id DESC LIMIT ?6 OFFSET ?7"
+    );
+    let mut st = conn.prepare(&sql).map_err(e)?;
     let rows = st
-        .query_map(rusqlite::params![from, to, like, limit.clamp(1, 500), offset.max(0), mode, source], |r| {
+        .query_map(rusqlite::params![a1, a2, a3, a4, a5, limit.clamp(1, 1000), offset.max(0)], |r| {
             Ok(BillListRow {
                 no: r.get(0)?,
                 created_at: r.get(1)?,
@@ -350,6 +359,33 @@ pub fn bill_register(conn: &Connection, from: &str, to: &str, search: &str, mode
         .collect::<Result<Vec<_>, _>>()
         .map_err(e)?;
     Ok(rows)
+}
+
+/// Totals of everything the register filter matches (all pages): valid bills count in the sale,
+/// cancelled and deleted bills are counted apart.
+#[derive(Serialize, Debug, Default, PartialEq)]
+pub struct RegisterSummary {
+    pub bills: i64,
+    pub total: i64,
+    pub gst: i64,
+    pub discount: i64,
+    pub cancelled: (i64, i64),
+    pub deleted: (i64, i64),
+}
+
+pub fn register_summary(conn: &Connection, from: &str, to: &str, search: &str, mode: &str, source: &str) -> Res<RegisterSummary> {
+    let [a1, a2, a3, a4, a5] = register_args(from, to, search, mode, source)?;
+    let sql = format!(
+        "SELECT COALESCE(SUM(deleted_at IS NULL),0), COALESCE(SUM(CASE WHEN deleted_at IS NULL THEN total END),0),
+                COALESCE(SUM(CASE WHEN deleted_at IS NULL THEN gst END),0), COALESCE(SUM(CASE WHEN deleted_at IS NULL THEN discount END),0),
+                COALESCE(SUM(deleted_at IS NOT NULL AND hidden=0),0), COALESCE(SUM(CASE WHEN deleted_at IS NOT NULL AND hidden=0 THEN total END),0),
+                COALESCE(SUM(hidden=1),0), COALESCE(SUM(CASE WHEN hidden=1 THEN total END),0)
+         FROM bills WHERE {REGISTER_WHERE}"
+    );
+    conn.query_row(&sql, rusqlite::params![a1, a2, a3, a4, a5], |r| {
+        Ok(RegisterSummary { bills: r.get(0)?, total: r.get(1)?, gst: r.get(2)?, discount: r.get(3)?, cancelled: (r.get(4)?, r.get(5)?), deleted: (r.get(6)?, r.get(7)?) })
+    })
+    .map_err(e)
 }
 
 /// The bills behind one row of a report (drill-down): same filters as the report, plus `key` on its dimension.

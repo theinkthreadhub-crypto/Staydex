@@ -1,5 +1,5 @@
 import QRCode from 'qrcode'
-import { Activity, BadgeCheck, ScrollText, Building2, CalendarRange, Cloud as CloudIcon, Download as DownloadIcon, FileSpreadsheet, HardDrive, MessageCircle, Plus, Printer, QrCode, RefreshCw, Trash2, Users as UsersIcon, Wifi } from 'lucide-react'
+import { Activity, BadgeCheck, Smartphone, ScrollText, Building2, CalendarRange, Cloud as CloudIcon, Download as DownloadIcon, FileSpreadsheet, HardDrive, MessageCircle, Plus, Printer, QrCode, RefreshCw, Trash2, Users as UsersIcon, Wifi } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import { Badge, Button, Card, Input, Segmented } from '../components/ui'
 import { v2, v3, type Edition, type Role, type Settings as S, type TableView, type User, type WaMsg, type WaStatus } from '../lib/api'
@@ -9,6 +9,7 @@ import { Backup, BillNumbering, CloudSync, Import, PlanFeatures, Printing, Toggl
 import { loadPerms, useFeatures, type PermInfo } from '../lib/perms'
 import { BusinessDetails, DocumentsCard, LogoCard } from './SettingsBusiness'
 import { Logs, PrinterHealth } from './SettingsLogs'
+import { PhoneApp } from './SettingsPhone'
 
 const SECTIONS = [
   { id: 'Printing', icon: Printer, color: 'var(--c-indigo)' },
@@ -22,6 +23,7 @@ const SECTIONS = [
   { id: 'Cloud sync', icon: CloudIcon, color: 'var(--c-blue)' },
   { id: 'Plan & features', icon: BadgeCheck, color: 'var(--c-teal)' },
   { id: 'Updates', icon: DownloadIcon, color: 'var(--c-blue)' },
+  { id: 'Phone app', icon: Smartphone, color: 'var(--c-blue)' },
   { id: 'Printer health', icon: Activity, color: 'var(--c-green)' },
   { id: 'Logs', icon: ScrollText, color: 'var(--c-orange)' },
 ] as const
@@ -29,7 +31,7 @@ type Section = (typeof SECTIONS)[number]['id']
 
 export function Settings({ settings, edition, role, notify, onSaved, onChanged, initial }: { settings: S; edition: Edition; role: string; notify: (m: string) => void; onSaved: () => void; onChanged: () => void; initial?: string }) {
   const has = useFeatures()
-  const sections = SECTIONS.filter((s) => (s.id !== 'QR ordering' || (edition !== 'retail' && has('qr'))) && (s.id !== 'WhatsApp' || has('whatsapp')) && (s.id !== 'Logs' || role === 'owner' || role === 'manager'))
+  const sections = SECTIONS.filter((s) => (s.id !== 'QR ordering' || (edition !== 'retail' && has('qr'))) && (s.id !== 'WhatsApp' || has('whatsapp')) && (s.id !== 'Logs' || role === 'owner' || role === 'manager') && (s.id !== 'Phone app' || edition !== 'retail'))
   const [sec, setSec] = useState<Section>(SECTIONS.some((x) => x.id === initial) ? (initial as Section) : 'Printing')
   return (
     <div className="flex flex-col gap-5">
@@ -56,6 +58,7 @@ export function Settings({ settings, edition, role, notify, onSaved, onChanged, 
           {sec === 'Cloud sync' && <CloudSync role={role} notify={notify} />}
           {sec === 'Plan & features' && <PlanFeatures role={role} notify={notify} />}
           {sec === 'Updates' && <Updates role={role} notify={notify} />}
+          {sec === 'Phone app' && <PhoneApp role={role} notify={notify} />}
           {sec === 'Printer health' && <PrinterHealth settings={settings} role={role} notify={notify} onSaved={onSaved} />}
           {sec === 'Logs' && <Logs role={role} notify={notify} />}
           {sec === 'Bill number & year' && <BillNumbering settings={settings} role={role} notify={notify} onSaved={onSaved} />}
