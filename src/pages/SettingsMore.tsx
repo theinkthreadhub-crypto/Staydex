@@ -483,7 +483,24 @@ export function CloudSync({ role, notify }: { role: string; notify: (m: string) 
     return () => clearInterval(t)
   }, [load, notify])
   const owner = role === 'owner'
-  const save = async () => {
+  const [pw, setPw] = useState('')
+  const connect = async () => {
+    if (!f.hotel || !pw) return
+    setBusy(true)
+    try {
+      const r = await v3.cloudLink(f.url, f.hotel, pw)
+      setPw('')
+      setF({ ...f, hotel: r.hotel, on: true })
+      notify(`Connected to ${r.name || r.hotel}. Bills now go to the cloud by themselves.`)
+      v3.cloudSyncNow().catch(() => {})
+    } catch (err) {
+      notify(String(err))
+    } finally {
+      setBusy(false)
+      load()
+    }
+  }
+  const save = async (f: { url: string; hotel: string; key: string; on: boolean; every: string }) => {
     try {
       await v3.cloudSave(f.url, f.hotel, f.key, f.on, Number(f.every) || 2)
       setF({ ...f, key: '' })
@@ -523,13 +540,21 @@ export function CloudSync({ role, notify }: { role: string; notify: (m: string) 
         </div>
       </Card>
       <Card className="flex min-w-0 flex-[1_1_360px] flex-col gap-3 p-6">
-        <h2 className="text-lg font-extrabold">Cloud account</h2>
-        <Field label="Hotel code"><Input disabled={!owner} value={f.hotel} onChange={(e) => setF({ ...f, hotel: e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '') })} placeholder="e.g. SHUBH123" /></Field>
-        <Field label={st.configured ? 'Sync key (leave empty to keep the saved key)' : 'Sync key'}><Input disabled={!owner} type="password" value={f.key} onChange={(e) => setF({ ...f, key: e.target.value.trim() })} placeholder={st.configured ? '•••••••• saved' : 'from HoReCa One support'} /></Field>
-        <Field label="Send every (minutes)"><Input disabled={!owner} inputMode="numeric" value={f.every} onChange={(e) => setF({ ...f, every: e.target.value.replace(/\D/g, '').slice(0, 2) })} /></Field>
-        <details className="text-sm"><summary className="cursor-pointer text-muted-foreground">Cloud address</summary><Input disabled={!owner} className="mt-2" value={f.url} onChange={(e) => setF({ ...f, url: e.target.value })} /></details>
-        <Toggle checked={f.on} onChange={(v) => setF({ ...f, on: v })} label="Sync to cloud" hint="Turn off to keep everything only on this PC" />
-        <Button size="lg" disabled={!owner} onClick={save}>Save</Button>
+        <h2 className="text-lg font-extrabold">{st.configured ? 'Cloud account' : 'Connect to cloud'}</h2>
+        <p className="text-xs text-muted-foreground">Enter the Hotel ID and the owner password of the HoReCa One cloud. The sync key and your plan come by themselves; sync starts at once.</p>
+        <Field label="Hotel ID"><Input disabled={!owner} value={f.hotel} onChange={(e) => setF({ ...f, hotel: e.target.value.toUpperCase().replace(/[^A-Z0-9-]/g, '') })} placeholder="e.g. SHUBH123" /></Field>
+        <Field label="Owner password (cloud)"><Input disabled={!owner} type="password" value={pw} onChange={(e) => setPw(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') connect() }} placeholder="Not saved on this PC" /></Field>
+        <Button size="lg" disabled={!owner || busy || !f.hotel || !pw} onClick={connect}>{busy ? 'Connecting…' : st.configured ? 'Reconnect' : 'Connect'}</Button>
+        {st.configured && <Toggle checked={f.on} onChange={(v) => { const n = { ...f, on: v }; setF(n); save(n) }} label="Sync to cloud" hint="Turn off to keep everything only on this PC" />}
+        <details className="text-sm">
+          <summary className="cursor-pointer text-muted-foreground">Advanced</summary>
+          <div className="mt-3 flex flex-col gap-3">
+            <Field label="Send every (minutes)"><Input disabled={!owner} inputMode="numeric" value={f.every} onChange={(e) => setF({ ...f, every: e.target.value.replace(/\D/g, '').slice(0, 2) })} /></Field>
+            <Field label="Sync key (only if support gives one)"><Input disabled={!owner} type="password" value={f.key} onChange={(e) => setF({ ...f, key: e.target.value.trim() })} placeholder={st.configured ? '•••••••• saved' : ''} /></Field>
+            <Field label="Cloud address"><Input disabled={!owner} value={f.url} onChange={(e) => setF({ ...f, url: e.target.value })} placeholder="HoReCa One cloud" /></Field>
+            <Button variant="secondary" disabled={!owner} onClick={() => save(f)}>Save</Button>
+          </div>
+        </details>
         {!owner && <p className="text-xs text-muted-foreground">Only the owner can change the cloud account.</p>}
       </Card>
     </div>

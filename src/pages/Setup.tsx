@@ -1,7 +1,7 @@
 import { ArrowRight, BedDouble, Coffee, ShoppingBag } from 'lucide-react'
 import { useState, type FormEvent, type ReactNode } from 'react'
 import { Button, Card, Input } from '../components/ui'
-import type { Edition } from '../lib/api'
+import { v3, type Edition } from '../lib/api'
 import { cn } from '../lib/utils'
 
 export type SetupValues = { edition: Edition; shop_name: string; owner_name: string; phone: string; pin: string; gstin: string; daily_goal: string }
@@ -18,6 +18,23 @@ export function Setup({ onDone }: { onDone: (v: SetupValues) => Promise<void> })
   const [pin2, setPin2] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [cloud, setCloud] = useState({ open: false, hotel: '', pw: '', busy: false, linked: '' })
+
+  // Existing HoReCa One cloud account: Hotel ID + password fills the details and connects sync.
+  const linkCloud = async () => {
+    setError('')
+    setCloud((c) => ({ ...c, busy: true }))
+    try {
+      const r = await v3.cloudLink('', cloud.hotel, cloud.pw)
+      const ed: Edition = /hotel|resort|lodge/.test(r.business_type) ? 'hotel' : /retail|shop|store|bakery|sweet/.test(r.business_type) ? 'retail' : 'restaurant'
+      const phone = r.phone.replace(/\D/g, '').slice(-10)
+      setV((s) => ({ ...s, edition: ed, shop_name: r.name || s.shop_name, owner_name: r.owner || s.owner_name, phone: /^[6-9]\d{9}$/.test(phone) ? phone : s.phone }))
+      setCloud((c) => ({ ...c, pw: '', busy: false, linked: r.name || r.hotel }))
+    } catch (err) {
+      setError(String(err))
+      setCloud((c) => ({ ...c, busy: false }))
+    }
+  }
 
   const set = (k: keyof SetupValues) => (e: { target: { value: string } }) => setV((s) => ({ ...s, [k]: e.target.value }))
   const digits = (k: keyof SetupValues, max: number) => (e: { target: { value: string } }) => setV((s) => ({ ...s, [k]: e.target.value.replace(/\D/g, '').slice(0, max) }))
@@ -44,7 +61,24 @@ export function Setup({ onDone }: { onDone: (v: SetupValues) => Promise<void> })
         <h1 className="text-[32px] leading-tight font-extrabold tracking-[-0.035em]">Welcome to HoReCa One</h1>
         <p className="mt-2 text-[15px] text-muted-foreground">Set up your business once. You can change details later in Settings.</p>
 
-        <form onSubmit={submit} className="mt-7 flex flex-col gap-4">
+        <div className="mt-6 rounded-2xl border bg-muted/40 p-4">
+          {cloud.linked ? (
+            <p className="text-sm font-semibold text-success">Connected to the cloud: {cloud.linked}. Details filled in; just create your PIN.</p>
+          ) : !cloud.open ? (
+            <button type="button" className="cursor-pointer text-sm font-semibold text-primary" onClick={() => setCloud((c) => ({ ...c, open: true }))}>Already have a HoReCa One cloud account? Connect it</button>
+          ) : (
+            <div className="flex flex-col gap-3">
+              <p className="text-sm font-semibold">Connect your HoReCa One cloud account</p>
+              <div className="grid grid-cols-2 gap-3">
+                <Field label="Hotel ID"><Input value={cloud.hotel} onChange={(e) => setCloud((c) => ({ ...c, hotel: e.target.value.toUpperCase().replace(/[^A-Z0-9-]/g, '') }))} placeholder="SHUBH123" /></Field>
+                <Field label="Owner password"><Input type="password" value={cloud.pw} onChange={(e) => setCloud((c) => ({ ...c, pw: e.target.value }))} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); linkCloud() } }} /></Field>
+              </div>
+              <Button type="button" variant="secondary" disabled={cloud.busy || !cloud.hotel || !cloud.pw} onClick={linkCloud}>{cloud.busy ? 'Connecting…' : 'Connect and fill details'}</Button>
+            </div>
+          )}
+        </div>
+
+        <form onSubmit={submit} className="mt-5 flex flex-col gap-4">
           <fieldset className="flex flex-col gap-1.5">
             <legend className="mb-1.5 text-[13px] font-semibold text-muted-foreground">Business type</legend>
             <div className="grid grid-cols-3 gap-2">

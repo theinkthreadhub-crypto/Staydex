@@ -295,6 +295,86 @@ pub fn test(conn: &Connection) -> Res<String> {
     }
 }
 
+#[derive(Serialize, Default, Debug)]
+pub struct LinkInfo {
+    pub hotel: String,
+    pub name: String,
+    pub owner: String,
+    pub phone: String,
+    pub business_type: String,
+    pub features: Vec<String>,
+}
+
+/// Cloud plan features → our feature names (the cloud plan decides unless a vendor feature key was applied).
+fn apply_cloud_features(conn: &Connection, f: &Value) -> Res<Vec<String>> {
+    if !f.is_object() || !setting(conn, "feature_key").is_empty() {
+        return Ok(vec![]);
+    }
+    let map = [("whatsapp", "whatsapp"), ("qr", "qr"), ("tokens", "tokens"), ("inventory", "inventory"), ("online", "online"), ("reservations", "bookings"), ("staff", "staff"), ("outlets", "outlets")];
+    let mut mask: u16 = 0;
+    let mut on = vec![];
+    for (i, (key, _)) in crate::licence::FEATURES.iter().enumerate() {
+        let cloud_key = map.iter().find(|m| m.1 == *key).map(|m| m.0);
+        // features the cloud plan does not list (income & expenses) stay on
+        let enabled = match cloud_key { Some(k) => f[k].as_bool().unwrap_or(true), None => true };
+        if enabled {
+            mask |= 1 << i;
+            on.push(key.to_string());
+        }
+    }
+    put(conn, "feature_mask", &mask.to_string())?;
+    Ok(on)
+}
+
+/// Connects this PC to the hotel's cloud account with the Hotel ID and the owner's cloud password.
+/// The cloud answers with the sync key and the plan; sync starts by itself. The password is not stored.
+pub fn link(conn: &Connection, url: &str, hotel: &str, password: &str) -> Res<LinkInfo> {
+    let hotel = hotel.trim().to_uppercase();
+    if hotel.is_empty() || password.trim().is_empty() {
+        return Err("Enter the Hotel ID and the password".into());
+    }
+    let url = if url.trim().is_empty() { DEFAULT_URL.to_string() } else { url.trim().trim_end_matches('/').to_string() };
+    let r = ureq::post(&format!("{url}/api/hotel/login"))
+        .set("User-Agent", "HoReCa-One-Desktop/1.0")
+        .set("X-Setu-Caps", "secure1")
+        .timeout(std::time::Duration::from_secs(25))
+        .send_json(json!({ "hotelId": hotel, "username": "owner", "password": password.trim() }));
+    let (code, body): (u16, Value) = match r {
+        Ok(resp) => (resp.status(), resp.into_json().unwrap_or(Value::Null)),
+        Err(ureq::Error::Status(c, resp)) => (c, resp.into_json().unwrap_or(Value::Null)),
+        Err(_) => return Err("No internet. Connect to the internet and try again (billing works without it).".into()),
+    };
+    if code != 200 {
+        return Err(match code {
+            404 => "Hotel ID not found. Check the Hotel ID.".into(),
+            401 | 403 => body["error"].as_str().map(|m| if m.to_lowercase().contains("password") || m.to_lowercase().contains("wrong") { "Wrong password".to_string() } else { m.to_string() }).unwrap_or_else(|| "Wrong password".into()),
+            402 => "Your HoReCa One plan has expired. Contact HoReCa One support.".into(),
+            429 => "Too many tries. Wait a few minutes and try again.".into(),
+            _ => body["error"].as_str().unwrap_or("Could not connect to the cloud").to_string(),
+        });
+    }
+    let key = body["syncKey"].as_str().unwrap_or("").to_string();
+    if key.is_empty() {
+        return Err("The cloud did not give a sync key for this hotel. Contact HoReCa One support.".into());
+    }
+    let hotel_id = body["hotelId"].as_str().unwrap_or(&hotel).to_uppercase();
+    put(conn, "cloud_url", if url == DEFAULT_URL { "" } else { &url })?;
+    put(conn, "cloud_hotel", &hotel_id)?;
+    put(conn, "cloud_key", &key)?;
+    put(conn, "cloud_on", "1")?;
+    put(conn, "cloud_last_error", "")?;
+    let features = apply_cloud_features(conn, &body["saas"]["features"])?;
+    db::audit(conn, "cloud_linked", &hotel_id)?;
+    Ok(LinkInfo {
+        hotel: hotel_id,
+        name: body["hotelName"].as_str().unwrap_or("").to_string(),
+        owner: body["owner"].as_str().unwrap_or("").to_string(),
+        phone: body["phone"].as_str().unwrap_or("").to_string(),
+        business_type: body["saas"]["businessType"].as_str().unwrap_or("").to_string(),
+        features,
+    })
+}
+
 /// Scheduler step: push when sync is on and the interval has passed (keeps sending while a backlog remains).
 pub fn tick(conn: &Connection, last: &mut std::time::Instant, first: &mut bool) {
     let cfg = config(conn);
@@ -352,6 +432,24 @@ mod tests {
     }
 
     /// Runs against a real (local) cloud: CLOUD_TEST_URL, CLOUD_TEST_HOTEL, CLOUD_TEST_KEY.
+    #[test]
+    #[ignore]
+    fn live_cloud_link() {
+        let (url, hotel, pw) = (std::env::var("CLOUD_TEST_URL").unwrap(), std::env::var("CLOUD_TEST_HOTEL").unwrap(), std::env::var("CLOUD_TEST_PW").unwrap());
+        let mut c = Connection::open_in_memory().unwrap();
+        db::migrate_for_tests(&c);
+        crate::horeca::seed(&mut c, false).unwrap();
+        println!("wrong pw -> {}", link(&c, &url, &hotel, "nope-wrong").unwrap_err());
+        println!("bad id -> {}", link(&c, &url, "NOSUCH999", &pw).unwrap_err());
+        let info = link(&c, &url, &hotel, &pw).unwrap();
+        println!("{} {} {} {:?} mask={}", info.hotel, info.name, info.business_type, info.features, setting(&c, "feature_mask"));
+        assert!(status(&c).unwrap().configured);
+        println!("{}", test(&c).unwrap());
+        let id: i64 = c.query_row("SELECT id FROM items WHERE kind='menu' LIMIT 1", [], |r| r.get(0)).unwrap();
+        db::save_bill(&mut c, db::NewBill { customer: "Asha".into(), phone: None, mode: "Cash".into(), discount: 0, lines: vec![db::NewLine { item_id: id, qty: 2 }], whatsapp: Some(false), split: vec![], channel: None }).unwrap();
+        assert_eq!(push(&c).unwrap(), 1);
+    }
+
     #[test]
     #[ignore]
     fn live_cloud_round_trip() {

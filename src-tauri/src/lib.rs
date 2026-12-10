@@ -651,6 +651,20 @@ fn cloud_status(db: State<Db>) -> Res<cloud::Status> {
     cloud::status(&c)
 }
 
+/// Connect with Hotel ID + owner cloud password. Allowed for the owner, or during first setup (no users yet).
+#[tauri::command]
+async fn cloud_link(db: State<'_, Db>, dir: State<'_, AppDir>, url: String, hotel: String, password: String) -> Res<cloud::LinkInfo> {
+    {
+        let c = lock(&db)?;
+        let users: i64 = c.query_row("SELECT COUNT(*) FROM users", [], |r| r.get(0)).map_err(db::e)?;
+        if users > 0 {
+            require_owner()?;
+        }
+    }
+    let path = dir.0.join("setu.db");
+    tauri::async_runtime::spawn_blocking(move || cloud::link(&db::open(&path)?, &url, &hotel, &password)).await.map_err(db::e)?
+}
+
 #[tauri::command]
 fn cloud_save(db: State<Db>, url: String, hotel: String, key: String, on: bool, every: i64) -> Res<()> {
     require_owner()?;
@@ -1201,7 +1215,7 @@ pub fn run() {
             list_tables, add_table, open_table, get_order, add_order_item, set_line_qty, set_order_customer, send_kot,
             bill_order, cancel_order, list_qr_requests, accept_qr_request, reject_qr_request, lan_info,
             list_rooms, check_in, room_service_order, check_out, set_room_status,
-            run_report, day_book, send_day_book, bill_register, export_csv, save_download, fy_sessions, licence_info, apply_feature_key, set_edition, list_materials, save_material, delete_material, adjust_stock, list_moves, get_recipe, recipe_items, save_recipe, list_suppliers, save_supplier, pay_supplier, save_purchase, list_purchases, cancel_purchase, list_tokens, set_token, open_token_tv, outlet_links, set_outlet_links, outlets, check_update, install_update, cancel_bill, edit_bill, bill_history, cloud_status, cloud_save, cloud_test, cloud_sync_now, list_kots, report_bills, permissions, set_role_perms,
+            run_report, day_book, send_day_book, bill_register, export_csv, save_download, fy_sessions, licence_info, apply_feature_key, set_edition, list_materials, save_material, delete_material, adjust_stock, list_moves, get_recipe, recipe_items, save_recipe, list_suppliers, save_supplier, pay_supplier, save_purchase, list_purchases, cancel_purchase, list_tokens, set_token, open_token_tv, outlet_links, set_outlet_links, outlets, check_update, install_update, cancel_bill, edit_bill, bill_history, cloud_status, cloud_link, cloud_save, cloud_test, cloud_sync_now, list_kots, report_bills, permissions, set_role_perms,
             wa_status, wa_start, wa_stop, wa_logout, wa_recent, wa_retry, wa_test, wa_send_text,
             list_printers, print_bill, print_kot, print_order, latest_kot_no, counter_kot, print_test, print_preview, bill_detail,
             list_customers, find_customer, save_customer, customer_bills, list_dues, receive_due,

@@ -267,6 +267,7 @@ export const v3 = {
   checkUpdate: (): Promise<UpdateInfo> => call('check_update'),
   cloudStatus: (): Promise<CloudStatus> => call('cloud_status'),
   cloudSave: (url: string, hotel: string, key: string, on: boolean, every: number): Promise<void> => call('cloud_save', { url, hotel, key, on, every }),
+  cloudLink: (url: string, hotel: string, password: string): Promise<CloudLink> => call('cloud_link', { url, hotel, password }),
   cloudTest: (): Promise<string> => call('cloud_test'),
   cloudSyncNow: (): Promise<number> => call('cloud_sync_now'),
   installUpdate: (url: string): Promise<void> => call('install_update', { url }),
