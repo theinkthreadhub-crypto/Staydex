@@ -43,9 +43,9 @@ fn menu_doc(conn: &Connection) -> Res<Value> {
     let tables: Vec<Value> = st.query_map([], |r| Ok(json!({ "token": r.get::<_, String>(0)?, "name": r.get::<_, String>(1)? }))).map_err(e)?.collect::<Result<_, _>>().map_err(e)?;
     let items: Vec<Value> = db::list_items(conn)?
         .into_iter()
-        .filter(|i| i.kind == "menu")
+        .filter(|i| i.kind == "menu" && !i.off)
         // guests see the price they pay (GST included)
-        .map(|i| json!({ "id": i.id, "name": i.name, "cat": i.cat, "price": if i.gst_incl { i.price } else { i.price * (100 + i.gst) / 100 }, "gst": 0, "veg": i.veg }))
+        .map(|i| json!({ "id": i.id, "name": i.name, "cat": i.cat, "price": db::with_gst(i.price, i.gst), "gst": 0, "veg": i.veg }))
         .collect();
     Ok(json!({ "shop": s.get("shop_name").cloned().unwrap_or_default(), "on": guestx::qr_on(conn), "tables": tables, "items": items }))
 }
@@ -132,6 +132,37 @@ pub fn tick(conn: &mut Connection, last_publish: &mut std::time::Instant) -> Res
     Ok(done.len())
 }
 
+/// The owner's "from anywhere" view: while at least one owner / manager phone has opened the link, the PC sends
+/// the cloud a snapshot of today's numbers (when they change, at least every minute) with the hashes of the open
+/// links. When the last link is closed it sends an empty list once, so the cloud stops showing the numbers.
+pub fn owner_tick(conn: &Connection, last: &mut std::time::Instant) -> Res<()> {
+    let cfg = cloud::config(conn);
+    if !cfg.on || cfg.hotel.is_empty() || cfg.key.is_empty() {
+        return Ok(());
+    }
+    let keys = crate::mobile::remote_keys(conn);
+    if keys.is_empty() {
+        if setting(conn, "owner_snap_hash").is_empty() {
+            return Ok(());
+        }
+        call(&cfg, "/api/relay/owner", &json!({ "keys": [], "snap": null }))?;
+        put(conn, "owner_snap_hash", "")?;
+        return Ok(());
+    }
+    let snap = crate::mobile::owner_snapshot(conn)?;
+    let body = json!({ "keys": keys, "snap": snap });
+    let hash = hex::encode(Sha256::digest(body.to_string().as_bytes()));
+    if hash == setting(conn, "owner_snap_hash") && last.elapsed().as_secs() < 60 {
+        return Ok(());
+    }
+    let mut body = body;
+    body["at"] = json!(db::now_iso());
+    call(&cfg, "/api/relay/owner", &body)?;
+    put(conn, "owner_snap_hash", &hash)?;
+    *last = std::time::Instant::now();
+    Ok(())
+}
+
 /// Background thread: every 8 seconds while the cloud is connected.
 pub fn start(db_path: std::path::PathBuf) {
     std::thread::spawn(move || {
@@ -141,7 +172,24 @@ pub fn start(db_path: std::path::PathBuf) {
         };
         let mut last = std::time::Instant::now() - std::time::Duration::from_secs(3600);
         let mut last_err = String::new();
+        let mut last_owner = std::time::Instant::now() - std::time::Duration::from_secs(3600);
+        let mut owner_err = String::new();
+        let mut owner_wait = 0u32;
         loop {
+            // the owner's snapshot about every 24 s (every third round)
+            owner_wait = owner_wait.saturating_sub(1);
+            if owner_wait == 0 {
+                owner_wait = 3;
+                match owner_tick(&conn, &mut last_owner) {
+                    Ok(()) => owner_err.clear(),
+                    Err(m) => {
+                        if m != owner_err && m != "No internet" {
+                            db::log_error(&conn, "owner view (cloud)", &m, "");
+                        }
+                        owner_err = m;
+                    }
+                }
+            }
             match tick(&mut conn, &mut last) {
                 Ok(_) => last_err.clear(),
                 Err(m) => {
@@ -151,7 +199,8 @@ pub fn start(db_path: std::path::PathBuf) {
                     last_err = m;
                 }
             }
-            std::thread::sleep(std::time::Duration::from_secs(if enabled(&conn) { 8 } else { 30 }));
+            let busy = enabled(&conn) || !crate::mobile::remote_keys(&conn).is_empty();
+            std::thread::sleep(std::time::Duration::from_secs(if busy { 8 } else { 30 }));
         }
     });
 }
@@ -185,5 +234,31 @@ mod tests {
         let st = ureq::get(&format!("{url}/api/relay/g/status?t={token}")).set("X-Setu-Hotel", &hotel).call().unwrap().into_string().unwrap();
         println!("status: {st}");
         assert!(st.contains("waiting"));
+    }
+
+    /// Against a local cloud: the owner's "from anywhere" link opens the snapshot and closes on sign-out.
+    #[test]
+    #[ignore]
+    fn live_owner_view() {
+        let (url, hotel, pw, npw) = (std::env::var("CLOUD_TEST_URL").unwrap(), std::env::var("CLOUD_TEST_HOTEL").unwrap(), std::env::var("CLOUD_TEST_PW").unwrap(), std::env::var("CLOUD_TEST_NEWPW").unwrap_or_default());
+        let mut c = Connection::open_in_memory().unwrap();
+        db::migrate_for_tests(&c);
+        horeca::seed(&mut c, false).unwrap();
+        cloud::link(&c, &url, &hotel, &pw, &npw).or_else(|_| cloud::link(&c, &url, &hotel, &npw, "")).unwrap();
+        crate::auth::create_user(&c, "9876543210", "Surya", "owner", "1234").unwrap();
+        let key = "ab".repeat(32);
+        let rh = hex::encode(Sha256::digest(format!("remote|{key}").as_bytes()));
+        c.execute("INSERT INTO mobile_sessions(token_hash,user_id,device,created_at,last_seen,remote_hash) VALUES ('t',1,'x','2026-01-01','2026-01-01',?1)", params![rh]).unwrap();
+        let mut last = std::time::Instant::now() - std::time::Duration::from_secs(3600);
+        owner_tick(&c, &mut last).unwrap();
+        let get = |k: &str| ureq::get(&format!("{url}/api/relay/r/snap")).set("X-Setu-Hotel", &hotel).set("X-Remote-Key", k).call();
+        let v: Value = get(&key).unwrap().into_json().unwrap();
+        println!("snap shop={} bills={}", v["snap"]["shop"], v["snap"]["day_book"]["bills"]);
+        assert!(v["snap"]["day_book"].is_object());
+        assert!(matches!(get(&"cd".repeat(32)), Err(ureq::Error::Status(401, _))), "wrong key refused");
+        // signing the phone out closes the link at the next update
+        c.execute("DELETE FROM mobile_sessions", []).unwrap();
+        owner_tick(&c, &mut last).unwrap();
+        assert!(matches!(get(&key), Err(ureq::Error::Status(401, _))), "closed after sign-out");
     }
 }

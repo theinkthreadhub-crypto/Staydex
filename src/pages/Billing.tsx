@@ -259,7 +259,7 @@ export function Billing({ items, nextNo, online, focusSignal, horeca, settings, 
   const onSearchKey = (e: ReactKeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'ArrowRight' || e.key === 'ArrowDown') { e.preventDefault(); setHi((h) => Math.min(h + 1, visible.length - 1)) }
     else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') { e.preventDefault(); setHi((h) => Math.max(h - 1, 0)) }
-    else if (e.key === 'Enter' && query.trim() && visible[hi]) { e.preventDefault(); add(visible[hi]) }
+    else if (e.key === 'Enter' && query.trim() && visible[hi] && !visible[hi].off) { e.preventDefault(); add(visible[hi]) }
     else if (e.key === 'Escape') setQuery('')
   }
 
@@ -337,9 +337,10 @@ export function Billing({ items, nextNo, online, focusSignal, horeca, settings, 
               return (
                 <button
                   key={it.id}
-                  onClick={() => add(it)}
+                  onClick={() => (it.off ? undefined : add(it))}
+                  disabled={it.off}
                   onMouseEnter={() => setHi(i)}
-                  className={cn('group relative flex cursor-pointer flex-col items-start gap-3 rounded-3xl bg-card p-4 text-left shadow-soft transition-all duration-200 hover:-translate-y-0.5', i === hi && query && 'ring-4 ring-primary/40')}
+                  className={cn('group relative flex cursor-pointer flex-col items-start gap-3 rounded-3xl bg-card p-4 text-left shadow-soft transition-all duration-200 hover:-translate-y-0.5', i === hi && query && 'ring-4 ring-primary/40', it.off && 'cursor-not-allowed opacity-50 hover:translate-y-0')}
                 >
                   <span className="flex size-12 items-center justify-center rounded-2xl text-base font-extrabold text-white" style={{ background: colorOf(it.cat) }}>
                     {it.name.split(' ').map((w) => w[0]).slice(0, 2).join('')}
@@ -348,7 +349,8 @@ export function Billing({ items, nextNo, online, focusSignal, horeca, settings, 
                     <p className="line-clamp-2 min-h-[40px] text-[15px] leading-5 font-semibold">{it.name}</p>
                     <div className="mt-2 flex items-center">
                       <span className="num text-[15px] font-bold">{inr(it.price)}</span>
-                      {it.track_stock !== false && it.kind !== 'menu' && (
+                      {it.off && <span className="ml-auto text-xs font-bold text-danger">Sold out</span>}
+                      {!it.off && it.track_stock !== false && it.kind !== 'menu' && (
                         <span className={cn('ml-auto text-xs font-semibold', it.stock <= 6 ? 'text-danger' : 'text-muted-foreground')}>{it.stock <= 6 ? `Only ${it.stock} left` : `${it.stock} in stock`}</span>
                       )}
                     </div>

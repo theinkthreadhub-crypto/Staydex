@@ -13,6 +13,8 @@ export type Item = {
   veg?: boolean
   track_stock?: boolean
   gst_incl?: boolean
+  /** sold out for now: hidden from QR menus, cannot be ordered */
+  off?: boolean
 }
 
 export type Category = 'Grocery' | 'Dairy' | 'Home Care' | 'Snacks' | 'Personal' | 'Beverages' | 'Main Course' | 'Breads' | 'Rice' | 'Desserts'

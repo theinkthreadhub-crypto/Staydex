@@ -75,8 +75,8 @@ async fn menu(State(db): State<Db>, Path(token): Path<String>) -> Response {
     let items: Vec<MenuItem> = db::list_items(&c)
         .unwrap_or_default()
         .into_iter()
-        .filter(|i| i.kind == "menu")
-        .map(|i| MenuItem { id: i.id, name: i.name, cat: i.cat, price: if i.gst_incl { i.price } else { i.price * (100 + i.gst) / 100 }, gst: 0, veg: i.veg })
+        .filter(|i| i.kind == "menu" && !i.off)
+        .map(|i| MenuItem { id: i.id, name: i.name, cat: i.cat, price: db::with_gst(i.price, i.gst), gst: 0, veg: i.veg })
         .collect();
     Json(serde_json::json!({ "shop": shop, "table": t.name, "items": items })).into_response()
 }

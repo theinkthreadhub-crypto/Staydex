@@ -58,6 +58,7 @@ nav button.on{color:var(--blue)}
 .sheet{position:fixed;inset:0;background:rgba(0,0,0,.35);display:none;align-items:flex-end;z-index:20}
 .panel{background:#fff;width:100%;border-radius:24px 24px 0 0;padding:20px 18px calc(20px + env(safe-area-inset-bottom));max-height:88vh;overflow:auto}
 .panel h2{margin:0 0 10px;font-size:21px}
+.panel input.f{background:#F2F2F7;box-shadow:none}
 .back{border:0;background:none;color:var(--blue);font-size:16px;font-weight:600;padding:0;margin-bottom:6px}
 .search{width:100%;height:44px;border:0;border-radius:12px;background:#fff;padding:0 14px;font-size:16px;box-shadow:0 1px 2px rgba(0,0,0,.06)}
 .strike{text-decoration:line-through;color:var(--mute)}
@@ -81,7 +82,7 @@ const day = (d = 0) => { const t = new Date(); t.setDate(t.getDate() + d); retur
 const time = (iso) => new Date(iso).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })
 const store = { get: (k) => { try { return localStorage.getItem(k) || '' } catch { return '' } }, set: (k, v) => { try { v ? localStorage.setItem(k, v) : localStorage.removeItem(k) } catch {} } }
 let token = store.get('ho_token'), me = JSON.parse(store.get('ho_me') || 'null'), tab = 'home', timer = 0
-const boss = () => me && (me.role === 'owner' || me.role === 'manager')
+const can = (p) => !!me && (me.role === 'owner' || (me.perms || []).includes(p))
 
 async function api(path, body) {
   const r = await fetch('/m/api/' + path, { method: body === undefined ? 'GET' : 'POST', headers: { 'Content-Type': 'application/json', 'X-Setu-Token': token }, body: body === undefined ? undefined : JSON.stringify(body) })
@@ -99,6 +100,7 @@ const ICON = {
   home: '<path d="M3 11l9-8 9 8v9a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/>',
   tables: '<rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/>',
   bills: '<path d="M6 2h12v20l-3-2-3 2-3-2-3 2z"/><path d="M9 7h6M9 11h6M9 15h4"/>',
+  menu: '<path d="M4 6h16M4 12h16M4 18h10"/>',
   me: '<circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/>',
 }
 const svg = (k) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICON[k]}</svg>`
@@ -135,7 +137,7 @@ async function showLogin(msg = '') {
     $('go').disabled = true; $('go').textContent = 'Signing in…'
     try {
       const d = await api('login', { phone, pin, device: (navigator.userAgent.match(/\(Linux; Android [^;]*; ([^)]+)\)/) || [])[1] || 'Phone' })
-      token = d.token; me = { name: d.name, role: d.role, shop: d.shop }
+      token = d.token; me = { name: d.name, role: d.role, shop: d.shop, perms: d.perms || [] }
       store.set('ho_token', token); store.set('ho_me', JSON.stringify(me)); store.set('ho_phone', phone)
       tab = 'home'; render()
     } catch (e) { $('err').textContent = e.message; pin = ''; show() } finally { $('go').disabled = false; $('go').textContent = 'Sign in' }
@@ -152,11 +154,11 @@ function render() {
   $('kbar')?.remove()
   if (!token || !me) return showLogin()
   clearInterval(timer)
-  const tabs = [['home', 'Home'], ['tables', 'Tables'], ...(boss() ? [['bills', 'Bills']] : []), ['me', 'Me']]
+  const tabs = [['home', 'Home'], ['tables', 'Tables'], ...(can('reports') ? [['bills', 'Bills']] : []), ...(can('menu') ? [['menu', 'Menu']] : []), ['me', 'Me']]
   $('app').innerHTML = `<header><div class="sub" id="hsub">${esc(me.shop)}</div><h1 id="htitle"></h1></header><main id="main"></main>
     <nav>${tabs.map(([k, l]) => `<button type="button" class="${tab === k ? 'on' : ''}" data-tab="${k}">${svg(k)}${l}</button>`).join('')}</nav>`
   $('app').querySelectorAll('[data-tab]').forEach((b) => (b.onclick = () => { tab = b.dataset.tab; sheet(''); render() }))
-  ;({ home: homeView, tables: tablesView, bills: billsView, me: meView })[tab]()
+  ;({ home: homeView, tables: tablesView, bills: billsView, menu: menuView, me: meView })[tab]()
 }
 const title = (t) => ($('htitle').textContent = t)
 const fail = (e) => { const m = $('main'); if (m) m.innerHTML = `<div class="empty">${esc(e.message)}<br><br><button class="btn sec" style="max-width:220px" onclick="render()">Try again</button></div>` }
@@ -166,6 +168,7 @@ async function homeView() {
   title('Today')
   const load = async () => {
     const d = await api('home')
+    if (d.perms) { me.perms = d.perms; store.set('ho_me', JSON.stringify(me)) }
     let h = ''
     if (d.day_book) {
       const b = d.day_book
@@ -248,7 +251,8 @@ function drawOrder(table, o) {
       <span style="display:flex;align-items:center;gap:8px">${l.kot_no ? `<span class="badge g">KOT ${l.kot_no}</span>` : '<span class="badge a">Not sent</span>'}
       <button class="add" style="min-width:44px" type="button" onclick="lineQty(${table},${l.id},${l.qty - 1})" aria-label="Remove one">−</button></span></div>`).join('')}
       <div class="row"><span class="b">Total so far <span class="muted" style="font-weight:600;font-size:13px">before GST</span></span><b>${rs(sent)}</b></div>
-      <button class="btn sec" style="margin-top:8px" type="button" onclick="printBill(${table})">Print bill at counter</button></div>`
+      <button class="btn sec" style="margin-top:8px" type="button" onclick="printBill(${table})">Print bill at counter</button>
+      ${can('billing') ? `<button class="btn green" style="margin-top:8px" type="button" onclick="settleSheet(${table})">Settle bill</button>` : ''}</div>`
   }
   const cats = ['All', ...new Set(menu.items.map((i) => i.cat))]
   h += `<input class="search" id="q" placeholder="Search item or code" value="${esc(q)}">
@@ -263,6 +267,7 @@ function drawItems(table) {
   const list = menu.items.filter((i) => (cat === 'All' || i.cat === cat) && (!t || i.name.toLowerCase().includes(t) || (i.code || '').toLowerCase() === t)).slice(0, 200)
   $('items').innerHTML = list.map((i) => {
     const n = cart[i.id] || 0
+    if (i.off) return `<div class="item" style="opacity:.5"><span class="veg ${i.veg ? '' : 'nv'}"></span><div class="nm"><b>${esc(i.name)}</b><span>${rs(i.price)}</span></div><span class="badge r">Sold out</span></div>`
     return `<div class="item"><span class="veg ${i.veg ? '' : 'nv'}"></span><div class="nm"><b>${esc(i.name)}</b><span>${rs(i.price)}</span></div>${n
       ? `<div class="qty"><button type="button" data-m="${i.id}" aria-label="Remove one">−</button><b>${n}</b><button type="button" data-p="${i.id}" aria-label="Add one">+</button></div>`
       : `<button class="add" type="button" data-p="${i.id}">Add</button>`}</div>`
@@ -293,6 +298,99 @@ async function lineQty(table, id, qty) {
   try { await api(`line/${id}`, { qty }); orderView(table) } catch (e) { toast(e.message) }
 }
 async function printBill(table) { try { await api(`order/${table}/print`, {}); toast('Bill is printing at the counter') } catch (e) { toast(e.message) } }
+
+// ------------------------------------------------------------ settle a table's bill
+let pay = { mode: 'Cash', split: {}, disc: '' }
+async function settleSheet(table) {
+  pay = { mode: 'Cash', split: {}, disc: '' }
+  const modes = [['Cash', 'Cash'], ['UPI', 'UPI'], ['Card', 'Card'], ...(can('due') ? [['Credit', 'Due']] : []), ['Split', 'Split']]
+  sheet(`<h2>Settle bill</h2><div id="tot" class="muted">Loading…</div>
+    ${can('discount') ? `<label for="disc">Discount (₹)</label><input class="f" id="disc" inputmode="decimal" placeholder="0">` : ''}
+    <label>Paid by</label><div class="chips" id="modes">${modes.map(([k, l]) => `<button class="chip ${k === 'Cash' ? 'on' : ''}" type="button" data-pm="${k}">${l}</button>`).join('')}</div>
+    <div id="split"></div>
+    <label for="cn">Customer name</label><input class="f" id="cn" autocomplete="off" maxlength="60">
+    <label for="cp">Mobile</label><input class="f" id="cp" inputmode="numeric" maxlength="13" autocomplete="off">
+    <label style="display:flex;align-items:center;gap:10px;margin-top:14px;color:var(--ink);font-size:15px"><input type="checkbox" id="cw" style="width:20px;height:20px"> Send the bill on WhatsApp</label>
+    <label style="display:flex;align-items:center;gap:10px;margin-top:10px;color:var(--ink);font-size:15px"><input type="checkbox" id="pr" checked style="width:20px;height:20px"> Print the bill at the counter</label>
+    <div class="err" id="serr"></div>
+    <button class="btn green" id="sgo" type="button" disabled>Settle</button>
+    <button class="btn sec" style="margin-top:8px" type="button" onclick="sheet('')">Cancel</button>`)
+  let total = 0
+  const preview = async () => {
+    try {
+      const t = await api(`order/${table}/preview`, { discount: Math.round((parseFloat(pay.disc) || 0) * 100) })
+      if (!$('sgo')) return
+      total = t.total
+      $('tot').innerHTML = `<div class="row"><span>Items</span><span>${rs(t.subtotal)}</span></div>${t.discount ? `<div class="row"><span>Discount</span><span>− ${rs(t.discount)}</span></div>` : ''}
+        <div class="row"><span>GST</span><span>${rs(t.gst)}</span></div>${t.round_off ? `<div class="row"><span>Round off</span><span>${rs(t.round_off)}</span></div>` : ''}
+        <div class="row"><b style="font-size:20px">Total</b><b style="font-size:20px">${rs(t.total)}</b></div>`
+      $('sgo').disabled = false; $('sgo').textContent = `Settle ${rs(t.total)}`
+      drawSplit()
+    } catch (e) { if ($('tot')) $('tot').textContent = e.message }
+  }
+  const drawSplit = () => {
+    if (pay.mode !== 'Split') return ($('split').innerHTML = '')
+    const ks = [['Cash', 'Cash'], ['UPI', 'UPI'], ['Card', 'Card'], ...(can('due') ? [['Credit', 'Due']] : [])]
+    const sum = ks.reduce((a, [k]) => a + Math.round((parseFloat(pay.split[k]) || 0) * 100), 0)
+    $('split').innerHTML = ks.map(([k, l]) => `<label for="sp${k}">${l} (₹)</label><input class="f" id="sp${k}" data-sp="${k}" inputmode="decimal" value="${esc(pay.split[k] || '')}">`).join('') +
+      `<div class="muted b" style="margin-top:8px">${sum === total ? 'Adds up to the total' : `Left: ${rs(total - sum)}`}</div>`
+    $('split').querySelectorAll('[data-sp]').forEach((x) => (x.onchange = () => { pay.split[x.dataset.sp] = x.value; drawSplit() }))
+  }
+  $('modes').querySelectorAll('[data-pm]').forEach((b) => (b.onclick = () => { pay.mode = b.dataset.pm; $('modes').querySelectorAll('[data-pm]').forEach((x) => x.classList.toggle('on', x === b)); drawSplit() }))
+  if ($('disc')) $('disc').onchange = () => { pay.disc = $('disc').value; preview() }
+  $('sgo').onclick = async () => {
+    const split = pay.mode === 'Split' ? Object.entries(pay.split).map(([mode, v]) => ({ mode, amount: Math.round((parseFloat(v) || 0) * 100) })).filter((p) => p.amount > 0) : []
+    if (pay.mode === 'Split' && split.reduce((a, p) => a + p.amount, 0) !== total) return ($('serr').textContent = 'The split must add up to the total')
+    const b = $('sgo'); b.disabled = true; b.textContent = 'Settling…'
+    try {
+      const d = await api(`order/${table}/bill`, { mode: pay.mode === 'Split' ? (split[0] || {}).mode || 'Cash' : pay.mode, split, discount: Math.round((parseFloat(pay.disc) || 0) * 100),
+        customer: $('cn').value, phone: $('cp').value, whatsapp: $('cw').checked, print: $('pr').checked })
+      sheet('')
+      toast(`Bill ${d.no} · ${rs(d.total)}${d.printed ? ' · printed' : d.print_error ? ' · not printed: ' + d.print_error : ''}`)
+      tab = 'tables'; render()
+    } catch (e) { $('serr').textContent = e.message; b.disabled = false; b.textContent = `Settle ${rs(total)}` }
+  }
+  preview()
+}
+
+// ------------------------------------------------------------ menu: rate and sold out (Menu permission)
+let mq = ''
+async function menuView() {
+  title('Menu')
+  try {
+    menu = await api('menu')
+    $('main').innerHTML = `<input class="search" id="mq" placeholder="Search item" value="${esc(mq)}"><div class="muted" style="font-size:13px;margin:8px 4px">Tap a price to change it. Sold out items are hidden from guest QR menus.</div><div id="mlist"></div>`
+    $('mq').oninput = (e) => { mq = e.target.value; drawMenu() }
+    drawMenu()
+  } catch (e) { fail(e) }
+}
+function drawMenu() {
+  const t = mq.trim().toLowerCase()
+  const list = menu.items.filter((i) => !t || i.name.toLowerCase().includes(t)).slice(0, 300)
+  $('mlist').innerHTML = list.map((i) => `<div class="item" style="${i.off ? 'opacity:.6' : ''}"><span class="veg ${i.veg ? '' : 'nv'}"></span>
+    <div class="nm"><b>${esc(i.name)}</b><span>${esc(i.cat)} · ${i.gst_incl ? 'incl. GST' : `+ ${i.gst}% GST`}</span></div>
+    <button class="add" type="button" data-ep="${i.id}">${rs(i.gst_incl ? i.price : i.base)}</button>
+    <button class="add" style="${i.off ? 'background:var(--rsoft);color:var(--red)' : 'background:var(--gsoft);color:var(--green)'}" type="button" data-eo="${i.id}">${i.off ? 'Sold out' : 'On'}</button></div>`).join('') || '<div class="empty">No items</div>'
+  $('mlist').querySelectorAll('[data-eo]').forEach((b) => (b.onclick = async () => {
+    const it = menu.items.find((x) => x.id === +b.dataset.eo)
+    try { const r = await api(`item/${it.id}`, { off: !it.off }); it.off = r.off; toast(r.off ? `${it.name} marked sold out` : `${it.name} is available`); drawMenu() } catch (e) { toast(e.message) }
+  }))
+  $('mlist').querySelectorAll('[data-ep]').forEach((b) => (b.onclick = () => editPrice(menu.items.find((x) => x.id === +b.dataset.ep))))
+}
+function editPrice(it) {
+  const cur = it.gst_incl ? it.price : it.base
+  sheet(`<h2>${esc(it.name)}</h2><div class="muted">${it.gst_incl ? 'Price with GST (what the guest pays)' : `Price before GST (${it.gst}% GST is added on the bill)`}</div>
+    <input class="f" id="np" inputmode="decimal" value="${(cur / 100).toFixed(cur % 100 ? 2 : 0)}">
+    <div class="err" id="perr"></div><button class="btn" id="pgo" type="button">Save price</button>
+    <button class="btn sec" style="margin-top:8px" type="button" onclick="sheet('')">Cancel</button>`)
+  $('np').focus(); $('np').select()
+  $('pgo').onclick = async () => {
+    const v = Math.round(parseFloat($('np').value) * 100)
+    if (!(v >= 100)) return ($('perr').textContent = 'Enter a price of ₹1 or more')
+    try { const r = await api(`item/${it.id}`, { price: v }); Object.assign(it, { price: r.price, base: r.base }); sheet(''); toast(`${it.name}: new price saved`); drawMenu() }
+    catch (e) { $('perr').textContent = e.message }
+  }
+}
 
 // ------------------------------------------------------------ bills (owner / manager)
 let bRange = 'today', bMode = ''
@@ -337,9 +435,19 @@ function meView() {
   title('Me')
   const R = { owner: 'Owner', manager: 'Manager', cashier: 'Cashier', waiter: 'Waiter' }
   $('main').innerHTML = `<div class="card"><div class="big" style="font-size:26px">${esc(me.name)}</div><div class="muted b">${esc(R[me.role] || me.role)} · ${esc(me.shop)}</div></div>
+    ${can('reports') && (me.role === 'owner' || me.role === 'manager') ? `<div class="card"><h3>See the shop from anywhere</h3><div class="muted" style="font-size:14px;line-height:1.45">Today's sale, running tables and bills on mobile data, outside the shop. Read only. Needs Cloud sync on the shop PC.</div>
+      <button class="btn" style="margin-top:12px" type="button" id="remote">Open from anywhere</button><div class="err" id="rerr"></div></div>` : ''}
     <button class="btn sec" type="button" onclick="signOut()">Sign out</button>
     ${window.SA ? '<button class="btn sec" style="margin-top:10px" type="button" onclick="SA.change()">Connect to another shop PC</button>' : ''}
     <div class="foot">HoReCa One · Help 92772 08955</div>`
+  if ($('remote')) $('remote').onclick = async () => {
+    try {
+      const d = await api('remote', {})
+      // in the app this opens the phone's browser: bookmark it or add it to the home screen
+      if (window.SA) location.href = d.url
+      else window.open(d.url, '_blank', 'noopener')
+    } catch (e) { $('rerr').textContent = e.message }
+  }
 }
 
 render()

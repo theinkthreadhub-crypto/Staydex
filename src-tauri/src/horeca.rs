@@ -265,6 +265,9 @@ fn add_line(tx: &Transaction, order_id: i64, item_id: i64, qty: i64, note: &str,
     if item.kind == "service" {
         return Err("This item cannot be ordered".into());
     }
+    if item.off {
+        return Err(format!("{} is sold out", item.name));
+    }
     let note: String = note.trim().chars().take(80).collect();
     // Same item, same note and not yet sent to the kitchen → increase quantity instead of a new line
     let merged = tx
@@ -737,6 +740,9 @@ pub fn create_qr_request(conn: &Connection, token: &str, name: &str, phone: &str
         let it = get_item(conn, l.item_id)?;
         if it.kind != "menu" {
             return Err("Item is not on the menu".into());
+        }
+        if it.off {
+            return Err(format!("Sorry, {} is sold out", it.name));
         }
     }
     let pending: i64 = conn

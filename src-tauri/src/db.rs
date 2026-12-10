@@ -483,6 +483,11 @@ const MIGRATIONS: &[&str] = &[
         created_at TEXT NOT NULL,
         last_seen  TEXT NOT NULL
      );",
+    // v16: a menu item can be marked sold out (hidden from QR menus, cannot be ordered)
+    "ALTER TABLE items ADD COLUMN off INTEGER NOT NULL DEFAULT 0;",
+    // v17: a phone signed in as owner / manager can also open the shop's numbers from anywhere (through the cloud);
+    // only a hash of that link's key is kept, and signing the phone out removes it
+    "ALTER TABLE mobile_sessions ADD COLUMN remote_hash TEXT NOT NULL DEFAULT '';",
 ];
 
 #[cfg(test)]
@@ -573,9 +578,12 @@ pub struct Item {
     pub track_stock: bool,
     /// The price was typed with GST included (it is stored without GST either way).
     pub gst_incl: bool,
+    /// Sold out for now: hidden from guest QR menus and cannot be added to orders.
+    #[serde(default)]
+    pub off: bool,
 }
 
-pub const ITEM_COLS: &str = "id, code, name, hsn, cat, price, gst, stock, kind, veg, track_stock, gst_incl";
+pub const ITEM_COLS: &str = "id, code, name, hsn, cat, price, gst, stock, kind, veg, track_stock, gst_incl, off";
 
 pub fn item_from_row(r: &rusqlite::Row) -> rusqlite::Result<Item> {
     Ok(Item {
@@ -591,6 +599,7 @@ pub fn item_from_row(r: &rusqlite::Row) -> rusqlite::Result<Item> {
         veg: r.get::<_, i64>(9)? == 1,
         track_stock: r.get::<_, i64>(10)? == 1,
         gst_incl: r.get::<_, i64>(11)? == 1,
+        off: r.get::<_, i64>(12)? == 1,
     })
 }
 
@@ -621,6 +630,11 @@ pub struct ItemInput {
     /// `price` includes GST; it is converted to the price before GST.
     #[serde(default)]
     pub gst_incl: bool,
+}
+
+/// Price the guest pays (GST added), rounded to the paisa. Item prices are stored before GST.
+pub fn with_gst(price: i64, gst: i64) -> i64 {
+    (price * (100 + gst) + 50) / 100
 }
 
 /// Price before GST from a price that includes GST (paise, rounded).
@@ -664,6 +678,14 @@ pub fn save_item(conn: &Connection, it: ItemInput) -> Res<Item> {
             get_item(conn, conn.last_insert_rowid())
         }
     }
+}
+
+/// Marks a menu item sold out (or back on). Audited.
+pub fn set_item_off(conn: &Connection, id: i64, off: bool) -> Res<Item> {
+    let it = get_item(conn, id)?;
+    conn.execute("UPDATE items SET off=?1, updated_at=?2 WHERE id=?3", params![off as i64, now_iso(), id]).map_err(e)?;
+    audit(conn, if off { "item_sold_out" } else { "item_available" }, &it.name)?;
+    get_item(conn, id)
 }
 
 pub fn delete_item(conn: &Connection, id: i64) -> Res<()> {
@@ -820,7 +842,7 @@ pub fn settle_parts(mode: &str, split: &[Pay], total: i64) -> Res<(String, Vec<P
     }
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, Serialize)]
 pub struct Totals {
     pub subtotal: i64,
     pub discount: i64,

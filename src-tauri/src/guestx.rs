@@ -53,7 +53,7 @@ pub fn guest_status(conn: &Connection, token: &str) -> Res<GuestStatus> {
     if let Some(o) = order {
         let mut st = conn
             .prepare(
-                "SELECT l.name, SUM(l.qty), SUM(CASE WHEN COALESCE(i.gst_incl,0)=1 THEN l.qty*l.price ELSE l.qty*l.price*(100+l.gst)/100 END), MAX(l.kot_id IS NOT NULL)
+                "SELECT l.name, SUM(l.qty), SUM((l.qty*l.price*(100+l.gst)+50)/100), MAX(l.kot_id IS NOT NULL)
                  FROM hrc_order_lines l LEFT JOIN items i ON i.id=l.item_id WHERE l.order_id=?1 AND l.void=0 GROUP BY l.name, l.kot_id IS NOT NULL ORDER BY MIN(l.id)",
             )
             .map_err(e)?;
@@ -70,7 +70,7 @@ pub fn guest_status(conn: &Connection, token: &str) -> Res<GuestStatus> {
         let ls: Vec<horeca::QrLine> = serde_json::from_str(&p).unwrap_or_default();
         for l in ls {
             if let Ok(it) = db::get_item(conn, l.item_id) {
-                let unit = if it.gst_incl { it.price } else { it.price * (100 + it.gst) / 100 };
+                let unit = db::with_gst(it.price, it.gst);
                 lines.push(GuestLine { name: it.name, qty: l.qty, amount: l.qty * unit, status: "waiting".into() });
             }
         }

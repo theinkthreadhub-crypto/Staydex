@@ -32,8 +32,9 @@ export function PhoneApp({ role, notify }: { role: string; notify: (m: string) =
           <h2 className="text-lg font-extrabold">HoReCa One phone app</h2>
           <p className="mt-1 text-sm text-muted-foreground">One app for the owner and the staff (Android). Scan this QR with the phone camera to download it, install it, and open it on the shop Wi-Fi. It finds this PC by itself.</p>
           <ul className="mt-3 flex flex-col gap-1 text-sm">
-            <li><b>Owner and manager:</b> today's sale, Day Book numbers, bills (cancelled and deleted shown apart), tables, KOT.</li>
-            <li><b>Waiter and cashier:</b> tables, take orders, send KOT (prints here), print the bill, guest calls, own attendance IN/OUT.</li>
+            <li><b>Owner and manager:</b> today's sale, bills (cancelled and deleted shown apart), settle bills, change menu prices, mark items sold out, and see the shop from anywhere (needs Cloud sync).</li>
+            <li><b>Cashier:</b> tables, orders, KOT, settle bills. <b>Waiter:</b> tables, orders, KOT (prints here), print the bill, guest calls. Everyone: own attendance IN/OUT.</li>
+            <li>What each role may do follows Settings → Users & roles (billing, discount, due, menu, reports).</li>
             <li>Sign in with the mobile number and PIN from Settings → Users. Add a user with the Waiter role for each waiter.</li>
           </ul>
         </div>

@@ -1,8 +1,8 @@
-import { Pencil, Plus, Trash2 } from 'lucide-react'
+import { Ban, CircleCheck, Pencil, Plus, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { Button, Card, Input, Segmented } from '../components/ui'
 import type { Item } from '../data/sample'
-import { v2, type Edition } from '../lib/api'
+import { v2, v3, type Edition } from '../lib/api'
 import { inr } from '../lib/utils'
 import { Field } from './Setup'
 
@@ -58,12 +58,14 @@ export function Menu({ items, edition, notify, onChanged }: { items: Item[]; edi
                     <td className="px-4 py-3 font-semibold">
                       <span className={`mr-2 inline-block size-2.5 rounded-full ${it.veg === false ? 'bg-danger' : 'bg-success'}`} aria-label={it.veg === false ? 'Non-veg' : 'Veg'} />
                       {it.name}
+                      {it.off && <span className="ml-2 rounded-full bg-danger/10 px-2 py-0.5 text-[11px] font-bold text-danger">Sold out</span>}
                     </td>
                     <td className="px-3 text-muted-foreground">{it.cat}</td>
                     <td className="px-3 text-right font-semibold">{inr(it.price, it.price % 100 ? 2 : 0)}</td>
                     <td className="px-3 text-right text-muted-foreground">{it.gst}%</td>
                     <td className="px-3 text-right font-bold">{inr(withGst(it.price, it.gst), 2)}{it.gst_incl && <span className="ml-1 text-[10px] font-semibold text-muted-foreground">incl.</span>}</td>
                     <td className="px-3 text-right">
+                      <Button variant="ghost" size="icon" aria-label={it.off ? `Mark ${it.name} available` : `Mark ${it.name} sold out`} title={it.off ? 'Mark available' : 'Mark sold out'} onClick={() => v3.setItemOff(it.id, !it.off).then(() => { notify(it.off ? `${it.name} is available again` : `${it.name} marked sold out (hidden from QR menus)`); onChanged() }).catch((err) => notify(String(err)))}>{it.off ? <CircleCheck className="size-4 text-success" /> : <Ban className="size-4" />}</Button>
                       <Button variant="ghost" size="icon" aria-label={`Edit ${it.name}`} onClick={() => setF({ id: it.id, name: it.name, cat: it.cat, price: String((it.gst_incl ? withGst(it.price, it.gst) : it.price) / 100), gst: String(it.gst) as (typeof GST)[number], veg: it.veg !== false, incl: !!it.gst_incl })}><Pencil className="size-4" /></Button>
                       <Button variant="ghost" size="icon" aria-label={`Remove ${it.name}`} onClick={() => remove(it)}><Trash2 className="size-4" /></Button>
                     </td>

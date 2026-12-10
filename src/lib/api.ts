@@ -294,6 +294,7 @@ export const v3 = {
   setAttPin: (employeeId: number, pin: string): Promise<void> => call('set_att_pin', { employeeId, pin }),
   attPunches: (day: string): Promise<PunchRow[]> => call('att_punches', { day }),
   crmAudience: (kind: string): Promise<Customer[]> => call('crm_audience', { kind }),
+  setItemOff: (id: number, off: boolean): Promise<Item> => call('set_item_off', { id, off }),
   mobileInfo: (): Promise<MobileInfo> => call('mobile_info'),
   mobileSignOut: (id: number): Promise<void> => call('mobile_sign_out', { id }),
   qrLinks: (): Promise<Record<number, string>> => call('qr_links'),

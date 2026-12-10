@@ -37,6 +37,10 @@ pub fn routes() -> Router<Db> {
         .route("/m/api/bills", get(bills))
         .route("/m/api/bill/:no", get(bill))
         .route("/m/api/attendance", post(attendance))
+        .route("/m/api/order/:table/preview", post(preview))
+        .route("/m/api/order/:table/bill", post(settle))
+        .route("/m/api/item/:id", post(edit_item))
+        .route("/m/api/remote", post(remote_link))
 }
 
 async fn page() -> Response {
@@ -65,17 +69,34 @@ fn hash(token: &str) -> String {
     hex::encode(Sha256::digest(format!("mobile|{token}").as_bytes()))
 }
 
-/// The signed-in phone user: (user id, name, role, phone).
+/// The signed-in phone user and what their role may do (Settings → Users → permissions).
 struct Who {
     name: String,
     role: String,
     phone: String,
+    perms: Vec<String>,
 }
 
 impl Who {
-    fn boss(&self) -> bool {
-        self.role == "owner" || self.role == "manager"
+    fn has(&self, perm: &str) -> bool {
+        self.perms.iter().any(|p| p == perm)
     }
+}
+
+fn need(w: &Who, perm: &str) -> Result<(), Response> {
+    if w.has(perm) {
+        return Ok(());
+    }
+    let what = auth::PERMS.iter().find(|p| p.0 == perm).map(|p| p.1).unwrap_or(perm);
+    Err(err(StatusCode::FORBIDDEN, format!("Not allowed for your role: {what}. Ask the owner.")))
+}
+
+macro_rules! need {
+    ($w:expr, $p:expr) => {
+        if let Err(r) = need(&$w, $p) {
+            return r;
+        }
+    };
 }
 
 fn who(c: &Connection, h: &HeaderMap) -> Result<Who, Response> {
@@ -93,7 +114,8 @@ fn who(c: &Connection, h: &HeaderMap) -> Result<Who, Response> {
         .map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     let Some((sid, name, role, phone)) = row else { return Err(err(StatusCode::UNAUTHORIZED, "Signed out. Please sign in again.")) };
     let _ = c.execute("UPDATE mobile_sessions SET last_seen=?1 WHERE id=?2", params![db::now_iso(), sid]);
-    Ok(Who { name, role, phone })
+    let perms = auth::perms_of(c, &role).unwrap_or_default();
+    Ok(Who { name, role, phone, perms })
 }
 
 macro_rules! conn {
@@ -142,7 +164,7 @@ async fn login(State(db): State<Db>, Json(b): Json<LoginIn>) -> Response {
         return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
     }
     let _ = auth::as_user(&u.name, &u.role, || db::audit(&c, "app_login", &format!("{} on {}", u.name, if device.is_empty() { "phone" } else { &device })));
-    ok(serde_json::json!({ "token": token, "name": u.name, "role": u.role, "shop": shop(&c) }))
+    ok(serde_json::json!({ "token": token, "name": u.name, "role": u.role, "shop": shop(&c), "perms": auth::perms_of(&c, &u.role).unwrap_or_default() }))
 }
 
 async fn logout(State(db): State<Db>, h: HeaderMap) -> Response {
@@ -157,7 +179,7 @@ async fn home(State(db): State<Db>, h: HeaderMap) -> Response {
     let c = conn!(db);
     let w = signed_in!(c, h);
     let today = db::today();
-    let book = if w.boss() { reports::day_book(&c, &today, &today).ok() } else { None };
+    let book = if w.has("reports") { reports::day_book(&c, &today, &today).ok() } else { None };
     let open: (i64, i64) = c
         .query_row(
             "SELECT COUNT(*), COALESCE(SUM((SELECT SUM(l.qty*l.price) FROM hrc_order_lines l WHERE l.order_id=o.id AND l.void=0)),0) FROM hrc_orders o WHERE o.status='open'",
@@ -180,7 +202,7 @@ async fn home(State(db): State<Db>, h: HeaderMap) -> Response {
         .map(|n| n > 0)
         .unwrap_or(false);
     ok(serde_json::json!({
-        "name": w.name, "role": w.role, "shop": shop(&c), "today": today,
+        "name": w.name, "role": w.role, "shop": shop(&c), "today": today, "perms": w.perms,
         "day_book": book, "open_orders": open.0, "open_amount": open.1,
         "calls": guestx::list_calls(&c).unwrap_or_default(),
         "attendance": att, "is_staff": staff,
@@ -203,8 +225,8 @@ async fn menu(State(db): State<Db>, h: HeaderMap) -> Response {
         .unwrap_or_default()
         .into_iter()
         .filter(|i| i.kind == "menu")
-        .map(|i| serde_json::json!({ "id": i.id, "code": i.code, "name": i.name, "cat": i.cat, "veg": i.veg,
-            "price": if i.gst_incl { i.price * (100 + i.gst) / 100 } else { i.price } }))
+        .map(|i| serde_json::json!({ "id": i.id, "code": i.code, "name": i.name, "cat": i.cat, "veg": i.veg, "off": i.off,
+            "price": db::with_gst(i.price, i.gst), "base": i.price, "gst": i.gst, "gst_incl": i.gst_incl }))
         .collect();
     ok(serde_json::json!({ "items": items }))
 }
@@ -309,7 +331,7 @@ async fn line_qty(State(db): State<Db>, h: HeaderMap, Path(id): Path<i64>, Json(
     let sent: Option<bool> = c.query_row("SELECT kot_id IS NOT NULL FROM hrc_order_lines WHERE id=?1 AND void=0", params![id], |r| r.get(0)).optional().ok().flatten();
     match sent {
         None => return err(StatusCode::NOT_FOUND, "Line not found"),
-        Some(true) if !w.boss() => return err(StatusCode::FORBIDDEN, "This item is already in the kitchen. Ask the manager to cancel it."),
+        Some(true) if !w.has("kot_cancel") => return err(StatusCode::FORBIDDEN, "This item is already in the kitchen. Ask the manager to cancel it."),
         _ => {}
     }
     match auth::as_user(&w.name, &w.role, || horeca::set_line_qty(&mut c, id, b.qty.clamp(0, 99))) {
@@ -341,9 +363,7 @@ struct BillsQ {
 async fn bills(State(db): State<Db>, h: HeaderMap, Query(q): Query<BillsQ>) -> Response {
     let c = conn!(db);
     let w = signed_in!(c, h);
-    if !w.boss() {
-        return err(StatusCode::FORBIDDEN, "Only the owner or a manager can see bills");
-    }
+    need!(w, "reports");
     let rows = match reports::bill_register(&c, &q.from, &q.to, &q.search, &q.mode, "", 300, 0) {
         Ok(r) => r,
         Err(m) => return err(StatusCode::BAD_REQUEST, m),
@@ -356,9 +376,7 @@ async fn bills(State(db): State<Db>, h: HeaderMap, Query(q): Query<BillsQ>) -> R
 async fn bill(State(db): State<Db>, h: HeaderMap, Path(no): Path<String>) -> Response {
     let c = conn!(db);
     let w = signed_in!(c, h);
-    if !w.boss() {
-        return err(StatusCode::FORBIDDEN, "Only the owner or a manager can see bills");
-    }
+    need!(w, "reports");
     match print::bill_detail(&c, &no) {
         Ok(b) => {
             // the phone needs the bill only, never the shop's settings
@@ -392,6 +410,213 @@ async fn attendance(State(db): State<Db>, h: HeaderMap, Json(b): Json<AttIn>) ->
     }
 }
 
+#[derive(Deserialize)]
+struct PreviewIn {
+    #[serde(default)]
+    discount: i64,
+}
+
+fn order_totals(c: &Connection, table: i64, discount: i64) -> Result<(i64, db::Totals), Response> {
+    let Some(id) = open_order(c, table) else { return Err(err(StatusCode::BAD_REQUEST, "This table has no order")) };
+    let o = horeca::get_order(c, id).map_err(|m| err(StatusCode::INTERNAL_SERVER_ERROR, m))?;
+    let lines: Vec<(i64, i64, i64)> = o.lines.iter().map(|l| (l.price, l.qty, l.gst)).collect();
+    Ok((id, db::compute_totals(&lines, discount)))
+}
+
+/// Bill amount for the settle screen (with the discount typed so far).
+async fn preview(State(db): State<Db>, h: HeaderMap, Path(table): Path<i64>, Json(b): Json<PreviewIn>) -> Response {
+    let c = conn!(db);
+    let w = signed_in!(c, h);
+    need!(w, "billing");
+    match order_totals(&c, table, b.discount.max(0)) {
+        Ok((_, t)) => ok(t),
+        Err(r) => r,
+    }
+}
+
+#[derive(Deserialize)]
+struct SettleIn {
+    mode: String,
+    #[serde(default)]
+    discount: i64,
+    #[serde(default)]
+    customer: String,
+    #[serde(default)]
+    phone: String,
+    #[serde(default)]
+    split: Vec<db::Pay>,
+    #[serde(default)]
+    whatsapp: bool,
+    #[serde(default = "yes")]
+    print: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// Settles a table's bill from the phone (Cash / UPI / Card / Due or split), prints it at the counter.
+async fn settle(State(db): State<Db>, h: HeaderMap, Path(table): Path<i64>, Json(b): Json<SettleIn>) -> Response {
+    const MODES: [&str; 4] = ["Cash", "UPI", "Card", "Credit"];
+    let (bill, job) = {
+        let mut c = conn!(db);
+        let w = signed_in!(c, h);
+        need!(w, "billing");
+        if b.discount > 0 {
+            need!(w, "discount");
+        }
+        let split: Vec<db::Pay> = b.split.into_iter().filter(|p| p.amount > 0).collect();
+        if !MODES.contains(&b.mode.as_str()) || split.iter().any(|p| !MODES.contains(&p.mode.as_str())) {
+            return err(StatusCode::BAD_REQUEST, "Choose how the guest paid");
+        }
+        let customer: String = b.customer.trim().chars().take(60).collect();
+        let phone: String = b.phone.chars().filter(|c| c.is_ascii_digit()).collect();
+        let phone = if phone.len() > 10 { phone[phone.len() - 10..].to_string() } else { phone };
+        if !phone.is_empty() && phone.len() != 10 {
+            return err(StatusCode::BAD_REQUEST, "Enter a 10-digit mobile number");
+        }
+        let due = b.mode == "Credit" || split.iter().any(|p| p.mode == "Credit");
+        if due {
+            need!(w, "due");
+            if customer.is_empty() || phone.is_empty() {
+                return err(StatusCode::BAD_REQUEST, "For Due, enter the customer's name and mobile number");
+            }
+        }
+        let (order_id, t) = match order_totals(&c, table, b.discount.max(0)) {
+            Ok(x) => x,
+            Err(r) => return r,
+        };
+        if !split.is_empty() && split.iter().map(|p| p.amount).sum::<i64>() != t.total {
+            return err(StatusCode::BAD_REQUEST, format!("The split must add up to the bill total of ₹{}", t.total / 100));
+        }
+        let res = auth::as_user(&w.name, &w.role, || {
+            horeca::bill_order(&mut c, horeca::BillOrderInput { order_id, mode: b.mode.clone(), discount: b.discount.max(0), customer, phone, split, whatsapp: Some(b.whatsapp) })
+        });
+        match res {
+            Ok(bill) => {
+                let job = if b.print { print::bill_job(&c, &bill.no).ok() } else { None };
+                (bill, job)
+            }
+            Err(m) => return err(StatusCode::BAD_REQUEST, m),
+        }
+    };
+    let mut printed = false;
+    let mut print_error = String::new();
+    if let Some(job) = job {
+        let d = Arc::clone(&db);
+        let no = bill.no.clone();
+        match tokio::task::spawn_blocking(move || crate::printed_on(&d, "bill", &format!("{no} (app)"), job)).await {
+            Ok(Ok(())) => printed = true,
+            Ok(Err(m)) => print_error = m,
+            Err(_) => print_error = "Printing stopped unexpectedly".into(),
+        }
+    }
+    ok(serde_json::json!({ "no": bill.no, "total": bill.total, "mode": bill.mode, "printed": printed, "print_error": print_error }))
+}
+
+#[derive(Deserialize)]
+struct ItemIn {
+    /// new price in paise, as the item is priced (with GST if the item's price includes GST)
+    price: Option<i64>,
+    off: Option<bool>,
+}
+
+/// Owner / manager (Menu permission): change an item's rate or mark it sold out. Audited.
+async fn edit_item(State(db): State<Db>, h: HeaderMap, Path(id): Path<i64>, Json(b): Json<ItemIn>) -> Response {
+    let c = conn!(db);
+    let w = signed_in!(c, h);
+    need!(w, "menu");
+    let it = match db::get_item(&c, id) {
+        Ok(i) if i.kind == "menu" => i,
+        _ => return err(StatusCode::NOT_FOUND, "Item not found"),
+    };
+    let res = auth::as_user(&w.name, &w.role, || -> Result<db::Item, String> {
+        let mut out = it.clone();
+        if let Some(p) = b.price {
+            if !(100..=10_000_000).contains(&p) {
+                return Err("Enter a price between ₹1 and ₹1,00,000".into());
+            }
+            let old = if it.gst_incl { db::with_gst(it.price, it.gst) } else { it.price };
+            if p != old {
+                out = db::save_item(&c, db::ItemInput { id: Some(it.id), name: it.name.clone(), cat: it.cat.clone(), price: p, gst: it.gst, veg: it.veg, kind: it.kind.clone(), code: None, gst_incl: it.gst_incl })?;
+                db::audit(&c, "price_change", &format!("{}: ₹{:.2} → ₹{:.2}{} (phone app)", it.name, old as f64 / 100.0, p as f64 / 100.0, if it.gst_incl { " incl. GST" } else { "" }))?;
+            }
+        }
+        if let Some(off) = b.off {
+            if off != it.off {
+                out = db::set_item_off(&c, it.id, off)?;
+            }
+        }
+        Ok(out)
+    });
+    match res {
+        Ok(i) => ok(serde_json::json!({ "id": i.id, "off": i.off, "price": db::with_gst(i.price, i.gst), "base": i.price, "gst_incl": i.gst_incl })),
+        Err(m) => err(StatusCode::BAD_REQUEST, m),
+    }
+}
+
+/// Owner / manager: a private link to see the shop's numbers from anywhere (mobile data), through the cloud.
+/// The link carries a key; the PC sends the cloud only a hash of it with each snapshot, so signing this phone
+/// out (Settings → Phone app) closes the link at the next update.
+async fn remote_link(State(db): State<Db>, h: HeaderMap) -> Response {
+    let c = conn!(db);
+    let w = signed_in!(c, h);
+    need!(w, "reports");
+    let cfg = crate::cloud::config(&c);
+    if !cfg.on || cfg.hotel.is_empty() || cfg.key.is_empty() {
+        return err(StatusCode::BAD_REQUEST, "Connect Cloud sync on the shop PC first (Settings → Cloud sync)");
+    }
+    let mut raw = [0u8; 32];
+    {
+        use argon2::password_hash::rand_core::{OsRng, RngCore};
+        if OsRng.try_fill_bytes(&mut raw).is_err() {
+            return err(StatusCode::INTERNAL_SERVER_ERROR, "Please retry");
+        }
+    }
+    let key = hex::encode(raw);
+    let token = h.get("x-setu-token").and_then(|v| v.to_str().ok()).unwrap_or("");
+    let remote = hex::encode(Sha256::digest(format!("remote|{key}").as_bytes()));
+    if let Err(e) = c.execute("UPDATE mobile_sessions SET remote_hash=?1 WHERE token_hash=?2", params![remote, hash(token)]) {
+        return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
+    }
+    let _ = auth::as_user(&w.name, &w.role, || db::audit(&c, "remote_link", &format!("{} opened the shop from anywhere link", w.name)));
+    ok(serde_json::json!({ "url": format!("{}/r/{}#{key}", cfg.url, cfg.hotel) }))
+}
+
+/// Hashes of the open "from anywhere" links (sent to the cloud with the snapshot).
+pub fn remote_keys(c: &Connection) -> Vec<String> {
+    let Ok(mut st) = c.prepare(
+        "SELECT s.remote_hash FROM mobile_sessions s JOIN users u ON u.id=s.user_id WHERE s.remote_hash != '' AND u.active=1 AND u.role IN ('owner','manager') ORDER BY s.last_seen DESC LIMIT 20",
+    ) else {
+        return vec![];
+    };
+    st.query_map([], |r| r.get(0)).map(|rows| rows.filter_map(Result::ok).collect()).unwrap_or_default()
+}
+
+/// What the owner sees from anywhere: today's Day Book, running tables, today's bills, yesterday and this month.
+pub fn owner_snapshot(c: &Connection) -> db::Res<serde_json::Value> {
+    let today = db::today();
+    let yday = (chrono::Local::now().date_naive() - chrono::Duration::days(1)).format("%Y-%m-%d").to_string();
+    let month = format!("{}01", &today[..8]);
+    let open: Vec<serde_json::Value> = horeca::list_tables(c)?
+        .into_iter()
+        .filter(|t| t.order_id.is_some())
+        .map(|t| serde_json::json!({ "name": t.name, "area": t.area, "amount": t.amount, "since": t.opened_at, "guests": t.guests }))
+        .collect();
+    let calls = guestx::list_calls(c).unwrap_or_default().len();
+    Ok(serde_json::json!({
+        "shop": shop(c),
+        "today": today,
+        "day_book": reports::day_book(c, &today, &today)?,
+        "summary": reports::register_summary(c, &today, &today, "", "", "")?,
+        "yesterday": reports::register_summary(c, &yday, &yday, "", "", "")?,
+        "month": reports::register_summary(c, &month, &today, "", "", "")?,
+        "open": open,
+        "calls": calls,
+        "bills": reports::bill_register(c, &today, &today, "", "", "", 80, 0)?,
+    }))
+}
+
 /// Phones signed in to the app, for Settings → Phone app.
 pub fn devices(c: &Connection) -> db::Res<Vec<(i64, String, String, String, String)>> {
     let mut st = c
@@ -404,4 +629,20 @@ pub fn devices(c: &Connection) -> db::Res<Vec<(i64, String, String, String, Stri
 pub fn sign_out(c: &Connection, id: i64) -> db::Res<()> {
     c.execute("DELETE FROM mobile_sessions WHERE id=?1", params![id]).map_err(db::e)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::db;
+
+    /// Guests and the phone see what the bill charges: the price before GST plus GST, also for prices typed with GST.
+    #[test]
+    fn guest_price_matches_bill() {
+        for (typed, gst) in [(10500, 5), (15000, 18), (9900, 12), (100, 5)] {
+            let stored = db::ex_gst(typed, gst);
+            let t = db::compute_totals(&[(stored, 1, gst)], 0);
+            assert_eq!(db::with_gst(stored, gst), typed, "typed {typed} at {gst}%");
+            assert!((t.subtotal + t.gst - typed).abs() <= 1);
+        }
+    }
 }
