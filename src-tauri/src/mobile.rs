@@ -60,9 +60,17 @@ fn shop(c: &Connection) -> String {
 }
 
 /// The app looks for this PC on the Wi-Fi with this call (open to any page, says nothing private).
+/// With the cloud connected it also names the shop's cloud address, so the app can reach this PC over the internet later.
 async fn ping(State(db): State<Db>) -> Response {
-    let name = db.lock().map(|c| shop(&c)).unwrap_or_default();
-    ([(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*"), (header::CACHE_CONTROL, "no-store")], Json(serde_json::json!({ "app": "horeca-one", "shop": name, "version": env!("CARGO_PKG_VERSION") }))).into_response()
+    let (name, cloud) = db
+        .lock()
+        .map(|c| {
+            let cfg = crate::cloud::config(&c);
+            let cloud = if crate::relay::phone_on(&c) { serde_json::json!({ "url": cfg.url, "hotel": cfg.hotel }) } else { serde_json::Value::Null };
+            (shop(&c), cloud)
+        })
+        .unwrap_or_default();
+    ([(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*"), (header::CACHE_CONTROL, "no-store")], Json(serde_json::json!({ "app": "horeca-one", "shop": name, "version": env!("CARGO_PKG_VERSION"), "cloud": cloud }))).into_response()
 }
 
 fn hash(token: &str) -> String {
@@ -205,7 +213,7 @@ async fn home(State(db): State<Db>, h: HeaderMap) -> Response {
         "name": w.name, "role": w.role, "shop": shop(&c), "today": today, "perms": w.perms,
         "day_book": book, "open_orders": open.0, "open_amount": open.1,
         "calls": guestx::list_calls(&c).unwrap_or_default(),
-        "attendance": att, "is_staff": staff,
+        "attendance": att, "is_staff": staff, "via_cloud": h.get("x-setu-via").and_then(|v| v.to_str().ok()) == Some("cloud"),
     }))
 }
 
@@ -398,6 +406,10 @@ struct AttIn {
 
 /// IN / OUT for the signed-in staff member (their attendance PIN, no QR needed: the phone is on the shop Wi-Fi).
 async fn attendance(State(db): State<Db>, h: HeaderMap, Json(b): Json<AttIn>) -> Response {
+    // attendance only from inside the shop
+    if h.get("x-setu-via").and_then(|v| v.to_str().ok()) == Some("cloud") {
+        return err(StatusCode::FORBIDDEN, "Mark attendance on the shop Wi-Fi");
+    }
     let mut c = conn!(db);
     let w = signed_in!(c, h);
     let code = match guestx::day_code(&c, &db::today()) {

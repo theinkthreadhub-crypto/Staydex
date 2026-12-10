@@ -399,9 +399,14 @@ fn bill_register(db: State<Db>, from: String, to: String, search: String, mode: 
 fn mobile_info(db: State<Db>) -> Res<serde_json::Value> {
     let c = lock(&db)?;
     let ip = lan::lan_ip();
+    let cfg = cloud::config(&c);
+    let cloud_on = cfg.on && !cfg.hotel.is_empty() && !cfg.key.is_empty();
     Ok(serde_json::json!({
         "address": ip.map(|i| format!("{i}:{}", lan::PORT)),
         "running": LAN_STARTED.load(Ordering::SeqCst),
+        "cloud_on": cloud_on,
+        "internet": relay::phone_on(&c),
+        "shop_code": cfg.hotel,
         "devices": mobile::devices(&c)?,
     }))
 }
@@ -1563,6 +1568,7 @@ pub fn run() {
 
             // Backups and the automatic Day Book run on their own thread and connection, so billing never waits
             relay::start(db_path.clone());
+            relay::start_phone(db_path.clone());
             start_scheduler(db_path, dir.join("backups"));
             // a second copy was started: bring this window to the front
             let handle = app.handle().clone();

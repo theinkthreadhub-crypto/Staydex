@@ -81,17 +81,26 @@ const rs = (p) => '₹' + (p / 100).toLocaleString('en-IN', { maximumFractionDig
 const day = (d = 0) => { const t = new Date(); t.setDate(t.getDate() + d); return t.toLocaleDateString('en-CA') }
 const time = (iso) => new Date(iso).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })
 const store = { get: (k) => { try { return localStorage.getItem(k) || '' } catch { return '' } }, set: (k, v) => { try { v ? localStorage.setItem(k, v) : localStorage.removeItem(k) } catch {} } }
+// Over the internet the cloud serves this page (window.HO_CLOUD) and hands every call to the shop PC.
+// In the app the sign-in is kept by the app itself, so it works both on the Wi-Fi and over the internet.
+const CLOUD = window.HO_CLOUD || null
+const app = window.SA && typeof SA.getToken === 'function' ? SA : null
+if (app && !store.get('ho_token') && app.getToken()) { store.set('ho_token', app.getToken()); store.set('ho_me', app.getMe() || '') }
 let token = store.get('ho_token'), me = JSON.parse(store.get('ho_me') || 'null'), tab = 'home', timer = 0
 const can = (p) => !!me && (me.role === 'owner' || (me.perms || []).includes(p))
 
 async function api(path, body) {
-  const r = await fetch('/m/api/' + path, { method: body === undefined ? 'GET' : 'POST', headers: { 'Content-Type': 'application/json', 'X-Setu-Token': token }, body: body === undefined ? undefined : JSON.stringify(body) })
+  const h = { 'Content-Type': 'application/json', 'X-Setu-Token': token }
+  if (CLOUD) h['X-Setu-Hotel'] = CLOUD.hotel
+  const r = await fetch((CLOUD ? '/api/relay/m/' : '/m/api/') + path, { method: body === undefined ? 'GET' : 'POST', headers: h, body: body === undefined ? undefined : JSON.stringify(body) })
   let d = {}
   try { d = await r.json() } catch {}
   if (r.status === 401 && path !== 'login') { signOut(true); throw new Error(d.error || 'Please sign in') }
   if (!r.ok) throw new Error(d.error || 'Could not connect to the shop PC')
   return d
 }
+// on the Wi-Fi the PC names its cloud address; the app keeps it to reach the shop over the internet later
+function keepCloud(p) { if (app && !CLOUD && p && p.cloud && p.cloud.url) app.saveCloud(p.cloud.url, p.cloud.hotel) }
 function toast(t) { const x = $('toast'); x.textContent = t; x.style.display = 'block'; clearTimeout(toast.t); toast.t = setTimeout(() => (x.style.display = 'none'), 2800) }
 function sheet(html) { $('panel').innerHTML = html; $('sheet').style.display = html ? 'flex' : 'none' }
 $('sheet').addEventListener('click', (e) => { if (e.target.id === 'sheet') sheet('') })
@@ -110,7 +119,7 @@ let pin = ''
 async function showLogin(msg = '') {
   clearInterval(timer)
   let shop = ''
-  try { shop = (await (await fetch('/m/api/ping')).json()).shop } catch {}
+  try { const p = await api('ping'); shop = p.shop; keepCloud(p) } catch {}
   pin = ''
   $('app').innerHTML = `<div class="login">
     <div class="logo">${esc((shop || 'H').trim()[0] || 'H').toUpperCase()}</div>
@@ -139,13 +148,15 @@ async function showLogin(msg = '') {
       const d = await api('login', { phone, pin, device: (navigator.userAgent.match(/\(Linux; Android [^;]*; ([^)]+)\)/) || [])[1] || 'Phone' })
       token = d.token; me = { name: d.name, role: d.role, shop: d.shop, perms: d.perms || [] }
       store.set('ho_token', token); store.set('ho_me', JSON.stringify(me)); store.set('ho_phone', phone)
+      if (app) app.setToken(token, JSON.stringify(me))
       tab = 'home'; render()
-    } catch (e) { $('err').textContent = e.message; pin = ''; show() } finally { $('go').disabled = false; $('go').textContent = 'Sign in' }
+    } catch (e) { $('err').textContent = e.message; pin = ''; show() } finally { if ($('go')) { $('go').disabled = false; $('go').textContent = 'Sign in' } }
   }
 }
 async function signOut(silent) {
   if (!silent) { try { await api('logout', {}) } catch {} }
   token = ''; me = null; store.set('ho_token', ''); store.set('ho_me', '')
+  if (app) app.setToken('', '')
   showLogin(silent ? 'Please sign in again' : '')
 }
 
@@ -155,7 +166,7 @@ function render() {
   if (!token || !me) return showLogin()
   clearInterval(timer)
   const tabs = [['home', 'Home'], ['tables', 'Tables'], ...(can('reports') ? [['bills', 'Bills']] : []), ...(can('menu') ? [['menu', 'Menu']] : []), ['me', 'Me']]
-  $('app').innerHTML = `<header><div class="sub" id="hsub">${esc(me.shop)}</div><h1 id="htitle"></h1></header><main id="main"></main>
+  $('app').innerHTML = `<header><div class="sub" id="hsub">${esc(me.shop)}${CLOUD ? ' · <span style="color:var(--blue)">over internet</span>' : ''}</div><h1 id="htitle"></h1></header><main id="main"></main>
     <nav>${tabs.map(([k, l]) => `<button type="button" class="${tab === k ? 'on' : ''}" data-tab="${k}">${svg(k)}${l}</button>`).join('')}</nav>`
   $('app').querySelectorAll('[data-tab]').forEach((b) => (b.onclick = () => { tab = b.dataset.tab; sheet(''); render() }))
   ;({ home: homeView, tables: tablesView, bills: billsView, menu: menuView, me: meView })[tab]()
@@ -183,7 +194,7 @@ async function homeView() {
     h += `<div class="card"><h3>Running now</h3><div class="row"><span>${d.open_orders} ${d.open_orders === 1 ? 'table' : 'tables'} open</span><b>${rs(d.open_amount)}</b></div>
       <button class="btn sec" style="margin-top:8px" type="button" onclick="tab='tables';render()">Open tables</button></div>`
     if (d.calls.length) h += callsCard(d.calls)
-    if (d.is_staff) {
+    if (d.is_staff && !d.via_cloud) {
       const inside = (d.attendance || '').startsWith('in')
       h += `<div class="card"><h3>My attendance</h3><div class="row"><span>${d.attendance ? (inside ? 'IN since ' : 'OUT at ') + esc(d.attendance.split(' ')[1]) : 'Not marked today'}</span>${d.attendance ? `<span class="badge ${inside ? 'g' : 'a'}">${inside ? 'IN' : 'OUT'}</span>` : ''}</div>
         <button class="btn ${inside ? 'red' : 'green'}" style="margin-top:8px" type="button" onclick="punch('${inside ? 'out' : 'in'}')">Mark ${inside ? 'OUT' : 'IN'}</button></div>`
@@ -450,6 +461,7 @@ function meView() {
   }
 }
 
+if (!CLOUD && token) api('ping').then(keepCloud).catch(() => {})
 render()
 </script>
 </body>

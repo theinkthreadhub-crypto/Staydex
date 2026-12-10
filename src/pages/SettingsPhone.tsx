@@ -1,12 +1,12 @@
 import QRCode from 'qrcode'
-import { LogOut, RefreshCw, Smartphone, Wifi } from 'lucide-react'
+import { Globe, LogOut, RefreshCw, Smartphone, Wifi } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import { Badge, Button, Card } from '../components/ui'
-import { v3, type MobileInfo } from '../lib/api'
+import { v2, v3, type MobileInfo } from '../lib/api'
 import { cn } from '../lib/utils'
 
 /** Download link of the phone app (one app for the owner and the staff). */
-export const APP_URL = 'https://github.com/theinkthreadhub-crypto/Staydex/releases/download/horeca-app-v1.0.0/HoReCa-One-App-1.0.0.apk'
+export const APP_URL = 'https://github.com/theinkthreadhub-crypto/Staydex/releases/download/horeca-app-v1.1.0/HoReCa-One-App-1.1.0.apk'
 const ROLE: Record<string, string> = { owner: 'Owner', manager: 'Manager', cashier: 'Cashier', waiter: 'Waiter' }
 const when = (iso: string) => new Date(iso).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: 'numeric', minute: '2-digit' })
 
@@ -30,7 +30,7 @@ export function PhoneApp({ role, notify }: { role: string; notify: (m: string) =
         {qr && <img src={qr} alt="QR code to download the HoReCa One phone app" className="size-[150px] rounded-2xl bg-white p-2" />}
         <div className="min-w-[260px] flex-1">
           <h2 className="text-lg font-extrabold">HoReCa One phone app</h2>
-          <p className="mt-1 text-sm text-muted-foreground">One app for the owner and the staff (Android). Scan this QR with the phone camera to download it, install it, and open it on the shop Wi-Fi. It finds this PC by itself.</p>
+          <p className="mt-1 text-sm text-muted-foreground">One app for the owner and the staff (Android). Scan this QR with the phone camera to download it and install it. Open it once on the shop Wi-Fi: it finds this PC by itself, and later works outside the shop too (Cloud sync).</p>
           <ul className="mt-3 flex flex-col gap-1 text-sm">
             <li><b>Owner and manager:</b> today's sale, bills (cancelled and deleted shown apart), settle bills, change menu prices, mark items sold out, and see the shop from anywhere (needs Cloud sync).</li>
             <li><b>Cashier:</b> tables, orders, KOT, settle bills. <b>Waiter:</b> tables, orders, KOT (prints here), print the bill, guest calls. Everyone: own attendance IN/OUT.</li>
@@ -48,6 +48,24 @@ export function PhoneApp({ role, notify }: { role: string; notify: (m: string) =
           <p className="text-sm text-muted-foreground">{info?.running ? 'If the app does not find this PC, type this address in the app.' : 'The phone app works with the restaurant and hotel editions.'}</p>
         </div>
         <Button variant="ghost" disabled={busy} onClick={load}><RefreshCw className={cn('size-4', busy && 'animate-spin')} aria-hidden /> Refresh</Button>
+      </Card>
+
+      <Card className="flex flex-wrap items-center gap-4 p-6">
+        <span className={cn('flex size-11 items-center justify-center rounded-xl text-white', info?.internet ? 'bg-success' : 'bg-muted-foreground')}><Globe className="size-6" aria-hidden /></span>
+        <div className="min-w-[240px] flex-1">
+          <p className="text-sm font-semibold text-muted-foreground">Phone app over the internet (mobile data)</p>
+          {info?.cloud_on ? (
+            <>
+              <p className="text-2xl font-extrabold tracking-tight">Shop code <span className="num">{info.shop_code}</span></p>
+              <p className="text-sm text-muted-foreground">{info.internet ? 'On. Outside the shop the app works through the cloud while this PC is on and online. Attendance only on the Wi-Fi.' : 'Off. The app works only on the shop Wi-Fi.'}</p>
+            </>
+          ) : (
+            <p className="text-sm text-muted-foreground">Connect Settings → Cloud sync to use the app outside the shop.</p>
+          )}
+        </div>
+        {info?.cloud_on && can && (
+          <Button variant="secondary" onClick={() => v2.saveSettingsAny({ phone_cloud: info.internet ? '0' : '1' }).then(() => { notify(info.internet ? 'Phone app: shop Wi-Fi only' : 'Phone app works over the internet'); load() }).catch((err) => notify(String(err)))}>{info.internet ? 'Turn off' : 'Turn on'}</Button>
+        )}
       </Card>
 
       <Card className="p-6">

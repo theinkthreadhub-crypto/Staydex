@@ -26,12 +26,19 @@ input{width:100%;height:50px;border:0;border-radius:14px;background:#F2F2F7;padd
 <div class="wrap">
   <img src="logo.png" alt="">
   <h1>HoReCa One</h1>
-  <p>One app for the owner and the staff. Connect this phone to the shop Wi-Fi, then find the shop PC.</p>
+  <p id="lead">One app for the owner and the staff. In the shop it uses the Wi-Fi; outside it works over the internet.</p>
   <div class="card">
     <b>Shop PC</b>
     <p id="state" style="margin-top:4px">Looking for HoReCa One on this Wi-Fi…</p>
     <div id="found"></div>
     <button class="btn sec" id="again" type="button">Search again</button>
+  </div>
+  <div class="card">
+    <b>Over the internet</b>
+    <p style="margin-top:4px">Shop code from the PC: Settings → Phone app (needs Cloud sync on the PC)</p>
+    <input id="code" placeholder="Shop code, e.g. SHUBH057" autocomplete="off" autocapitalize="characters" maxlength="12">
+    <div class="err" id="cerr"></div>
+    <button class="btn" id="cgo" type="button">Open over internet</button>
   </div>
   <div class="card">
     <b>Or type the PC address</b>
@@ -45,7 +52,8 @@ input{width:100%;height:50px;border:0;border-radius:14px;background:#F2F2F7;padd
 <script>
 const $ = (id) => document.getElementById(id)
 const esc = (s) => String(s || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
-const bridge = window.SA || { wifiIp: () => '', saved: () => '', open: (a) => (location.href = 'http://' + a + '/m') }
+const CLOUD_URL = 'https://setu-cloud.theinkthreadhub.workers.dev'
+const bridge = window.SA || { wifiIp: () => '', saved: () => '', open: (a) => (location.href = 'http://' + a + '/m'), cloud: () => '', saveCloud: () => {}, openCloud: () => {}, openLan: () => {} }
 async function ping(addr, ms) {
   const c = new AbortController(); const t = setTimeout(() => c.abort(), ms)
   try { const r = await fetch(`http://${addr}/m/api/ping`, { signal: c.signal, cache: 'no-store' }); const d = await r.json(); return d.app === 'horeca-one' ? d : null }
@@ -76,6 +84,23 @@ async function scan() {
   if (hits.length === 1 && !saved) bridge.open(hits[0].addr)
 }
 $('again').onclick = scan
+$('cgo').onclick = () => {
+  const c = $('code').value.trim().toUpperCase().replace(/[^A-Z0-9]/g, '')
+  if (c.length < 4) return ($('cerr').textContent = 'Enter the shop code shown on the PC')
+  bridge.saveCloud(CLOUD_URL, c); bridge.openCloud()
+}
+// Each start: the shop PC on the Wi-Fi if it answers, otherwise over the internet (if this phone knows the shop)
+async function route() {
+  const known = bridge.cloud()
+  if (known) $('code').value = known.split('/m/')[1] || ''
+  const saved = (bridge.saved() || '').replace(/^http:\/\//, '').replace(/\/.*$/, '')
+  if (saved && /^\d+\.\d+\.\d+\.\d+$/.test(bridge.wifiIp())) {
+    $('state').textContent = 'Connecting to the shop PC…'
+    if (await ping(saved, 1500)) return bridge.openLan()
+  }
+  if (known) { $('state').textContent = 'Opening over the internet…'; return bridge.openCloud() }
+  scan()
+}
 $('go').onclick = async () => {
   const a = $('ip').value.trim().replace(/^https?:\/\//, '').replace(/\/.*$/, '')
   if (!/^\d{1,3}(\.\d{1,3}){3}(:\d{2,5})?$/.test(a)) return ($('err').textContent = 'Enter the address shown on the PC, e.g. 192.168.1.6')
@@ -85,7 +110,9 @@ $('go').onclick = async () => {
   else $('err').textContent = 'No HoReCa One at this address. Check the PC is on the same Wi-Fi.'
 }
 $('ip').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('go').click() })
-scan()
+$('code').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('cgo').click() })
+// "Find the shop PC again" (SA.change) opens this page with #find: no automatic routing then
+if (location.hash === '#find') scan(); else route()
 </script>
 </body>
 </html>

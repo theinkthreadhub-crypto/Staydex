@@ -17,7 +17,9 @@ import android.webkit.WebViewClient;
 
 // HoReCa One on the phone: one app for the owner and the staff. The shop PC (HoReCa One desktop)
 // serves the app at http://<pc>:8787/m on the shop Wi-Fi; the sign-in there decides what each person sees.
-// assets/start.html finds the PC (or takes its address) and the address is remembered.
+// Away from the shop the same app opens through the HoReCa One cloud (https://<cloud>/m/<shop code>), which hands
+// every call to the shop PC. assets/start.html picks the way each time: the shop PC on the Wi-Fi if it answers,
+// otherwise the cloud. The sign-in token is kept here so it works both ways.
 public class MainActivity extends Activity {
     static final String START = "file:///android_asset/start.html";
     WebView web;
@@ -45,34 +47,36 @@ public class MainActivity extends Activity {
             public boolean shouldOverrideUrlLoading(WebView v, String url) { return openOutside(Uri.parse(url)); }
             @Override
             public void onReceivedError(WebView v, WebResourceRequest r, WebResourceError e) {
-                if (r.isForMainFrame() && !START.equals(r.getUrl().toString())) showOffline();
+                if (r.isForMainFrame() && !r.getUrl().toString().startsWith(START)) showOffline();
             }
         });
         setContentView(web);
         if (state != null) web.restoreState(state);
-        else web.loadUrl(prefs.getString("url", "").isEmpty() ? START : prefs.getString("url", ""));
+        else web.loadUrl(START);
     }
 
-    String host() {
-        try { return Uri.parse(prefs.getString("url", "")).getAuthority(); } catch (Exception e) { return ""; }
+    String host(String key) {
+        try { String a = Uri.parse(prefs.getString(key, "")).getAuthority(); return a == null ? "" : a; } catch (Exception e) { return ""; }
     }
 
     // The shop PC's pages stay inside the app; WhatsApp, calls and other sites open in their own apps
     boolean openOutside(Uri u) {
         String scheme = u.getScheme() == null ? "" : u.getScheme();
         if (scheme.equals("file")) return false;
-        if (scheme.equals("http") && u.getAuthority() != null && u.getAuthority().equals(host())) return false;
+        String a = u.getAuthority() == null ? "" : u.getAuthority();
+        if (scheme.equals("http") && !a.isEmpty() && a.equals(host("url"))) return false;
+        // the shop's own page through the cloud stays in the app (the owner's read-only page opens in the browser)
+        if (scheme.equals("https") && !a.isEmpty() && a.equals(host("cloud")) && u.getPath() != null && u.getPath().startsWith("/m/")) return false;
         try { startActivity(new Intent(Intent.ACTION_VIEW, u)); } catch (Exception e) { }
         return true;
     }
 
     void showOffline() {
-        String url = prefs.getString("url", "");
         String html = "<html><head><meta name='viewport' content='width=device-width,initial-scale=1'></head>"
             + "<body style='font-family:sans-serif;background:#F5F5F7;color:#1D1D1F;text-align:center;padding:70px 24px'>"
             + "<h2 style='font-size:24px'>Shop PC not reachable</h2>"
-            + "<p style='color:#6E6E73;font-size:16px;line-height:1.5'>Is HoReCa One open on the shop PC?<br>Is this phone on the same shop Wi-Fi?</p>"
-            + "<button onclick=\"location.href='" + url + "'\" style='width:100%;max-width:320px;height:52px;background:#0071E3;color:#fff;border:0;border-radius:16px;font-size:16px;font-weight:700;margin:10px'>Try again</button><br>"
+            + "<p style='color:#6E6E73;font-size:16px;line-height:1.5'>Is HoReCa One open on the shop PC?<br>Is this phone on the shop Wi-Fi or on the internet?</p>"
+            + "<button onclick=\"location.href='" + START + "'\" style='width:100%;max-width:320px;height:52px;background:#0071E3;color:#fff;border:0;border-radius:16px;font-size:16px;font-weight:700;margin:10px'>Try again</button><br>"
             + "<button onclick='SA.change()' style='width:100%;max-width:320px;height:52px;background:#fff;color:#1D1D1F;border:0;border-radius:16px;font-size:16px;font-weight:700;margin:6px;box-shadow:0 1px 2px rgba(0,0,0,.08)'>Find the shop PC again</button>"
             + "<p style='margin-top:40px;color:#6E6E73;font-size:13px'>HoReCa One &middot; Help 92772 08955</p></body></html>";
         web.loadDataWithBaseURL(START, html, "text/html", "utf-8", null);
@@ -81,7 +85,7 @@ public class MainActivity extends Activity {
     @Override
     public void onBackPressed() {
         String u = web.getUrl();
-        if (u == null || START.equals(u) || (u.endsWith("/m") && !web.canGoBack())) super.onBackPressed();
+        if (u == null || u.startsWith(START) || !web.canGoBack()) super.onBackPressed();
         else if (web.canGoBack()) web.goBack();
         else super.onBackPressed();
     }
@@ -120,9 +124,44 @@ public class MainActivity extends Activity {
                 web.loadUrl(url);
             } });
         }
+        // the shop's cloud address, learned on the Wi-Fi (or typed as a shop code)
+        @JavascriptInterface
+        public void saveCloud(String url, String hotel) {
+            String u = url.trim().replaceAll("/+$", "");
+            String h = hotel.trim().toUpperCase().replaceAll("[^A-Z0-9]", "");
+            if (!u.startsWith("https://") || h.length() < 4 || h.length() > 12) return;
+            prefs.edit().putString("cloud", u + "/m/" + h).apply();
+        }
+        @JavascriptInterface
+        public String cloud() { return prefs.getString("cloud", ""); }
+        @JavascriptInterface
+        public void openCloud() {
+            runOnUiThread(new Runnable() { @Override public void run() {
+                String c = prefs.getString("cloud", "");
+                if (c.isEmpty()) return;
+                web.clearHistory();
+                web.loadUrl(c);
+            } });
+        }
+        @JavascriptInterface
+        public void openLan() {
+            runOnUiThread(new Runnable() { @Override public void run() {
+                String u = prefs.getString("url", "");
+                if (u.isEmpty()) return;
+                web.clearHistory();
+                web.loadUrl(u);
+            } });
+        }
+        // the sign-in, shared by the Wi-Fi and the internet way
+        @JavascriptInterface
+        public String getToken() { return prefs.getString("token", ""); }
+        @JavascriptInterface
+        public String getMe() { return prefs.getString("me", ""); }
+        @JavascriptInterface
+        public void setToken(String token, String me) { prefs.edit().putString("token", token).putString("me", me).apply(); }
         @JavascriptInterface
         public void change() {
-            runOnUiThread(new Runnable() { @Override public void run() { web.loadUrl(START); } });
+            runOnUiThread(new Runnable() { @Override public void run() { web.loadUrl(START + "#find"); } });
         }
     }
 }
