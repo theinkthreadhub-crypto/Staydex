@@ -324,4 +324,5 @@ export type Token = { no: number; bill_no: string; status: 'preparing' | 'ready'
 export type OutletLink = { name: string; path: string }
 export type OutletSummary = { name: string; path: string; this_pc: boolean; bills: number; sales: number; gst: number; due: number; last_bill: string; error: string }
 export type UpdateInfo = { current: string; latest: string; available: boolean; url: string; notes: string }
+export type CloudLink = { hotel: string; name: string; owner: string; phone: string; business_type: string; features: string[] }
 export type CloudStatus = { configured: boolean; on: boolean; url: string; hotel: string; every_min: number; pending: number; last_ok: string; last_try: string; last_error: string; sent_total: number }
