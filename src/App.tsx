@@ -25,6 +25,7 @@ import { Rooms, type CheckInPrefill } from './pages/Rooms'
 import { Settings } from './pages/Settings'
 import { Setup, type SetupValues } from './pages/Setup'
 import { Staff } from './pages/Staff'
+import { Help } from './pages/Help'
 import { Tables } from './pages/Tables'
 
 type Phase = 'loading' | 'setup' | 'login' | 'app'
@@ -35,7 +36,7 @@ function MainApp() {
   const [settings, setSettings] = useState<S>({})
   const [page, setPage] = useState<Page>('dashboard')
   const [nav, setNav] = useState<{ key: number; opts: NavOpts }>({ key: 0, opts: {} })
-  const go: Go = (p, opts = {}) => { setNav((n) => ({ key: n.key + 1, opts })); setPage(p) }
+  const go: Go = (p, opts = {}) => { setNav((n) => ({ key: n.key + 1, opts })); setPage(p); window.scrollTo(0, 0) }
   const [stats, setStats] = useState<Stats | null>(null)
   const [bills, setBills] = useState<BillSummary[]>([])
   const [items, setItems] = useState<Item[]>([])
@@ -207,6 +208,7 @@ function MainApp() {
     if (can('accounts') && has('accounts')) m.push({ id: 'accounts', label: 'Income & expenses' })
     if (can('staff') && has('staff')) m.push({ id: 'staff', label: 'Staff & salary' })
     if (can('reports') && has('outlets')) m.push({ id: 'outlets', label: 'Outlets' })
+    m.push({ id: 'help', label: 'Help' })
     return [t, m]
   })()
 
@@ -295,12 +297,13 @@ function MainApp() {
         {page === 'outlets' && <Outlets owner={role === 'owner'} notify={notify} />}
           {page === 'customers' && <Customers key={nav.key} initial={nav.opts} notify={notify} settings={settings} go={go} />}
         {page === 'accounts' && <Accounts key={nav.key} initial={nav.opts} role={role} notify={notify} />}
-        {page === 'staff' && <Staff notify={notify} />}
+        {page === 'staff' && <Staff key={nav.key} initial={nav.opts.tab} notify={notify} />}
+        {page === 'help' && <Help go={go} />}
         {page === 'menu' && <Menu items={items} edition={edition} notify={notify} onChanged={refresh} />}
         {page === 'reports' && <Reports key={nav.key} initial={nav.opts} go={go} edition={edition} role={role} settings={settings} notify={notify} />}
         {page === 'settings' && <Settings key={nav.key} initial={nav.opts.tab} settings={settings} edition={edition} role={role} notify={notify} onSaved={loadSettings} onChanged={refresh} />}
       </main>
-      <Footer onHelp={() => setHelp({})} />
+      <Footer onHelp={() => go('help')} />
       {help && <HelpDialog title={help.title} message={help.message} tone={help.tone} onClose={() => setHelp(null)} />}
       {isDesktop && horeca && <LiveAlerts settings={settings} notify={notify} showKot={settings.popup_kot !== '0'} showQr={has('qr') && settings.popup_qr !== '0'} />}
       <Toast message={toast} />

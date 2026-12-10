@@ -47,7 +47,7 @@ export function Settings({ settings, edition, role, notify, onSaved, onChanged, 
           {sec === 'WhatsApp' && <WhatsApp settings={settings} role={role} notify={notify} onSaved={onSaved} />}
           {sec === 'Backup' && <Backup role={role} notify={notify} />}
           {sec === 'Bulk upload' && <Import edition={edition} role={role} notify={notify} onChanged={onChanged} />}
-          {sec === 'QR ordering' && <QrOrdering notify={notify} />}
+          {sec === 'QR ordering' && <QrOrdering notify={notify} settings={settings} onSaved={onSaved} />}
           {sec === 'Users & roles' && <Users role={role} notify={notify} />}
           {sec === 'Business' && <Business settings={settings} edition={edition} role={role} notify={notify} onSaved={onSaved} />}
           {sec === 'Cloud sync' && <CloudSync role={role} notify={notify} />}
@@ -171,7 +171,7 @@ function WhatsApp({ settings, role, notify, onSaved }: { settings: S; role: stri
   )
 }
 
-function QrOrdering({ notify }: { notify: (m: string) => void }) {
+function QrOrdering({ notify, settings, onSaved }: { notify: (m: string) => void; settings: S; onSaved: () => void }) {
   const [lan, setLan] = useState<{ ip: string | null; port: number; running: boolean } | null>(null)
   const [tables, setTables] = useState<TableView[]>([])
   const [imgs, setImgs] = useState<Record<number, string>>({})
@@ -197,6 +197,10 @@ function QrOrdering({ notify }: { notify: (m: string) => void }) {
           <p className="text-sm text-muted-foreground">
             {lan?.running ? <>Guests connected to the shop Wi-Fi scan the table QR and order from their phone. No internet needed. Server: <b className="text-foreground">{base || 'no network found'}</b></> : 'Starting…'}
           </p>
+          <div className="mt-3 max-w-[520px]">
+            <Toggle checked={settings.qr_on !== '0'} onChange={async (v) => { await v2.saveSettingsAny({ qr_on: v ? '1' : '0' }); onSaved(); notify(v ? 'QR ordering is on' : 'QR ordering is off: guests see "ask your waiter"') }} label="QR ordering on" hint="Turn off when the kitchen is closed or busy. Guests can still see what they ordered." />
+          </div>
+          <p className="mt-1 text-xs text-muted-foreground">Guests also get Call waiter, Water and Bill please buttons; requests pop up on every screen.</p>
           <p className="mt-1 text-xs text-muted-foreground">On first start Windows may ask to allow HoReCa One on private networks: choose Allow. Keep this PC's IP fixed in the router so printed QR codes keep working. Ordering over mobile data (cloud) comes with HoReCa One Cloud.</p>
         </div>
         <Button variant="secondary" onClick={() => window.print()}><Printer className="size-4" aria-hidden /> Print QR cards</Button>

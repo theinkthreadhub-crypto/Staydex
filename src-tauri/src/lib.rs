@@ -2,6 +2,7 @@ pub mod auth;
 pub mod biz;
 pub mod cloud;
 pub mod db;
+pub mod guestx;
 pub mod horeca;
 pub mod importer;
 pub mod licence;
@@ -669,6 +670,56 @@ async fn install_update(app: tauri::AppHandle, url: String) -> Res<()> {
     std::process::Command::new(&path).args(["/P", "/R"]).spawn().map_err(db::e)?;
     app.exit(0);
     Ok(())
+}
+
+// ---------------------------------------------------------------- guest calls and staff attendance QR
+
+#[tauri::command]
+fn list_calls(db: State<Db>) -> Res<Vec<guestx::Call>> {
+    let c = lock(&db)?;
+    guestx::list_calls(&c)
+}
+
+#[tauri::command]
+fn done_call(db: State<Db>, id: i64) -> Res<()> {
+    let c = lock(&db)?;
+    guestx::done_call(&c, id)
+}
+
+/// Link for today's attendance QR (changes every day). Shown on the Staff page.
+#[tauri::command]
+fn attendance_link(db: State<Db>) -> Res<String> {
+    let c = lock(&db)?;
+    auth::can(&c, "staff")?;
+    let ip = lan::lan_ip().ok_or("This PC is not on a Wi-Fi / LAN network")?;
+    Ok(format!("http://{ip}:{}/a/{}", lan::PORT, guestx::day_code(&c, &db::today())?))
+}
+
+#[tauri::command]
+fn set_att_pin(db: State<Db>, employee_id: i64, pin: String) -> Res<()> {
+    let c = lock(&db)?;
+    auth::can(&c, "staff")?;
+    guestx::set_att_pin(&c, employee_id, &pin)
+}
+
+#[tauri::command]
+fn att_punches(db: State<Db>, day: String) -> Res<Vec<guestx::PunchRow>> {
+    let c = lock(&db)?;
+    guestx::punches(&c, &day)
+}
+
+#[tauri::command]
+fn crm_audience(db: State<Db>, kind: String) -> Res<Vec<biz::Customer>> {
+    let c = lock(&db)?;
+    auth::can(&c, "customers")?;
+    biz::crm_audience(&c, &kind)
+}
+
+#[tauri::command]
+fn send_offer(db: State<Db>, phones: Vec<String>, message: String) -> Res<usize> {
+    let c = lock(&db)?;
+    auth::can(&c, "customers")?;
+    biz::send_offer(&c, &phones, &message)
 }
 
 /// Opens a helpdesk link in the PC's browser / dialer (only WhatsApp chat and phone links).
@@ -1345,7 +1396,7 @@ pub fn run() {
             list_tables, add_table, open_table, get_order, add_order_item, set_line_qty, set_order_customer, send_kot,
             bill_order, cancel_order, list_qr_requests, accept_qr_request, reject_qr_request, lan_info,
             list_rooms, check_in, room_service_order, check_out, set_room_status,
-            run_report, day_book, send_day_book, bill_register, export_csv, save_download, fy_sessions, licence_info, apply_feature_key, set_edition, list_materials, save_material, delete_material, adjust_stock, list_moves, get_recipe, recipe_items, save_recipe, list_suppliers, save_supplier, pay_supplier, save_purchase, list_purchases, cancel_purchase, list_tokens, set_token, open_token_tv, outlet_links, set_outlet_links, outlets, check_update, install_update, install_update_file, open_link, list_documents, add_document, open_document, remove_document, cancel_bill, delete_bill, open_counter_order, list_running, kots_after, edit_bill, bill_history, cloud_status, cloud_link, cloud_save, cloud_test, cloud_sync_now, list_kots, report_bills, permissions, set_role_perms,
+            run_report, day_book, send_day_book, bill_register, export_csv, save_download, fy_sessions, licence_info, apply_feature_key, set_edition, list_materials, save_material, delete_material, adjust_stock, list_moves, get_recipe, recipe_items, save_recipe, list_suppliers, save_supplier, pay_supplier, save_purchase, list_purchases, cancel_purchase, list_tokens, set_token, open_token_tv, outlet_links, set_outlet_links, outlets, check_update, install_update, install_update_file, open_link, list_calls, done_call, attendance_link, set_att_pin, att_punches, crm_audience, send_offer, list_documents, add_document, open_document, remove_document, cancel_bill, delete_bill, open_counter_order, list_running, kots_after, edit_bill, bill_history, cloud_status, cloud_link, cloud_save, cloud_test, cloud_sync_now, list_kots, report_bills, permissions, set_role_perms,
             wa_status, wa_start, wa_stop, wa_logout, wa_recent, wa_retry, wa_test, wa_send_text,
             list_printers, print_bill, print_kot, print_order, latest_kot_no, counter_kot, print_test, print_preview, bill_detail,
             list_customers, find_customer, save_customer, customer_bills, list_dues, receive_due,

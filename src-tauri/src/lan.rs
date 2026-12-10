@@ -1,7 +1,7 @@
 //! Local Wi-Fi server for QR ordering. Guests on the shop's Wi-Fi scan the table QR,
 //! open http://<this-pc>:8787/t/<token>, see the menu and send an order. No internet needed.
 
-use crate::{db, horeca};
+use crate::{db, guestx, horeca};
 use axum::{
     extract::{DefaultBodyLimit, Path, State},
     http::{header, StatusCode},
@@ -15,6 +15,7 @@ use std::sync::{Arc, Mutex};
 
 pub const PORT: u16 = 8787;
 const PAGE: &str = include_str!("guest.html");
+const ATT_PAGE: &str = include_str!("attendance.html");
 
 type Db = Arc<Mutex<Connection>>;
 
@@ -28,6 +29,10 @@ pub async fn serve(db: Db) {
         .route("/t/:token", get(page))
         .route("/api/menu/:token", get(menu))
         .route("/api/order/:token", post(order))
+        .route("/api/status/:token", get(status))
+        .route("/api/call/:token", post(call))
+        .route("/a/:code", get(att_page))
+        .route("/api/att/:code", post(att_punch))
         .layer(DefaultBodyLimit::max(32 * 1024))
         .with_state(db);
     match tokio::net::TcpListener::bind(("0.0.0.0", PORT)).await {
@@ -58,6 +63,9 @@ struct MenuItem {
 
 async fn menu(State(db): State<Db>, Path(token): Path<String>) -> Response {
     let Ok(c) = db.lock() else { return err(StatusCode::SERVICE_UNAVAILABLE, "Busy, please retry".into()) };
+    if let Err(m) = guestx::need_qr_on(&c) {
+        return err(StatusCode::FORBIDDEN, m);
+    }
     let t = match horeca::table_by_token(&c, &token) {
         Ok(t) => t,
         Err(m) => return err(StatusCode::NOT_FOUND, m),
@@ -83,8 +91,51 @@ struct OrderIn {
 
 async fn order(State(db): State<Db>, Path(token): Path<String>, Json(body): Json<OrderIn>) -> Response {
     let Ok(c) = db.lock() else { return err(StatusCode::SERVICE_UNAVAILABLE, "Busy, please retry".into()) };
+    if let Err(m) = guestx::need_qr_on(&c) {
+        return err(StatusCode::FORBIDDEN, m);
+    }
     match horeca::create_qr_request(&c, &token, &body.name, &body.phone, body.lines) {
         Ok(id) => Json(serde_json::json!({ "ok": true, "id": id })).into_response(),
+        Err(m) => err(StatusCode::BAD_REQUEST, m),
+    }
+}
+
+async fn status(State(db): State<Db>, Path(token): Path<String>) -> Response {
+    let Ok(c) = db.lock() else { return err(StatusCode::SERVICE_UNAVAILABLE, "Busy, please retry".into()) };
+    match guestx::guest_status(&c, &token) {
+        Ok(s) => Json(s).into_response(),
+        Err(m) => err(StatusCode::NOT_FOUND, m),
+    }
+}
+
+#[derive(Deserialize)]
+struct CallIn {
+    kind: String,
+}
+
+async fn call(State(db): State<Db>, Path(token): Path<String>, Json(body): Json<CallIn>) -> Response {
+    let Ok(c) = db.lock() else { return err(StatusCode::SERVICE_UNAVAILABLE, "Busy, please retry".into()) };
+    match guestx::guest_call(&c, &token, &body.kind) {
+        Ok(()) => Json(serde_json::json!({ "ok": true })).into_response(),
+        Err(m) => err(StatusCode::BAD_REQUEST, m),
+    }
+}
+
+async fn att_page() -> Response {
+    ([(header::CONTENT_TYPE, "text/html; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], ATT_PAGE).into_response()
+}
+
+#[derive(Deserialize)]
+struct PunchIn {
+    phone: String,
+    pin: String,
+    kind: String,
+}
+
+async fn att_punch(State(db): State<Db>, Path(code): Path<String>, Json(body): Json<PunchIn>) -> Response {
+    let Ok(mut c) = db.lock() else { return err(StatusCode::SERVICE_UNAVAILABLE, "Busy, please retry".into()) };
+    match guestx::punch(&mut c, &code, &body.phone, &body.pin, &body.kind) {
+        Ok(p) => Json(p).into_response(),
         Err(m) => err(StatusCode::BAD_REQUEST, m),
     }
 }

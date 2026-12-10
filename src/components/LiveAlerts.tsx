@@ -1,6 +1,6 @@
-import { Check, ChefHat, Printer, QrCode, X } from 'lucide-react'
+import { BellRing, Check, ChefHat, GlassWater, Printer, QrCode, ReceiptText, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { v2, v3, type KotEvent, type QrRequest, type Settings } from '../lib/api'
+import { v2, v3, type GuestCall, type KotEvent, type QrRequest, type Settings } from '../lib/api'
 import { play } from '../lib/sound'
 import { Badge, Button } from './ui'
 
@@ -17,6 +17,23 @@ export function LiveAlerts({ settings, notify, showKot, showQr }: { settings: Se
   const seenQr = useRef<Set<number>>(new Set())
   const firstQr = useRef(true)
   const [busy, setBusy] = useState(false)
+  const [calls, setCalls] = useState<GuestCall[]>([])
+  const seenCalls = useRef<Set<number> | null>(null)
+
+  // guest buttons on the QR page: call waiter, water, bill
+  useEffect(() => {
+    if (!showQr) return
+    const poll = () => v3.listCalls().then((list) => {
+      const fresh = seenCalls.current ? list.filter((c) => !seenCalls.current!.has(c.id)) : []
+      seenCalls.current = new Set(list.map((c) => c.id))
+      if (fresh.length) play('order')
+      setCalls(list)
+    }).catch(() => {})
+    poll()
+    const t = setInterval(poll, 4000)
+    return () => clearInterval(t)
+  }, [showQr])
+  const doneCall = (id: number) => v3.doneCall(id).then(() => setCalls((c) => c.filter((x) => x.id !== id))).catch((err) => notify(String(err)))
 
   useEffect(() => {
     if (!showKot) return
@@ -81,8 +98,26 @@ export function LiveAlerts({ settings, notify, showKot, showQr }: { settings: Se
     }
   }
 
+  const CALL = { waiter: { label: 'Call waiter', icon: BellRing, color: 'var(--c-blue)' }, water: { label: 'Water please', icon: GlassWater, color: 'var(--c-teal)' }, bill: { label: 'Bill please', icon: ReceiptText, color: 'var(--c-purple)' } } as const
   return (
     <>
+      {calls.length > 0 && (
+        <div className="fixed bottom-20 left-5 z-40 flex w-[300px] max-w-[calc(100vw-40px)] flex-col gap-2" aria-live="polite">
+          {calls.slice(0, 5).map((c) => {
+            const k = CALL[c.kind] ?? CALL.waiter
+            return (
+              <div key={c.id} role="status" className="animate-pop flex items-center gap-3 rounded-3xl bg-card p-3 pr-3 shadow-[0_16px_48px_-10px_rgba(0,0,0,.35)]">
+                <span className="flex size-10 items-center justify-center rounded-xl text-white" style={{ background: k.color }}><k.icon className="size-5" aria-hidden /></span>
+                <div className="min-w-0 flex-1 leading-tight">
+                  <p className="text-[15px] font-extrabold">Table {c.table}</p>
+                  <p className="text-xs text-muted-foreground">{k.label} · {timeOf(c.created_at)}</p>
+                </div>
+                <Button size="sm" onClick={() => doneCall(c.id)}><Check className="size-4" aria-hidden /> Done</Button>
+              </div>
+            )
+          })}
+        </div>
+      )}
       {kots.length > 0 && (
         <div className="fixed right-5 bottom-20 z-40 flex w-[320px] max-w-[calc(100vw-40px)] flex-col gap-3" aria-live="polite">
           {kots.map((k) => (

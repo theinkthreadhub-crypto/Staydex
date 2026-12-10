@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Staff attendance</title>
+<style>
+:root{--bg:#F5F5F7;--card:#fff;--ink:#1D1D1F;--mute:#6E6E73;--blue:#0071E3;--green:#1A7F37;--greenbg:#E8F5EC;--red:#D70015;--redbg:#FFEBEE;--orange:#C93400}
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--ink);-webkit-font-smoothing:antialiased;letter-spacing:-.01em}
+main{max-width:420px;margin:0 auto;padding:28px 18px calc(28px + env(safe-area-inset-bottom))}
+h1{margin:0;font-size:28px;font-weight:800;letter-spacing:-.03em}
+.sub{color:var(--mute);font-size:15px;font-weight:600;margin-top:4px}
+.card{background:var(--card);border-radius:24px;padding:20px;margin-top:20px;box-shadow:0 1px 2px rgba(0,0,0,.04),0 10px 30px rgba(0,0,0,.06)}
+label{display:block;font-size:13px;font-weight:600;color:var(--mute);margin-top:12px}
+input{width:100%;height:52px;border:0;border-radius:14px;background:#F2F2F7;padding:0 16px;font-family:inherit;font-weight:600;font-size:18px;margin-top:6px}
+.btns{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:18px}
+button{height:64px;border:0;border-radius:18px;font-family:inherit;font-weight:800;font-size:19px;color:#fff}
+.in{background:var(--green)}.out{background:var(--orange)}
+button:disabled{opacity:.5}
+.msg{margin-top:16px;border-radius:14px;padding:14px;font-weight:700;font-size:15px;display:none}
+.ok{display:block;background:var(--greenbg);color:var(--green)}
+.bad{display:block;background:var(--redbg);color:var(--red)}
+.note{font-size:12px;color:var(--mute);margin-top:14px;line-height:1.5}
+.forget{background:none;color:var(--mute);height:auto;font-size:13px;font-weight:600;margin-top:10px;padding:4px}
+</style>
+</head>
+<body>
+<main>
+  <h1>Staff attendance</h1>
+  <div class="sub" id="today"></div>
+  <div class="card">
+    <label for="ph">Your mobile number</label><input id="ph" inputmode="numeric" autocomplete="tel" maxlength="14">
+    <label for="pin">Attendance PIN</label><input id="pin" type="password" inputmode="numeric" maxlength="4" autocomplete="off">
+    <div class="btns"><button class="in" id="bin" type="button">IN</button><button class="out" id="bout" type="button">OUT</button></div>
+    <div class="msg" id="msg"></div>
+    <button class="forget" id="forget" type="button">Not you? Clear the number on this phone</button>
+  </div>
+  <p class="note">Scan the attendance QR on the counter screen each day while on the shop Wi-Fi. Yesterday's QR does not work.</p>
+</main>
+<script>
+const code = location.pathname.split('/').pop()
+const $ = id => document.getElementById(id)
+$('today').textContent = new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
+try { $('ph').value = localStorage.getItem('att.phone') || '' } catch {}
+let ctx = null
+function beep(ok) {
+  try {
+    ctx = ctx || new (window.AudioContext || window.webkitAudioContext)()
+    const notes = ok ? [523, 659, 784] : [196]
+    notes.forEach((f, i) => {
+      const o = ctx.createOscillator(), g = ctx.createGain()
+      o.type = ok ? 'sine' : 'square'; o.frequency.value = f
+      const t = ctx.currentTime + i * 0.11
+      g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.25, t + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + (ok ? 0.2 : 0.4))
+      o.connect(g).connect(ctx.destination); o.start(t); o.stop(t + 0.45)
+    })
+  } catch {}
+  try { navigator.vibrate && navigator.vibrate(ok ? 120 : [80, 60, 80]) } catch {}
+}
+function show(text, ok) { const m = $('msg'); m.textContent = text; m.className = 'msg ' + (ok ? 'ok' : 'bad') }
+async function punch(kind) {
+  const b = [$('bin'), $('bout')]; b.forEach(x => x.disabled = true)
+  try {
+    const r = await fetch('/api/att/' + code, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ phone: $('ph').value, pin: $('pin').value, kind }) })
+    const d = await r.json()
+    if (!r.ok) throw new Error(d.error || 'Could not mark')
+    try { localStorage.setItem('att.phone', $('ph').value) } catch {}
+    const t = new Date(d.at).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })
+    show(`${d.name}: ${kind === 'in' ? 'IN' : 'OUT'} at ${t}. Thank you!`, true); beep(true); $('pin').value = ''
+  } catch (e) { show(e.message, false); beep(false) } finally { b.forEach(x => x.disabled = false) }
+}
+$('bin').onclick = () => punch('in')
+$('bout').onclick = () => punch('out')
+$('forget').onclick = () => { try { localStorage.removeItem('att.phone') } catch {} ; $('ph').value = ''; $('ph').focus() }
+</script>
+</body>
+</html>

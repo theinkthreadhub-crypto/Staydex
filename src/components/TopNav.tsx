@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { cn } from '../lib/utils'
 import { Kbd } from './ui'
 
-export type Page = 'dashboard' | 'kitchen' | 'billing' | 'tables' | 'rooms' | 'bills' | 'menu' | 'reports' | 'settings' | 'bookings' | 'customers' | 'accounts' | 'staff' | 'inventory' | 'outlets'
+export type Page = 'dashboard' | 'kitchen' | 'billing' | 'tables' | 'rooms' | 'bills' | 'menu' | 'reports' | 'settings' | 'bookings' | 'customers' | 'accounts' | 'staff' | 'inventory' | 'outlets' | 'help'
 export type Tab = { id: Page; label: string; badge?: number }
 
 type Props = {
@@ -123,7 +123,7 @@ function More({ items, page, onNavigate }: { items: Tab[]; page: Page; onNavigat
         aria-expanded={open}
         className={cn('flex h-8 cursor-pointer items-center gap-1 whitespace-nowrap rounded-full px-3.5 text-[13px] font-semibold transition-all', cur ? 'bg-card text-foreground shadow-[0_1px_3px_rgba(0,0,0,.12)]' : 'text-muted-foreground hover:text-foreground')}
       >
-        {cur ? cur.label : 'More'} <ChevronDown className="size-3.5" aria-hidden />
+        More <ChevronDown className="size-3.5" aria-hidden />
       </button>
       {open && (
         <div className="fixed z-50 mt-2 flex min-w-[180px] flex-col rounded-2xl bg-card p-1.5 shadow-[0_12px_40px_-8px_rgba(0,0,0,.3)]">

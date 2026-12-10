@@ -793,3 +793,88 @@ mod tests {
         assert!(bad.is_err());
     }
 }
+
+// ---------------------------------------------------------------- offers to customers (CRM)
+
+/// Customers with a mobile number for an offer. `kind`: all | birthday (this month) | anniversary (this month)
+/// | inactive (no bill in 30 days) | top (20 who spent most) | regular (5+ visits).
+pub fn crm_audience(conn: &Connection, kind: &str) -> Res<Vec<Customer>> {
+    let month = chrono::Local::now().format("%m").to_string();
+    let since = (chrono::Local::now() - chrono::Duration::days(30)).format("%Y-%m-%d").to_string();
+    let all: Vec<Customer> = {
+        let mut st = conn.prepare(&format!("{CUSTOMER_SQL} WHERE c.deleted_at IS NULL AND c.phone NOT LIKE '~%' AND length(c.phone) >= 10")).map_err(e)?;
+        let rows = st.query_map([], customer_row).map_err(e)?.collect::<Result<Vec<_>, _>>().map_err(e)?;
+        rows
+    };
+    // birthday / anniversary are kept as MM-DD (older entries may be YYYY-MM-DD)
+    let in_month = |d: &str| -> bool {
+        let p: Vec<&str> = d.trim().split(['-', '/', '.']).collect();
+        match p.as_slice() {
+            [y, m, _] if y.len() == 4 => format!("{:0>2}", m) == month,
+            [m, _] => format!("{:0>2}", m) == month,
+            _ => false,
+        }
+    };
+    let mut out: Vec<Customer> = match kind {
+        "birthday" => all.into_iter().filter(|c| in_month(&c.birthday)).collect(),
+        "anniversary" => all.into_iter().filter(|c| in_month(&c.anniversary)).collect(),
+        "inactive" => all.into_iter().filter(|c| c.visits > 0 && c.last_visit.as_deref().unwrap_or("") < since.as_str()).collect(),
+        "regular" => all.into_iter().filter(|c| c.visits >= 5).collect(),
+        "top" => {
+            let mut v = all;
+            v.sort_by(|a, b| b.spent.cmp(&a.spent));
+            v.truncate(20);
+            v
+        }
+        _ => all,
+    };
+    out.truncate(1000);
+    Ok(out)
+}
+
+/// Queues an offer on WhatsApp for each number; {name} becomes the customer's name. At most 200 at a time
+/// (WhatsApp may block a number that sends too much).
+pub fn send_offer(conn: &Connection, phones: &[String], message: &str) -> Res<usize> {
+    crate::licence::need(conn, "whatsapp")?;
+    let msg = message.trim();
+    if msg.len() < 5 {
+        return Err("Write the offer message".into());
+    }
+    if phones.is_empty() || phones.len() > 200 {
+        return Err("Choose between 1 and 200 customers".into());
+    }
+    let shop: String = conn.query_row("SELECT value FROM settings WHERE key='shop_name'", [], |r| r.get(0)).unwrap_or_default();
+    let mut n = 0;
+    for p in phones {
+        let name: String = conn.query_row("SELECT name FROM customers WHERE phone=?1", params![p], |r| r.get(0)).unwrap_or_default();
+        let first = name.split_whitespace().next().unwrap_or("").to_string();
+        let body = msg.replace("{name}", if first.is_empty() { "there" } else { &first }).replace("{shop}", &shop);
+        let to = crate::horeca::clean_phone(p);
+        if to.len() >= 12 {
+            db::wa_queue(conn, &to, &body, "offer")?;
+            n += 1;
+        }
+    }
+    db::audit(conn, "offer_sent", &format!("{n} customers"))?;
+    Ok(n)
+}
+
+#[cfg(test)]
+mod crm_tests {
+    use super::*;
+
+    #[test]
+    fn audience_and_offer() {
+        let c = Connection::open_in_memory().unwrap();
+        db::migrate_for_tests(&c);
+        let m = chrono::Local::now().format("%m").to_string();
+        c.execute("INSERT INTO customers(uid, phone, name, birthday, created_at, updated_at) VALUES ('a','919876543210','Asha Verma',?1,'x','x')", params![format!("{m}-05")]).unwrap();
+        c.execute("INSERT INTO customers(uid, phone, name, birthday, created_at, updated_at) VALUES ('b','919999999999','Ravi','','x','x')", []).unwrap();
+        assert_eq!(crm_audience(&c, "all").unwrap().len(), 2);
+        let b = crm_audience(&c, "birthday").unwrap();
+        assert_eq!(b.len(), 1);
+        assert_eq!(send_offer(&c, &[b[0].phone.clone()], "Hi {name}, 10% off at {shop} today").unwrap(), 1);
+        let body: String = c.query_row("SELECT body FROM wa_outbox WHERE kind='offer'", [], |r| r.get(0)).unwrap();
+        assert!(body.starts_with("Hi Asha, 10% off"));
+    }
+}

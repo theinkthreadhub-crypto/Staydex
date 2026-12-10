@@ -435,6 +435,25 @@ const MIGRATIONS: &[&str] = &[
         user       TEXT NOT NULL DEFAULT '',
         created_at TEXT NOT NULL
      );",
+    // v12: guest calls from the QR page (waiter / water / bill), staff IN-OUT punches and attendance PINs
+    "CREATE TABLE hrc_calls (
+        id         INTEGER PRIMARY KEY,
+        table_id   INTEGER NOT NULL REFERENCES hrc_tables(id),
+        kind       TEXT NOT NULL CHECK (kind IN ('waiter','water','bill')),
+        status     TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','done')),
+        created_at TEXT NOT NULL,
+        done_at    TEXT
+     );
+     CREATE INDEX idx_calls_open ON hrc_calls(status) WHERE status = 'open';
+     CREATE TABLE att_punches (
+        id          INTEGER PRIMARY KEY,
+        employee_id INTEGER NOT NULL REFERENCES employees(id),
+        day         TEXT NOT NULL,
+        kind        TEXT NOT NULL CHECK (kind IN ('in','out','bad')),
+        at          TEXT NOT NULL
+     );
+     CREATE INDEX idx_punch_day ON att_punches(employee_id, day);
+     ALTER TABLE employees ADD COLUMN att_pin TEXT NOT NULL DEFAULT '';",
 ];
 
 #[cfg(test)]

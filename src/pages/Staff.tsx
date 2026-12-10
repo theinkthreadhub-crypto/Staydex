@@ -1,12 +1,13 @@
-import { Download, HandCoins, Pencil, Plus, UserRound } from 'lucide-react'
+import QRCode from 'qrcode'
+import { Download, HandCoins, KeyRound, Pencil, Plus, UserRound } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import { today } from '../components/DateRange'
 import { Badge, Button, Card, Input, Segmented } from '../components/ui'
-import { v2, v3, type CashMode, type Employee, type SalaryRow } from '../lib/api'
+import { v2, v3, type CashMode, type Employee, type PunchRow, type SalaryRow } from '../lib/api'
 import { cn, inr } from '../lib/utils'
 import { Field } from './Setup'
 
-const TABS = ['Attendance', 'Salary', 'Staff'] as const
+const TABS = ['Attendance', 'QR attendance', 'Salary', 'Staff'] as const
 const MARKS = [
   { k: 'P', label: 'Present', cls: 'bg-success text-white' },
   { k: 'H', label: 'Half day', cls: 'bg-warning text-white' },
@@ -16,8 +17,8 @@ const MARKS = [
 const thisMonth = () => today().slice(0, 7)
 
 /** HR: staff list, daily attendance, advances and monthly salary. */
-export function Staff({ notify }: { notify: (m: string) => void }) {
-  const [tab, setTab] = useState<(typeof TABS)[number]>('Attendance')
+export function Staff({ notify, initial }: { notify: (m: string) => void; initial?: string }) {
+  const [tab, setTab] = useState<(typeof TABS)[number]>(TABS.find((t) => t === initial) ?? 'Attendance')
   const [staff, setStaff] = useState<Employee[]>([])
   const load = useCallback(() => v3.listEmployees().then(setStaff).catch((e) => notify(String(e))), [notify])
   useEffect(() => { load() }, [load])
@@ -29,11 +30,12 @@ export function Staff({ notify }: { notify: (m: string) => void }) {
           <p className="text-sm font-semibold text-muted-foreground">{active.length} active staff</p>
           <h1 className="mt-1 text-[34px] leading-tight font-extrabold tracking-[-0.035em]">Staff & salary</h1>
         </div>
-        <Segmented options={TABS} value={tab} onChange={setTab} className="ml-auto min-w-[360px]" />
+        <Segmented options={TABS} value={tab} onChange={setTab} className="ml-auto min-w-[460px]" />
       </header>
       {tab === 'Staff' && <StaffList staff={staff} notify={notify} onChanged={load} />}
       {tab === 'Attendance' && (active.length ? <Attendance staff={active} notify={notify} /> : <Empty onAdd={() => setTab('Staff')} />)}
       {tab === 'Salary' && <Salary notify={notify} />}
+      {tab === 'QR attendance' && (active.length ? <QrAttendance staff={active} notify={notify} /> : <Empty onAdd={() => setTab('Staff')} />)}
     </div>
   )
 }
@@ -241,6 +243,82 @@ function StaffList({ staff, notify, onChanged }: { staff: Employee[]; notify: (m
           <Button className="flex-1" onClick={save} disabled={!f.name.trim()}>{f.id ? 'Save changes' : 'Add staff'}</Button>
           {f.id && <Button variant="secondary" onClick={() => setF(blank)}>Cancel</Button>}
         </div>
+      </Card>
+    </div>
+  )
+}
+
+const hm = (iso: string | null) => (iso ? new Date(iso).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' }).toUpperCase() : '—')
+
+/**
+ * Staff scan this QR with their phone camera (on the shop Wi-Fi), enter mobile + PIN and press IN / OUT.
+ * The link changes every day, so a photo of yesterday's QR does not work. IN marks them present for salary.
+ */
+function QrAttendance({ staff, notify }: { staff: Employee[]; notify: (m: string) => void }) {
+  const [img, setImg] = useState('')
+  const [link, setLink] = useState('')
+  const [rows, setRows] = useState<PunchRow[]>([])
+  const [pin, setPin] = useState<{ id: number; name: string; value: string } | null>(null)
+  const [day, setDay] = useState(today())
+  const load = useCallback(async () => {
+    try {
+      const l = await v3.attendanceLink()
+      setLink(l)
+      setImg(await QRCode.toDataURL(l, { margin: 1, width: 320 }))
+    } catch (err) {
+      notify(String(err).replace(/^Error: /, ''))
+    }
+  }, [notify])
+  useEffect(() => { load() }, [load, day])
+  useEffect(() => {
+    const poll = () => { v3.attPunches(today()).then(setRows).catch(() => {}); if (today() !== day) setDay(today()) }
+    poll()
+    const t = setInterval(poll, 10000)
+    return () => clearInterval(t)
+  }, [day])
+  const savePin = async () => {
+    if (!pin) return
+    try {
+      await v3.setAttPin(pin.id, pin.value)
+      notify(pin.value ? `Attendance PIN set for ${pin.name}` : `PIN removed for ${pin.name}`)
+      setPin(null)
+    } catch (err) {
+      notify(String(err).replace(/^Error: /, ''))
+    }
+  }
+  const noPhone = staff.filter((s) => !s.phone.replace(/\D/g, ''))
+  return (
+    <div className="flex flex-wrap items-start gap-5">
+      <Card className="flex w-full max-w-[400px] flex-col items-center gap-3 p-6 text-center">
+        <h2 className="text-lg font-extrabold">Today's attendance QR</h2>
+        <p className="text-xs text-muted-foreground">{new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' })} · changes every day</p>
+        {img ? <img src={img} alt="Attendance QR code" className="size-[260px] rounded-2xl bg-white p-2" /> : <div className="flex size-[260px] items-center justify-center rounded-2xl bg-muted text-sm text-muted-foreground">Connect this PC to Wi-Fi</div>}
+        <p className="text-sm">Staff scan with the phone camera on the shop Wi-Fi, enter their mobile and PIN, then press <b>IN</b> or <b>OUT</b>.</p>
+        {link && <p className="num text-[11px] break-all text-muted-foreground select-all">{link}</p>}
+      </Card>
+      <Card className="flex min-w-0 flex-[1_1_420px] flex-col gap-2 p-6">
+        <h2 className="text-lg font-extrabold">Today</h2>
+        <div className="grid grid-cols-[1fr_90px_90px_110px] gap-2 border-b pb-2 text-xs font-semibold text-muted-foreground"><span>Staff</span><span>IN</span><span>OUT</span><span /></div>
+        {rows.map((r) => (
+          <div key={r.employee_id} className="grid grid-cols-[1fr_90px_90px_110px] items-center gap-2 border-b py-2 text-sm last:border-0">
+            <span className="flex items-center gap-2 font-semibold">{r.name}{r.inside && <Badge tone="success">Inside</Badge>}</span>
+            <span className="num">{hm(r.first_in)}</span>
+            <span className="num">{hm(r.last_out)}</span>
+            <Button variant="ghost" size="sm" onClick={() => setPin({ id: r.employee_id, name: r.name, value: '' })}><KeyRound className="size-4" aria-hidden /> PIN</Button>
+          </div>
+        ))}
+        {noPhone.length > 0 && <p className="mt-2 rounded-xl bg-warning-soft px-3 py-2 text-xs text-warning">Add a mobile number for {noPhone.map((s) => s.name).join(', ')} in the Staff tab so they can use the QR.</p>}
+        {pin && (
+          <div className="mt-3 flex flex-col gap-2 rounded-2xl bg-muted p-4">
+            <p className="text-sm font-bold">Attendance PIN for {pin.name}</p>
+            <div className="flex gap-2">
+              <Input autoFocus inputMode="numeric" maxLength={4} placeholder="4 digits" value={pin.value} onChange={(e) => setPin({ ...pin, value: e.target.value.replace(/\D/g, '').slice(0, 4) })} onKeyDown={(e) => e.key === 'Enter' && savePin()} />
+              <Button disabled={pin.value.length !== 4} onClick={savePin}>Save PIN</Button>
+              <Button variant="secondary" onClick={() => setPin(null)}>Cancel</Button>
+            </div>
+            <p className="text-xs text-muted-foreground">Tell the PIN only to this staff member. The first IN of the day marks them present for salary.</p>
+          </div>
+        )}
       </Card>
     </div>
   )
