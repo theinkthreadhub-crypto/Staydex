@@ -1,24 +1,43 @@
 # AGENTS.md — rules for every AI agent and developer
 
-Read this before changing anything in this repo (Claude, Codex, Cursor, Copilot, any developer).
+Read this before changing anything in this repo (Claude, Codex, Cursor, Copilot, Gemini, Windsurf, any developer).
 
-## Design is frozen
+## 1. The design is frozen — you build features, you do not design
 
-- **`DESIGN.md` is the design standard for this app and for every other software of Aghanya Devanya Enterprises.**
-  Read it fully before touching any screen.
-- Do **not** change colours, fonts, sizes, radius, shadows, spacing, the top bar, or the look of any existing
-  screen unless the owner asked for that exact change.
-- New features reuse the components in `src/components/` and the layouts in `DESIGN.md` §4–§5.
-  A new kind of component is built in the same style and documented in `DESIGN.md` in the same commit.
-- Only token colours (`src/index.css`); no hard-coded hex values in screens.
-- UI text: professional English, short, verb first on buttons.
-- Light and dark mode must both work.
+The owner's rule: **the UI, the UX and the design of HoReCa One stay exactly as they are.** Nobody changes or
+"improves" them.
 
-## Project facts
+1. **Read `DESIGN.md` fully before you write any code.** It describes every colour, font, size, component, layout,
+   screen, phone page and behaviour. Understand it first, then work.
+2. **Do not touch the look or the flow** of anything that exists: colours, fonts, sizes, radius, shadows, spacing,
+   icons, the top bar, tabs, bottom nav, button words, the order of things, page layouts, dialogs, the phone app,
+   the guest QR pages, the Android start screen, print layouts. Not even "small clean-ups".
+3. **New features are built only from what exists:** the components in `src/components/`, the layouts in
+   `DESIGN.md` §4–§5 and the patterns in §9, and the tokens in `src/index.css`. A new screen must look like it was
+   always part of the app.
+4. **No new colours or fonts anywhere.** Tokens only. No `#hex`, `rgb()` or `bg-[#…]` in screens.
+5. If a feature truly needs something new, **stop and ask the owner**; build nothing new in the design until the
+   owner approves it in writing.
+6. **Locked files** (`DESIGN.md` §10) are checked in GitHub by **Design guard** (`design-lock.json`,
+   `tools/design-guard.mjs`). Never edit them, never edit the lock, never mark your own work `[design-approved]`,
+   never weaken or skip the check.
+7. UI text: professional English, short, verb first on buttons. Light and dark mode must both work.
+
+Run `node tools/design-guard.mjs` before you finish. If it fails, undo your design change.
+
+## 2. Project facts
 
 - Tauri 2 (Rust, SQLite) + React/TypeScript/Tailwind v4. Backend in `src-tauri/src/`, frontend in `src/`.
-- Money is stored in paise (integers). Bills are never deleted: cancel keeps the record with a reason.
+- Phone app: `src-tauri/src/mobile.rs` (API at `/m/api/*`) + `mobile.html` (page). Guest QR: `guest.html`, `lan.rs`.
+  Cloud relay: `relay.rs` (the cloud worker lives in repo `hotel-erp`, folder `cloud/`). Android shell: `android/`.
+- Money is stored in paise (integers). Bills are never deleted: cancel / delete keep the record with a reason.
 - Permissions: `src-tauri/src/auth.rs` (`PERMS`, `can`). Every new sensitive action checks a permission in the
   backend and hides its button with `usePerms()` in the frontend.
 - Database changes only by adding a new entry at the end of `MIGRATIONS` in `src-tauri/src/db.rs`.
-- Before finishing: `npx tsc -b`, `cargo test --lib`, and look at the screen next to an existing one.
+- Secrets (`cloud_key`, `feature_key`, Google tokens, `*.pem`, keystores) never go to the UI or into git.
+
+## 3. Before you finish
+
+1. `node tools/design-guard.mjs` (design unchanged)
+2. `npx tsc -b` and `cargo test --lib`
+3. Look at the new screen next to an existing one: same app, same look.

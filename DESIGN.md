@@ -1,8 +1,12 @@
-# Setu Design Standard (v1.0, frozen 9 Dec 2026)
+# Setu Design Standard (v1.1, frozen 9 Dec 2026; §8–§11 added 11 Dec 2026, nothing changed)
 
 This is the **one design standard for every software Aghanya Devanya Enterprises builds**: Setu, HoReCa One,
 school apps, accounting, kiosks, anything new. Any person or AI that changes or adds a screen follows this file.
 Nothing here changes without the owner's written approval.
+
+> **For every AI agent and developer:** read this whole file before you write code. You build features; you do
+> not design. The look, feel and behaviour described here stay exactly as they are. A check in GitHub
+> (`.github/workflows/design-guard.yml`) fails any change to the locked design files (§10).
 
 Style name to give an AI or a designer: **"Apple / iOS-inspired soft UI: bento cards, pill controls, glass top bar"**.
 
@@ -178,3 +182,79 @@ user's role does not include it.
 React + TypeScript · Tailwind CSS v4 with CSS variables (`@theme inline`) · shadcn-style components we own,
 variants with `cva` · lucide-react icons · `@fontsource-variable/plus-jakarta-sans`. A new product starts by
 copying `design-system/` (tokens + components) — never by restyling from scratch.
+
+---
+
+## 8. Phone and web pages (outside the desktop window)
+
+These pages are plain HTML (no React) and use the system font, so they open fast on any phone. They share one
+Apple-style palette. Their `<style>` blocks are locked (§10); their scripts may change for features.
+
+**Palette (light only):** page `#F5F5F7` · card `#FFFFFF` · text `#1D1D1F` · grey text `#6E6E73` · lines `#E8E8ED` ·
+blue `#0071E3` (soft `#E8F2FD`) · green `#1A7F37` (soft `#E8F5EC`) · red `#D70015` (soft `#FDECEE`/`#FFEBEE`) ·
+orange `#C93400` (soft `#FFF4E5`). Font: `-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`,
+letter-spacing −0.01em, antialiased.
+
+**Shared shapes:** cards radius 20 px, padding 16 px, shadow `0 1px 2px rgba(0,0,0,.04), 0 6px 18px rgba(0,0,0,.05)` ·
+main button 50 px high, radius 16 px, 16 px bold, full width (blue; secondary = white with shadow; green = settle /
+IN; red = OUT) · chips 34 px pills, off white/grey text, on = black with white text · inputs 50 px, radius 14 px ·
+badges 11 px bold pills on soft colour · page title 28 px / 800, tracking −0.035em, small grey line above it ·
+bottom sheets white, radius 24 px top corners, on black 35 % · toast black pill at the top · veg mark 12 px square
+with dot (green veg, red non-veg) · status colours as in §6.
+
+| Page | File | Layout (keep it) |
+| --- | --- | --- |
+| Phone app (owner + staff) | `src-tauri/src/mobile.html`, served at `/m` and through the cloud | Sticky glass header (shop name · grey line, 28 px title) · content max width of the phone · fixed bottom nav 60 px, white 94 % + blur: **Home · Tables · Bills · Menu · Me** (owner / manager; staff see fewer). PC-off mode: **Home · New bill · Bills · Me** with an orange "shop PC off" line and an orange notice card. Tables = 3-column grid of 86 px cards (running = soft blue, amount + time, orange count dot). Order screen = "On the table" card with KOT badges, search, category chips, item rows (veg mark, name, price, Add / − n + pill), blue floating bar "Send KOT · n items · ₹". Sign-in = big shop initial tile, mobile field, PIN dots, 3×4 keypad of 56 px white keys |
+| Guest QR menu | `src-tauri/src/guest.html` (Wi-Fi) and the cloud copy | Menu list, cart bar, "Your order so far" with status badges, Call waiter / Water / Bill please |
+| Staff attendance | `src-tauri/src/attendance.html` | One card: name, PIN, big green IN / red OUT |
+| Owner read-only page | cloud `owner-page.html` (repo hotel-erp) | Same cards as the phone Home: Sale today, Yesterday / This month pair, Running now, Bills today, orange note when the PC is quiet for 5 min |
+| Android start screen | `android/assets/start.html` | Logo 68 px radius 18, 30 px title, cards "Shop PC" (found shops as soft-blue rows), "Over the internet" (shop code), "Or type the PC address" |
+
+The Android app is only a frame around these pages: light status bar `#F5F5F7`, no action bar, no native widgets.
+
+---
+
+## 9. Patterns added after v1.0 (use them as they are)
+
+| Where | Pattern |
+| --- | --- |
+| Bill register | Filter chips (All bills · Sale bills only · Cash · UPI · Card · Due · Cancelled & deleted) and place chips; a grey totals bar above the table (big total, "n bills in sale · GST", "Not in sale: Cancelled n · Deleted n") with **PDF · Excel** (secondary, small) and **WhatsApp** (primary, small) on the right; cancelled / deleted rows struck through with a red badge |
+| Send on WhatsApp | Dialog 420 px: title, one grey sentence, one 10-digit number field, Cancel / Send |
+| Menu (desktop) | Row action "Mark sold out" (ban icon) / "Mark available" (green check); red "Sold out" pill after the name; in billing a sold-out tile is 50 % faded with red "Sold out" text and cannot be added |
+| Settings → Phone app | Three cards: download QR + what each role gets · this PC's address (Wi-Fi icon tile) · phone app over the internet (globe tile, shop code, Turn on / off) · phones signed in (avatar tile, name + role badge, Sign out) |
+| Settings → Printer health / Logs | Stop / Start printing banner, printer cards with state badge and job list; Audit log / Error log segmented, date chips, search, Copy all |
+| Day Book | "Cancelled & deleted" card next to the sales cards; Billed, Cancelled, Deleted and Net shown apart |
+| Footer | Grey `HoReCa One · v<version> · Help 92772 08955` on every screen; the client's business name and logo on top |
+
+---
+
+## 10. Design lock (what is locked and how a change is approved)
+
+Locked (any change fails the GitHub check **Design guard**):
+
+- `DESIGN.md`, `src/index.css` (all tokens), `src/components/ui.tsx`, `Clickable.tsx`, `Toast.tsx`, `TopNav.tsx`
+- everything in `design-system/`
+- the `<style>` blocks of `src-tauri/src/mobile.html`, `guest.html`, `attendance.html`, `android/assets/start.html`
+- `android/res/values/strings.xml` (app theme colours)
+- in any screen (`src/pages`, `src/components`, `src/App.tsx`): new hard-coded colours (`#hex`, `rgb()`, `bg-[#…]`)
+  or fonts
+
+The fingerprints live in `design-lock.json`, checked by `tools/design-guard.mjs` (run it yourself:
+`node tools/design-guard.mjs`).
+
+**Only the owner approves a design change.** With the owner's written approval for that exact change:
+make it, run `node tools/design-guard.mjs --update`, and put `[design-approved]` and the owner's words in the
+commit message. Never mark your own change as approved, never edit `design-lock.json` by hand, never weaken or
+skip the guard.
+
+---
+
+## 11. Checklist before you finish (every agent, every feature)
+
+1. I read this file and `AGENTS.md` first.
+2. I used existing components (§3), layouts (§4), patterns (§9) and tokens only; no new colours, fonts, sizes,
+   radius or shadows; no restyling of anything that exists.
+3. Button words follow §0.5; status colours follow §6; every number and row opens its detail.
+4. Light and dark mode both look right; the new screen sits next to an old one and looks like the same app.
+5. `node tools/design-guard.mjs` passes; `npx tsc -b` and `cargo test --lib` pass.
+

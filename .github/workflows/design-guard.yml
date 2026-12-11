@@ -1,0 +1,42 @@
+# The HoReCa One design is frozen (DESIGN.md). This check fails when a push or pull request changes the look:
+# locked design files (design-lock.json), hard-coded colours or fonts in screens, or the guard itself,
+# unless the change carries [design-approved] (only with the owner's written approval).
+name: Design guard
+
+on:
+  push:
+    branches: [setu-desktop]
+  pull_request:
+
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Check the design is unchanged
+        env:
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.sha }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PR_TEXT: ${{ github.event.pull_request.title }} ${{ github.event.pull_request.body }}
+        run: |
+          set -e
+          if [ -n "$PR_BASE" ]; then RANGE="$PR_BASE...$PR_HEAD"; else RANGE="$BEFORE..$AFTER"; fi
+          if ! git cat-file -e "${RANGE%%.*}" 2>/dev/null || [ "${BEFORE}" = "0000000000000000000000000000000000000000" ]; then RANGE="HEAD~1..HEAD"; fi
+          echo "Range: $RANGE"
+          APPROVED=no
+          if git log --format=%B "$RANGE" | grep -q '\[design-approved\]' || echo "$PR_TEXT" | grep -q '\[design-approved\]'; then APPROVED=yes; fi
+          CHANGED=$(git diff --name-only "$RANGE" -- design-lock.json tools/design-guard.mjs .github/workflows/design-guard.yml)
+          if [ -n "$CHANGED" ] && [ "$APPROVED" != yes ]; then
+            echo "::error::Design lock or guard changed without [design-approved]: $CHANGED"
+            echo "The design is frozen. Only the owner approves design changes (DESIGN.md §10)."
+            exit 1
+          fi
+          if [ "$APPROVED" = yes ]; then echo "::warning::This change is marked [design-approved]."; fi
+          node tools/design-guard.mjs --diff "$RANGE"

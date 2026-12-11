@@ -1,0 +1,13 @@
+# The owner reviews every change to the frozen design (DESIGN.md §10).
+/DESIGN.md                      @theinkthreadhub-crypto
+/AGENTS.md                      @theinkthreadhub-crypto
+/design-lock.json               @theinkthreadhub-crypto
+/tools/design-guard.mjs         @theinkthreadhub-crypto
+/.github/workflows/design-guard.yml @theinkthreadhub-crypto
+/src/index.css                  @theinkthreadhub-crypto
+/src/components/                @theinkthreadhub-crypto
+/design-system/                 @theinkthreadhub-crypto
+/src-tauri/src/mobile.html      @theinkthreadhub-crypto
+/src-tauri/src/guest.html       @theinkthreadhub-crypto
+/src-tauri/src/attendance.html  @theinkthreadhub-crypto
+/android/                       @theinkthreadhub-crypto

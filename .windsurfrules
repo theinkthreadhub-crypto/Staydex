@@ -1,0 +1,5 @@
+Read `AGENTS.md` and `DESIGN.md` fully before writing code. The UI, UX and design are frozen: never change or
+restyle existing screens, components, tokens, phone pages or the Android start screen. Build features only with
+existing components, layouts, patterns and tokens; no hard-coded colours or fonts. Locked files are checked by
+`tools/design-guard.mjs` (Design guard workflow); never edit the lock or mark work `[design-approved]`. If a
+feature needs something new in the design, stop and ask the owner.

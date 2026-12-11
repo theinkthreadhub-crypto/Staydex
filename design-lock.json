@@ -1,0 +1,22 @@
+{
+  "note": "Design lock. Changed only in a commit approved by the owner ([design-approved]). See DESIGN.md §10.",
+  "files": {
+    "DESIGN.md": "e58de5f52f7642cf14d452439f325a03da8bb53ab50911e039142b1d03f30b90",
+    "android/res/values/strings.xml": "0b28b1cb0b660408da973e3dd6ef6675e7e6fa0563b42defe6dbe04af21b56d4",
+    "design-system/README.md": "0d7166514674ea316792bfda7189b202afde55424497afb7680eb2024a28fcaa",
+    "design-system/components/Clickable.tsx": "6bbd3b5551002155f2beee4883f89dfef1fee0c2a69c44f8fc01a7122b2c16b9",
+    "design-system/components/Toast.tsx": "0a22c61e313eea90e3d8c8ede7ea279ab0ae093d01f4388229ca4832e9410d8e",
+    "design-system/components/ui.tsx": "ed99b44c247e090bbdd79318672ea660b40720367270b4a6eb5e642109c882b3",
+    "design-system/tokens.css": "7e9657a299ae285d377f02821045b629910894bc1a7af4d40923223979c24242",
+    "design-system/utils.ts": "7a9a92c9348c765da0a6da87109a622565962eec7422d1a1bc3c4182441c2413",
+    "src/components/Clickable.tsx": "6bbd3b5551002155f2beee4883f89dfef1fee0c2a69c44f8fc01a7122b2c16b9",
+    "src/components/Toast.tsx": "0a22c61e313eea90e3d8c8ede7ea279ab0ae093d01f4388229ca4832e9410d8e",
+    "src/components/TopNav.tsx": "e1d001c732c380dbbb0136d295a32bf5a8c30e172b7d4114e0fdf2162e4f08c6",
+    "src/components/ui.tsx": "ed99b44c247e090bbdd79318672ea660b40720367270b4a6eb5e642109c882b3",
+    "src/index.css": "7e9657a299ae285d377f02821045b629910894bc1a7af4d40923223979c24242",
+    "src-tauri/src/mobile.html#style": "17b3a7ec695546ae6ac524c1456bcaa5e0dbfbbe751050f233a364e25b4340f2",
+    "src-tauri/src/guest.html#style": "1c0945a8848644884ec799900a68eda307436a97582e00244db43be585bc43e0",
+    "src-tauri/src/attendance.html#style": "6d8b9b7d0d519f44c38f059e47025b7252cafd7752acaf3719b86534b10acc80",
+    "android/assets/start.html#style": "3bc8a837a4de6f7b2b4037e2a45789318772fa9b0a0eb859f212e51559de88d1"
+  }
+}

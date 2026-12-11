@@ -1,5 +1,9 @@
 # Setu — Business Suite (Desktop)
 
+> **Developers and AI agents:** read `AGENTS.md` and `DESIGN.md` before any work. The UI, UX and design are frozen;
+> build features with the existing components only. The **Design guard** check fails any design change.
+
+
 Offline-first billing software for Windows. **Tauri 2 + Rust + SQLite + React/TypeScript/Tailwind.**
 The client receives one `Setu-Setup.exe`; the app, database, fonts and icons are all inside it.
 
