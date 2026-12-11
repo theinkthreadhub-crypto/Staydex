@@ -1,0 +1,17 @@
+# The handbook in docs/ must keep up with the code (commands, routes, migrations). See docs/README.md.
+name: Docs check
+
+on:
+  push:
+    branches: [setu-desktop]
+  pull_request:
+
+jobs:
+  docs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - run: node tools/docs-check.mjs

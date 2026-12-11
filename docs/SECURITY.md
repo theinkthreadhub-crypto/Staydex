@@ -1,0 +1,43 @@
+# Security — locks and CCTV
+
+Last updated: 11 Dec 2026
+
+## Locks (who can get in)
+
+- **Sign-in:** mobile number + 4–6 digit PIN, Argon2-hashed (`auth.rs`). 5 wrong PINs for a number = 5 minutes wait
+  (desktop and phone).
+- **Roles and permissions:** Owner, Manager, Cashier, Waiter; the owner sets each role's permissions (Settings →
+  Users & roles). Every sensitive command checks `auth::can` in the backend; the screen also hides the button.
+  Cancel bill = owner / manager; delete bill = owner.
+- **Phone app:** a random 32-byte token per phone; the PC stores only its SHA-256 hash (`mobile_sessions`).
+  Removing a user or "Sign out" in Settings → Phone app ends it at once. Phone actions run as that person
+  (`auth::as_user`), so permissions and the audit log name them.
+- **Attendance** only on the shop Wi-Fi (refused when the call came through the cloud).
+- **Guests:** a random token per table QR; prices from the PC; sold-out items refused; cloud limits orders per
+  table and calls per IP.
+- **Cloud:** the PC uses a per-hotel sync key; new hotels get a temporary password that must be changed. Owner
+  "from anywhere" links and PC-off sign-ins are checked against hashes the PC sends; signing the phone out closes
+  them at the next update (≈ 24 s). Wrong keys and too many calls are limited per IP.
+- **Licence / features:** a vendor-signed feature key (ECDSA P-256, `licence.rs`); the private key never leaves the
+  vendor and is never in git.
+
+## Safe (what is protected)
+
+- Secrets (`cloud_key`, `feature_key`, Google Drive token, `*.pem`, keystores) never go to a screen, a phone or git.
+  `save_settings` refuses protected keys. The bill detail sent to phones has the shop's settings removed.
+- Google Drive backup token lives only in the cloud registry, scope `drive.file`.
+- The desktop window has a strict CSP (no remote scripts, no `blob:`).
+- Reports use fixed dimensions — no user text reaches SQL. All SQL uses parameters.
+- The LAN server answers only the phone app, guest QR and attendance routes; the cloud forwarder only `/m` paths.
+- One copy of the app at a time (local port lock).
+
+## CCTV (what is recorded)
+
+- **Audit log:** cancels, deletes, edits, price changes, sold out, logins, phone sign-outs, app bills, settings.
+  Settings → Logs (owner / manager), searchable, copyable.
+- **Error log:** printer, cloud, WhatsApp, screen and command failures (newest 2000).
+- **Print log:** every print and why it failed.
+
+## Report a problem
+
+Never paste secrets in issues or chats. Security problems go to the owner (Help 92772 08955).

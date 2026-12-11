@@ -1,0 +1,56 @@
+# Database — the store room
+
+Last updated: 11 Dec 2026 (migrations up to v18)
+
+SQLite, one file: `%APPDATA%\in.setu.business\` (Windows). Bundled inside the app; no server.
+
+## Rules
+
+- Money is integer **paise**. Item prices are stored **before GST**; `gst_incl` only remembers how it was typed.
+- Shared tables carry `uid` (UUID v7), `updated_at`, `deleted_at` for cloud sync.
+- Schema changes **only** by adding a new entry at the end of `MIGRATIONS` in `src-tauri/src/db.rs` (never edit
+  an old one). A migration starting with `-- nofk` runs with foreign keys off and is checked after.
+- Bills are never deleted from the table (`deleted_at` = cancelled; `hidden = 1` = deleted by the owner).
+- Secrets in `settings` (`cloud_key`, `feature_key`) are never sent to screens; `save_settings` refuses protected keys.
+
+## Tables
+
+| Area | Tables |
+| --- | --- |
+| Settings | `settings` (key / value; printing `print_*`, cloud `cloud_*`, bill numbering `bill_seq*`, permissions `perm_*`) |
+| Menu and items | `items` (kind menu / goods / service, price before GST, GST %, veg, stock, `off` = sold out) |
+| Bills | `bills`, `bill_lines`, `bill_payments` (split), `bill_edits` (history), `credit_balances` (dues) |
+| Restaurant / hotel | `hrc_tables`, `hrc_orders`, `hrc_order_lines`, `hrc_kots`, `kot_log`, `hrc_qr_requests`, `hrc_calls`, `hrc_rooms`, `hrc_stays` |
+| People | `users` (mobile, PIN hash, role), `customers`, `reservations`, `employees`, `attendance`, `att_punches`, `emp_advances`, `salaries` |
+| Money | `cashbook` (other income and expenses) |
+| Inventory | `materials`, `recipes`, `suppliers`, `purchases`, `purchase_lines`, `stock_moves`, `tokens` |
+| Phone app | `mobile_sessions` (token hash, user, device, `remote_hash`), `app_bills_in` (APP bills already added) |
+| Records and support | `audit_log`, `error_log` (newest 2000), `print_log` (newest 500), `documents` (licences, certificates), `wa_outbox` (with optional `file`) |
+
+## Migrations
+
+| v | Change |
+| --- | --- |
+| v1 | Base schema: settings, items, bills, bill_lines, credit_balances |
+| v2 | HoReCa: menu flags, tables, orders, KOTs, QR requests, rooms, stays, WhatsApp outbox, audit log, users |
+| v3 | Split payments, customers, reservations, cash book, staff and salary |
+| v4 | Customers known by name only |
+| v5 | `items.gst_incl` |
+| v6 | Bill edit / cancel history, KOT log |
+| v7 | Inventory, online channel, tokens |
+| v8 | Waiter role allowed in users |
+| v9 | `bills.hidden` (deleted bills kept for the record) |
+| v10 | Counter running bills (open orders with no table / room) |
+| v11 | Business documents inside the database |
+| v12 | Guest calls, staff IN / OUT punches, attendance PINs |
+| v13 | Print log and error log |
+| v14 | `wa_outbox.file` (WhatsApp documents) |
+| v15 | `mobile_sessions` (phone app sign-ins, token hashes only) |
+| v16 | `items.off` (sold out) |
+| v17 | `mobile_sessions.remote_hash` (owner "from anywhere" link) |
+| v18 | `app_bills_in` (bills made in the app while the PC was off, added once) |
+
+## Backups
+
+Daily copy in the app data folder (newest 7 kept, `db::KEEP_BACKUPS`), an optional second folder (pen drive), and
+the cloud copy / Google Drive backup when the cloud is connected. Restore: Settings → Backup.

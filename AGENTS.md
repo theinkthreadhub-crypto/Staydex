@@ -25,7 +25,21 @@ The owner's rule: **the UI, the UX and the design of HoReCa One stay exactly as 
 
 Run `node tools/design-guard.mjs` before you finish. If it fails, undo your design change.
 
-## 2. Project facts
+## 2. The handbook (`docs/`) — read it, and keep it up to date
+
+`docs/README.md` explains the whole system like a building: Architecture (the plan), UI (beauty), UX (comfort),
+Frontend (doors and switches), Backend (wiring and plumbing), Database (store room), API (connections),
+Security (locks and CCTV), Testing (strength checks), Deployment (ready to use), Maintenance (regular care).
+
+- Read the files for the part you change before you change it.
+- **In the same commit**, update the matching file (and its "Last updated" line) whenever you change that part:
+  a migration → `DATABASE.md`; a command / route / cloud endpoint → `API.md`; a module or thread → `BACKEND.md`
+  (and `ARCHITECTURE.md` if the big picture moves); a screen or flow → `FRONTEND.md` / `UX.md`; sign-in,
+  permissions, secrets or limits → `SECURITY.md`; tests → `TESTING.md`; builds or releases → `DEPLOYMENT.md`;
+  backups, logs, support, known gaps → `MAINTENANCE.md`.
+- `node tools/docs-check.mjs` (GitHub **Docs check**) fails when a command, route or migration is undocumented.
+
+## 3. Project facts
 
 - Tauri 2 (Rust, SQLite) + React/TypeScript/Tailwind v4. Backend in `src-tauri/src/`, frontend in `src/`.
 - Phone app: `src-tauri/src/mobile.rs` (API at `/m/api/*`) + `mobile.html` (page). Guest QR: `guest.html`, `lan.rs`.
@@ -36,8 +50,8 @@ Run `node tools/design-guard.mjs` before you finish. If it fails, undo your desi
 - Database changes only by adding a new entry at the end of `MIGRATIONS` in `src-tauri/src/db.rs`.
 - Secrets (`cloud_key`, `feature_key`, Google tokens, `*.pem`, keystores) never go to the UI or into git.
 
-## 3. Before you finish
+## 4. Before you finish
 
-1. `node tools/design-guard.mjs` (design unchanged)
+1. `node tools/design-guard.mjs` (design unchanged) and `node tools/docs-check.mjs` (handbook up to date)
 2. `npx tsc -b` and `cargo test --lib`
 3. Look at the new screen next to an existing one: same app, same look.

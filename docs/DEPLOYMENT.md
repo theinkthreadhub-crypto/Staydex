@@ -1,0 +1,35 @@
+# Deployment — making the building ready to use
+
+Last updated: 11 Dec 2026
+
+## Desktop (Windows)
+
+1. Bump the version in **three** files: `src-tauri/tauri.conf.json`, `package.json`, `src-tauri/Cargo.toml`.
+2. Run the checks in `TESTING.md`; commit; `git push origin HEAD:setu-desktop` (repo `theinkthreadhub-crypto/Staydex`).
+   Never push to `main` of that repo.
+3. **Build Windows installer** (`.github/workflows/build-windows.yml`) builds the WhatsApp engine, runs the Rust
+   tests and makes `HoReCa-One-Setup-<ver>.exe` and `HoReCa-One-Setup-<ver>-Offline.exe` (WebView2 inside),
+   published as release `horeca-v<ver>`.
+4. Clients get it by **Settings → Updates** (`check_update` reads the Staydex releases) or the installer link.
+   Installing never touches the data folder.
+
+## Phone app (Android)
+
+- `android/` → **Build HoReCa One app** (`build-android.yml`, no Gradle) → release `horeca-app-v<versionName>`,
+  `HoReCa-One-App-<ver>.apk`. Bump `versionCode` and `versionName` in `android/AndroidManifest.xml`.
+- Signing uses repo secrets `HORECA_APP_KEYSTORE` / `HORECA_APP_KSPASS`. **Not set yet:** each build signs with a
+  one-time key, so a new APK needs the old app uninstalled first. Set the secrets (owner decision) to fix this.
+- Most phone changes need **no new APK**: the page (`mobile.html`) comes from the PC (and the cloud copy).
+  Update the download link in `src/pages/SettingsPhone.tsx` (`APP_URL`) when a new APK is released.
+
+## Cloud
+
+- Repo `theinkthreadhub-crypto/hotel-erp`, folder `cloud/`. A push to branch `ccr-89eaafa4-mxbfj2`
+  (`git -c push.negotiate=true push origin ccr-live:ccr-89eaafa4-mxbfj2`) deploys worker `setu-cloud` through
+  `setu-cloud-deploy.yml`. Secrets stay in Cloudflare (`keep_vars`).
+- New page paths need `run_worker_first` in `cloud/wrangler.toml` (`/o/*`, `/r/*`, `/m/*` are there).
+- Deploy only with the owner's go-ahead; check the live route after the run.
+
+## Commit rules
+
+Imperative summary, a body that says why, and the trailer lines used in this repo. Secrets never in git.

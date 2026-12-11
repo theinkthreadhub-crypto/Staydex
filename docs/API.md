@@ -1,0 +1,86 @@
+# API — what connects the parts
+
+Last updated: 11 Dec 2026
+
+Four ways the parts talk. Money is always paise; prices and totals are always computed by the PC.
+
+## 1. Desktop screens → Rust (Tauri commands)
+
+Called only through `src/lib/api.ts` (`call(cmd, args)`); defined in `src-tauri/src/lib.rs` and registered in
+`generate_handler!`. Each command checks permissions in the backend.
+
+| Area | Commands |
+| --- | --- |
+| Setup, sign-in, users and permissions | `get_settings`, `save_settings`, `setup_business`, `has_users`, `login`, `logout`, `list_users`, `add_user`, `remove_user`, `permissions`, `set_role_perms`, `set_edition`, `pick_path`, `open_link` |
+| Menu and items | `list_items`, `save_item`, `delete_item`, `set_item_off`, `import_items` |
+| Counter billing and bills | `list_bills`, `next_bill_no`, `save_bill`, `stats`, `mark_all_synced`, `cancel_bill`, `delete_bill`, `edit_bill`, `bill_history`, `bill_detail`, `open_counter_order`, `list_running`, `counter_kot`, `fy_sessions`, `import_bills` |
+| Tables, orders, KOT and QR | `list_tables`, `add_table`, `open_table`, `get_order`, `add_order_item`, `set_line_qty`, `set_order_customer`, `send_kot`, `bill_order`, `cancel_order`, `list_qr_requests`, `accept_qr_request`, `reject_qr_request`, `lan_info`, `list_kots`, `kots_after`, `latest_kot_no`, `list_calls`, `done_call`, `qr_links` |
+| Rooms and bookings | `list_rooms`, `check_in`, `room_service_order`, `check_out`, `set_room_status`, `save_reservation`, `list_reservations`, `set_reservation_status` |
+| Reports and exports | `run_report`, `day_book`, `send_day_book`, `bill_register`, `register_summary`, `report_bills`, `send_report_whatsapp`, `export_csv`, `save_download` |
+| Customers, dues, cash and CRM | `list_customers`, `find_customer`, `save_customer`, `customer_bills`, `list_dues`, `receive_due`, `add_cash`, `list_cash`, `delete_cash`, `crm_audience`, `send_offer` |
+| Staff, attendance and salary | `list_employees`, `save_employee`, `get_attendance`, `mark_attendance`, `add_advance`, `salary_sheet`, `pay_salary`, `attendance_link`, `set_att_pin`, `att_punches` |
+| Inventory and purchase | `list_materials`, `save_material`, `delete_material`, `adjust_stock`, `list_moves`, `get_recipe`, `recipe_items`, `save_recipe`, `list_suppliers`, `save_supplier`, `pay_supplier`, `save_purchase`, `list_purchases`, `cancel_purchase` |
+| Tokens, outlets, licence and updates | `list_tokens`, `set_token`, `open_token_tv`, `outlet_links`, `set_outlet_links`, `outlets`, `licence_info`, `apply_feature_key`, `check_update`, `install_update`, `install_update_file` |
+| Printing | `list_printers`, `print_bill`, `print_kot`, `print_order`, `print_test`, `print_preview`, `printer_health`, `clear_print_queue`, `set_printing_paused`, `print_history` |
+| Logs and documents | `audit_log`, `error_log`, `log_error`, `clear_error_log`, `list_documents`, `add_document`, `open_document`, `remove_document` |
+| Cloud and phone app | `cloud_status`, `cloud_link`, `cloud_save`, `cloud_test`, `cloud_sync_now`, `mobile_info`, `mobile_sign_out` |
+| WhatsApp | `wa_status`, `wa_start`, `wa_stop`, `wa_logout`, `wa_recent`, `wa_retry`, `wa_test`, `wa_send_text` |
+| Backup | `backup_info`, `backup_now`, `set_backup_dir`, `restore_backup` |
+## 2. Phone app → PC (`/m/api/*`, `src-tauri/src/mobile.rs`)
+
+Header `X-Setu-Token` (from login). The same calls come over the cloud as `/api/relay/m/<call>` with
+`X-Setu-Hotel`; the PC marks those `X-Setu-Via: cloud`.
+
+| Method | Route | Does | Permission |
+| --- | --- | --- | --- |
+| GET | `/m` | The phone page | — |
+| GET | `/m/api/ping` | Shop name, version, cloud address (open to all, no private data) | — |
+| POST | `/m/api/login` | Mobile + PIN → token, name, role, permissions | 5 wrong PINs = 5 min wait |
+| POST | `/m/api/logout` | Ends this phone's session | signed in |
+| GET | `/m/api/home` | Today (Day Book if allowed), running total, guest calls, own attendance | signed in |
+| GET | `/m/api/tables` | Tables with running amount, unsent items, QR waiting; guest calls | signed in |
+| GET | `/m/api/menu` | Menu: price + GST, base price, GST %, sold out | signed in |
+| GET | `/m/api/order/:table` | The table's open order | signed in |
+| POST | `/m/api/order/:table/kot` | Add lines and send one KOT (printed on the PC) | signed in |
+| POST | `/m/api/order/:table/print` | Print the running bill at the counter | signed in |
+| POST | `/m/api/order/:table/preview` | Bill totals with a discount | `billing` |
+| POST | `/m/api/order/:table/bill` | Settle the bill (Cash / UPI / Card / Due / split) | `billing`, `discount`, `due` |
+| POST | `/m/api/line/:id` | Change a line's quantity (sent lines: `kot_cancel`) | signed in |
+| POST | `/m/api/call/:id/done` | Clear a guest call | signed in |
+| GET | `/m/api/bills` | Bill register + totals + Day Book for a range | `reports` |
+| GET | `/m/api/bill/:no` | One bill (without the shop's settings) | `reports` |
+| POST | `/m/api/item/:id` | Change an item's price or sold out | `menu` |
+| POST | `/m/api/remote` | Owner "from anywhere" link (needs cloud) | `reports`, owner / manager |
+| POST | `/m/api/attendance` | IN / OUT with attendance PIN (refused over the cloud) | signed in |
+
+## 3. Guests and staff on the Wi-Fi (`src-tauri/src/lan.rs`)
+
+| Method | Route | Does |
+| --- | --- | --- |
+| GET | `/` | Short text page |
+| GET | `/t/:token` | Guest QR page for the table |
+| GET | `/api/menu/:token` | Menu for guests (price + GST, sold-out hidden) |
+| POST | `/api/order/:token` | Guest order → QR request for the staff to accept |
+| GET | `/api/status/:token` | The table's order so far |
+| POST | `/api/call/:token` | Call waiter / water / bill |
+| GET | `/a/:code` | Attendance page (daily code) |
+| POST | `/api/att/:code` | IN / OUT with mobile + attendance PIN |
+
+## 4. PC and phones ↔ cloud (`hotel-erp/cloud/src/worker.js`)
+
+PC calls carry `X-Setu-Hotel` + `X-Setu-Sync` (sync key). Public calls carry `X-Setu-Hotel` only.
+
+| Route | Who | Does |
+| --- | --- | --- |
+| `POST /api/sync/ops` | PC | Bill sync envelope (`cloud.rs`) |
+| `POST /api/relay/publish` · `/pull` · `/ack` · `/status` | PC | Cloud QR: menu up, guest orders / calls down, table status up |
+| `GET /o/<HOTEL>/<token>`, `/api/relay/g/*` | guest | Cloud QR page and its calls |
+| `POST /api/relay/owner` | PC | Snapshot, owner link hashes, owner / manager sign-in hashes, menu |
+| `POST /api/relay/page` | PC | Phone page copy for PC-off mode |
+| `POST /api/relay/rpc/wait` · `/rpc/reply` | PC | Phone over the internet: wait for calls, answer them |
+| `GET /m/<HOTEL>`, `/api/relay/m/*` | phone | Phone app through the cloud (forwarded to the PC) |
+| `GET /api/relay/c/state` · `/c/home` · `/c/menu` · `POST /c/bill` · `GET /c/bill/:no` | owner phone | PC-off mode: numbers, menu, APP bills |
+| `POST /api/relay/c/pending` · `/c/done` | PC | Collect APP bills and confirm them |
+| `GET /r/<HOTEL>`, `/api/relay/r/snap` | owner browser | Owner read-only page (`X-Remote-Key`) |
+
+Change a route or command → update this file in the same commit (`node tools/docs-check.mjs`).

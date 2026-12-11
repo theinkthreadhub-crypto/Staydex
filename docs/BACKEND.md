@@ -1,0 +1,38 @@
+# Backend — electricity and water inside the walls
+
+Last updated: 11 Dec 2026
+
+Rust (Tauri 2) in `src-tauri/src/`. Every screen action is a Tauri command in `lib.rs`; the work is done in the
+modules below. One SQLite connection behind a mutex for commands; background threads open their own connection.
+
+| Module | Job |
+| --- | --- |
+| `lib.rs` | App start, single-instance lock, all Tauri commands (`generate_handler!`), scheduler, `printed_on` (print + print log) |
+| `db.rs` | Schema and migrations, settings, items, bills (`insert_bill`, `save_bill`, `compute_totals`, bill numbers, cancel / delete / edit), backups, audit log, error log, WhatsApp outbox, app-bill import |
+| `horeca.rs` | Tables, orders, KOTs, QR requests, rooms and stays, counter running bills, `bill_order` |
+| `biz.rs` | Customers and dues, reservations, cash book, staff, attendance, advances, salary |
+| `ops.rs` | Inventory (materials, recipes, purchase, stock moves), online channels, tokens, outlets, updates |
+| `reports.rs` | Report engine (fixed dimensions, no user SQL), Day Book, bill register and its totals |
+| `print.rs` | ESC/POS thermal and A4 jobs, Windows printer queue / IP:9100, printer health, bill detail |
+| `auth.rs` | Users (mobile + PIN, Argon2), roles and permissions (`PERMS`, `can`, `perms_of`), per-request phone user (`as_user`) |
+| `licence.rs` | Feature key (vendor-signed, ECDSA P-256): which modules a client has |
+| `cloud.rs` | Cloud link (hotel code, temporary-password flow), bill sync, cloud status |
+| `relay.rs` | Cloud QR relay, owner snapshot and PC-off data, app-bill pull, phone-over-internet forwarder |
+| `lan.rs` | LAN server (axum :8787): guest QR, attendance; mounts `mobile.rs` |
+| `mobile.rs` | Phone app API `/m/api/*`, sessions, owner snapshot builder |
+| `guestx.rs` | Guest calls, table status for guests, attendance codes and punches |
+| `importer.rs` | Bulk upload from Excel / CSV (menu, old bills) |
+| `wa.rs` | WhatsApp bridge process and outbox worker (text and documents) |
+
+## Business rules the backend enforces
+
+- Money in integer paise; prices before GST are stored; totals via `db::compute_totals` (discount before GST,
+  total rounded to the rupee). Guests see price + GST (`db::with_gst`).
+- Prices always come from the database (desktop, phone, QR). The cloud's APP bills use the menu the PC last sent.
+- Every sensitive action checks a permission in the backend (`auth::can`), whatever the screen shows.
+- Bills: never removed. Cancel (owner / manager) keeps them as Cancelled; delete (owner) keeps them hidden but in
+  the register's "Cancelled & deleted". Neither counts in sales.
+- Bill numbers: `PREFIX/26-27/00001`, new series every financial year; phone bills made while the PC was off keep
+  their own `APP/26-27/00001` series.
+- Audit log for every change that matters (who, when, what).
+- Printing is skipped while "Stop printing" is on; every print result goes to the print log.

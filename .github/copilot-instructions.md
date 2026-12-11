@@ -9,3 +9,5 @@ Before any change, read `AGENTS.md` and `DESIGN.md` in full.
 - Locked files are checked by the **Design guard** workflow (`design-lock.json`, `tools/design-guard.mjs`).
   Do not edit them, the lock or the guard, and never add `[design-approved]` yourself.
 - If a feature needs anything new in the design, stop and ask the owner.
+- Read the handbook in `docs/` for the part you change, and update the matching file in the same commit
+  (`node tools/docs-check.mjs` must pass).
