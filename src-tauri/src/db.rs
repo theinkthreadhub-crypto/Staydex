@@ -488,6 +488,12 @@ const MIGRATIONS: &[&str] = &[
     // v17: a phone signed in as owner / manager can also open the shop's numbers from anywhere (through the cloud);
     // only a hash of that link's key is kept, and signing the phone out removes it
     "ALTER TABLE mobile_sessions ADD COLUMN remote_hash TEXT NOT NULL DEFAULT '';",
+    // v18: bills made in the phone app while this PC was off, once added here (so none is added twice)
+    "CREATE TABLE app_bills_in (
+        id      TEXT PRIMARY KEY,
+        bill_no TEXT NOT NULL,
+        at      TEXT NOT NULL
+     );",
 ];
 
 #[cfg(test)]
@@ -768,6 +774,8 @@ pub struct NewBill {
 thread_local! {
     /// Date of the bill being written (None = today). Set only around one save, inside its transaction.
     static BILL_DAY: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+    /// Number and time of a bill made in the phone app while this PC was off (it keeps them). Set only around one save.
+    static BILL_FIXED: std::cell::RefCell<Option<(String, String)>> = const { std::cell::RefCell::new(None) };
 }
 
 /// Day the next bill is written on.
@@ -900,7 +908,7 @@ fn bill_no(conn: &Connection, save: bool) -> Res<String> {
         // first bill of this numbering in the year: carry on from the bills already made this year
         None => conn
             .query_row(
-                "SELECT COUNT(*) FROM bills WHERE day BETWEEN ?1 AND ?2 AND source != 'import'",
+                "SELECT COUNT(*) FROM bills WHERE day BETWEEN ?1 AND ?2 AND source != 'import' AND no NOT LIKE 'APP/%'",
                 params![format!("{start}-04-01"), format!("{}-03-31", start + 1)],
                 |r| r.get::<_, i64>(0),
             )
@@ -976,10 +984,20 @@ pub fn insert_bill(
     let t = compute_totals(&lines.iter().map(|l| (l.price, l.qty, l.gst)).collect::<Vec<_>>(), discount);
     let (mode, parts) = settle_parts(mode, split, t.total)?;
     let mode = mode.as_str();
-    let no = next_no(tx)?;
+    let fixed = BILL_FIXED.with(|f| f.borrow().clone());
+    let no = match &fixed {
+        Some((n, _)) => n.clone(),
+        None => next_no(tx)?,
+    };
     let day = bill_day();
     // a back- or forward-dated bill keeps the time of day it was made
-    let now = { let n = now_iso(); if day == today() { n } else { format!("{day}{}", &n[10..]) } };
+    let now = match fixed {
+        Some((_, at)) => at,
+        None => {
+            let n = now_iso();
+            if day == today() { n } else { format!("{day}{}", &n[10..]) }
+        }
+    };
     let customer = if customer.trim().is_empty() { "Walk-in Customer".to_string() } else { customer.trim().to_string() };
     let phone = phone10(phone);
     tx.execute(
@@ -1257,6 +1275,73 @@ pub fn save_bill(conn: &mut Connection, input: NewBill) -> Res<BillSummary> {
     bill.token = crate::ops::assign_token(&tx, bill_id)?;
     tx.commit().map_err(e)?;
     Ok(bill)
+}
+
+/// A bill the owner made in the phone app while this PC was off (kept by the cloud, numbered APP/26-27/00001).
+#[derive(Deserialize, Debug, Clone)]
+pub struct AppBill {
+    pub id: String,
+    pub no: String,
+    pub day: String,
+    pub at: String,
+    pub user: String,
+    pub role: String,
+    pub mode: String,
+    #[serde(default)]
+    pub discount: i64,
+    #[serde(default)]
+    pub customer: String,
+    #[serde(default)]
+    pub phone: String,
+    #[serde(default)]
+    pub split: Vec<Pay>,
+    pub lines: Vec<AppLine>,
+    pub total: i64,
+}
+
+#[derive(Deserialize, Debug, Clone)]
+pub struct AppLine {
+    pub item_id: i64,
+    pub qty: i64,
+    /// price before GST and GST % as charged (from the menu the PC last sent the cloud)
+    pub price: i64,
+    pub gst: i64,
+}
+
+/// Adds an app bill with its own number, day and time, the prices it was charged at, and its stock and due.
+/// Done once per bill (app_bills_in); a bill already added returns its number again.
+pub fn import_app_bill(conn: &mut Connection, b: &AppBill) -> Res<String> {
+    if let Some(no) = conn.query_row("SELECT bill_no FROM app_bills_in WHERE id=?1", params![b.id], |r| r.get::<_, String>(0)).optional().map_err(e)? {
+        return Ok(no);
+    }
+    let ok_no = b.no.starts_with("APP/") || b.no.starts_with("APP-");
+    if !ok_no || b.no.len() > 30 || chrono::NaiveDate::parse_from_str(&b.day, "%Y-%m-%d").is_err() || b.at.len() < 16 || !b.at.starts_with(&b.day) {
+        return Err(format!("App bill {} is not valid", b.no));
+    }
+    if b.lines.is_empty() || b.lines.len() > 200 || b.lines.iter().any(|l| l.qty < 1 || l.qty > 10_000 || l.price < 0 || !(0..=28).contains(&l.gst)) {
+        return Err(format!("App bill {} has invalid items", b.no));
+    }
+    let tx = conn.transaction().map_err(e)?;
+    if tx.query_row("SELECT 1 FROM bills WHERE no=?1", params![b.no], |_| Ok(())).optional().map_err(e)?.is_none() {
+        let mut lines = Vec::with_capacity(b.lines.len());
+        for l in &b.lines {
+            let item = get_item(&tx, l.item_id).map_err(|_| format!("App bill {}: an item was deleted on the PC", b.no))?;
+            lines.push(PricedLine { item_id: item.id, name: item.name, qty: l.qty, price: l.price, gst: l.gst, track_stock: item.track_stock });
+        }
+        BILL_DAY.with(|d| *d.borrow_mut() = Some(b.day.clone()));
+        BILL_FIXED.with(|f| *f.borrow_mut() = Some((b.no.clone(), b.at.clone())));
+        let saved = crate::auth::as_user(&b.user, &b.role, || insert_bill(&tx, &b.customer, &b.phone, &b.mode, "counter", &lines, b.discount, &b.split));
+        BILL_DAY.with(|d| *d.borrow_mut() = None);
+        BILL_FIXED.with(|f| *f.borrow_mut() = None);
+        let (_, bill) = saved?;
+        if bill.total != b.total {
+            log_error(&tx, "app bill", &format!("{} total differs: app ₹{:.2}, PC ₹{:.2}", b.no, b.total as f64 / 100.0, bill.total as f64 / 100.0), "");
+        }
+        crate::auth::as_user(&b.user, &b.role, || audit(&tx, "app_bill_added", &format!("{} made in the phone app while the PC was off", b.no)))?;
+    }
+    tx.execute("INSERT INTO app_bills_in(id, bill_no, at) VALUES (?1,?2,?3)", params![b.id, b.no, now_iso()]).map_err(e)?;
+    tx.commit().map_err(e)?;
+    Ok(b.no.clone())
 }
 
 /// Recent bills — always paged (limit/offset), never all at once.

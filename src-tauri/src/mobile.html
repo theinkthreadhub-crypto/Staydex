@@ -89,13 +89,24 @@ if (app && !store.get('ho_token') && app.getToken()) { store.set('ho_token', app
 let token = store.get('ho_token'), me = JSON.parse(store.get('ho_me') || 'null'), tab = 'home', timer = 0
 const can = (p) => !!me && (me.role === 'owner' || (me.perms || []).includes(p))
 
+// OFF: the shop PC is off; the cloud serves this page and keeps the owner's work (today's numbers, new bills)
+const OFF = !!(CLOUD && CLOUD.offline)
 async function api(path, body) {
   const h = { 'Content-Type': 'application/json', 'X-Setu-Token': token }
   if (CLOUD) h['X-Setu-Hotel'] = CLOUD.hotel
-  const r = await fetch((CLOUD ? '/api/relay/m/' : '/m/api/') + path, { method: body === undefined ? 'GET' : 'POST', headers: h, body: body === undefined ? undefined : JSON.stringify(body) })
+  const base = OFF ? '/api/relay/c/' : CLOUD ? '/api/relay/m/' : '/m/api/'
+  let r
+  try {
+    r = await fetch(base + path, { method: body === undefined ? 'GET' : 'POST', headers: h, body: body === undefined ? undefined : JSON.stringify(body) })
+  } catch (e) {
+    // the shop PC stopped answering on the Wi-Fi: carry on through the cloud
+    if (!CLOUD && app && typeof app.cloud === 'function' && app.cloud()) { app.openCloud(); throw new Error('Switching to the internet…') }
+    throw new Error('No connection')
+  }
   let d = {}
   try { d = await r.json() } catch {}
-  if (r.status === 401 && path !== 'login') { signOut(true); throw new Error(d.error || 'Please sign in') }
+  if (d.code === 'PC_OFFLINE' && CLOUD && !OFF) { location.reload(); throw new Error('The shop PC is off') }
+  if (r.status === 401 && path !== 'login') { if (OFF) throw new Error(d.error || 'Please sign in'); signOut(true); throw new Error(d.error || 'Please sign in') }
   if (!r.ok) throw new Error(d.error || 'Could not connect to the shop PC')
   return d
 }
@@ -118,6 +129,11 @@ const svg = (k) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" s
 let pin = ''
 async function showLogin(msg = '') {
   clearInterval(timer)
+  if (OFF) {
+    $('app').innerHTML = `<div class="login"><div class="logo">H</div><h1>Shop PC is off</h1><div class="sub" style="line-height:1.5">While the shop PC is off, the owner or a manager who signed in on this phone before can still see today's numbers and make bills. Sign in once while the PC is on.</div>
+      <button class="btn" style="margin-top:20px" type="button" onclick="location.reload()">Try again</button><div class="foot">HoReCa One · Help 92772 08955</div></div>`
+    return
+  }
   let shop = ''
   try { const p = await api('ping'); shop = p.shop; keepCloud(p) } catch {}
   pin = ''
@@ -165,6 +181,7 @@ function render() {
   $('kbar')?.remove()
   if (!token || !me) return showLogin()
   clearInterval(timer)
+  if (OFF) return offRender()
   const tabs = [['home', 'Home'], ['tables', 'Tables'], ...(can('reports') ? [['bills', 'Bills']] : []), ...(can('menu') ? [['menu', 'Menu']] : []), ['me', 'Me']]
   $('app').innerHTML = `<header><div class="sub" id="hsub">${esc(me.shop)}${CLOUD ? ' · <span style="color:var(--blue)">over internet</span>' : ''}</div><h1 id="htitle"></h1></header><main id="main"></main>
     <nav>${tabs.map(([k, l]) => `<button type="button" class="${tab === k ? 'on' : ''}" data-tab="${k}">${svg(k)}${l}</button>`).join('')}</nav>`
@@ -173,6 +190,149 @@ function render() {
 }
 const title = (t) => ($('htitle').textContent = t)
 const fail = (e) => { const m = $('main'); if (m) m.innerHTML = `<div class="empty">${esc(e.message)}<br><br><button class="btn sec" style="max-width:220px" onclick="render()">Try again</button></div>` }
+
+// ------------------------------------------------------------ shop PC off (owner / manager through the cloud)
+const totalsOf = (lines, discount) => {
+  const subtotal = lines.reduce((a, l) => a + l.price * l.qty, 0)
+  const d = Math.max(0, Math.min(discount, subtotal))
+  const f = subtotal > 0 ? (subtotal - d) / subtotal : 0
+  const gst = Math.round(lines.reduce((a, l) => a + (l.price * l.qty * l.gst) / 100, 0) * f)
+  const raw = subtotal - d + gst
+  const total = Math.round(raw / 100) * 100
+  return { subtotal, discount: d, gst, round_off: total - raw, total }
+}
+let offTimer = 0
+function offRender() {
+  const tabs = [['home', 'Home'], ['newbill', 'New bill'], ['bills', 'Bills'], ['me', 'Me']]
+  if (!tabs.some(([k]) => k === tab)) tab = 'home'
+  ICON.newbill = '<path d="M12 5v14M5 12h14"/>'
+  $('app').innerHTML = `<header><div class="sub" id="hsub">${esc(me.shop)} · <span style="color:var(--amber)">shop PC off</span></div><h1 id="htitle"></h1></header><main id="main"></main>
+    <nav>${tabs.map(([k, l]) => `<button type="button" class="${tab === k ? 'on' : ''}" data-tab="${k}">${svg(k)}${l}</button>`).join('')}</nav>`
+  $('app').querySelectorAll('[data-tab]').forEach((b) => (b.onclick = () => { tab = b.dataset.tab; sheet(''); offRender() }))
+  ;({ home: offHome, newbill: offNew, bills: offBills, me: meView })[tab]()
+  // back to the full app as soon as the PC is on again
+  clearInterval(offTimer)
+  offTimer = setInterval(async () => { try { const s = await api('state'); if (s.pc) location.reload() } catch {} }, 20000)
+}
+const ago = (iso) => { if (!iso) return 'never'; const m = Math.round((Date.now() - new Date(iso).getTime()) / 60000); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : new Date(iso).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: 'numeric', minute: '2-digit' }) }
+async function offHome() {
+  title('Today')
+  try {
+    const d = await api('home')
+    if (d.me) { me.perms = d.me.perms; me.role = d.me.role }
+    const s = d.snap || {}, b = s.day_book
+    const sameDay = s.today === d.today
+    let h = `<div class="card" style="background:var(--asoft)"><b style="color:var(--amber)">The shop PC is off or offline</b><div class="muted" style="font-size:14px;margin-top:4px;line-height:1.45">Numbers from the PC: last update ${esc(ago(d.at))}. Bills you make here get the APP number series and are added on the PC by themselves when it is on.</div></div>`
+    if (b) {
+      const pcSale = sameDay ? b.sales : 0
+      h += `<div class="card"><h3>Sale today</h3><div class="big">${rs(pcSale + d.app.total)}</div>
+        <div class="row"><span>On the PC till ${esc(d.at ? time(d.at) : '—')} <span class="muted">· ${sameDay ? b.bills : 0} bills</span></span><b>${rs(pcSale)}</b></div>
+        <div class="row"><span>Made in this app <span class="muted">· ${d.app.bills} bills</span></span><b>${rs(d.app.total)}</b></div>
+        ${sameDay ? b.by_mode.map(([m, n, a]) => `<div class="row"><span class="muted">${esc(m === 'Credit' ? 'Due' : m)} · ${n} (PC)</span><span class="muted">${rs(a)}</span></div>`).join('') : ''}
+        ${sameDay ? `<div class="row"><span>Cash in hand (PC)</span><b>${rs(b.cash_in_hand)}</b></div><div class="row"><span>Expenses (PC)</span><b>${rs(b.expense)}</b></div>` : `<div class="muted" style="font-size:14px">The PC has not sent today's numbers yet.</div>`}</div>`
+      if (s.yesterday) h += `<div class="grid" style="grid-template-columns:1fr 1fr"><div class="card"><h3>Yesterday</h3><div class="b" style="font-size:22px">${rs(s.yesterday.total)}</div><div class="muted b">${s.yesterday.bills} bills</div></div>
+        <div class="card"><h3>This month</h3><div class="b" style="font-size:22px">${rs(s.month.total + d.app.total)}</div><div class="muted b">${s.month.bills + d.app.bills} bills</div></div></div>`
+    }
+    h += `<div class="card"><h3>Tables at the last update</h3>${(s.open || []).length ? s.open.map((t) => `<div class="row"><span><b>${esc(t.name)}</b> <span class="muted">${t.since ? 'since ' + time(t.since) : ''}</span></span><b>${rs(t.amount)}</b></div>`).join('') : '<div class="muted">No table running</div>'}</div>
+      <button class="btn" type="button" onclick="tab='newbill';offRender()">Make a bill</button>`
+    if (tab === 'home') $('main').innerHTML = h
+  } catch (e) { fail(e) }
+}
+let offMenu = null
+async function offNew() {
+  title('New bill')
+  try {
+    if (!offMenu) offMenu = await api('menu')
+    menu = offMenu; cart = cart || {}; cat = 'All'
+    const cats = ['All', ...new Set(menu.items.map((i) => i.cat))]
+    $('main').innerHTML = `<input class="search" id="q" placeholder="Search item or code" value="${esc(q)}">
+      <div class="chips">${cats.map((c) => `<button class="chip ${c === cat ? 'on' : ''}" type="button" data-cat="${esc(c)}">${esc(c)}</button>`).join('')}</div><div id="items"></div>`
+    $('q').oninput = (e) => { q = e.target.value; offItems() }
+    $('main').querySelectorAll('[data-cat]').forEach((b) => (b.onclick = () => { cat = b.dataset.cat; $('main').querySelectorAll('[data-cat]').forEach((x) => x.classList.toggle('on', x === b)); offItems() }))
+    offItems()
+  } catch (e) { fail(e) }
+}
+function offItems() {
+  drawItems(0)
+  const n = Object.values(cart).reduce((a, b) => a + b, 0)
+  if (n && $('kot')) {
+    const t = totalsOf(offLines(), 0)
+    $('kot').textContent = `Make bill · ${n} item${n > 1 ? 's' : ''} · ${rs(t.total)}`
+    $('kot').onclick = offSettle
+  }
+}
+const offLines = () => menu.items.filter((i) => cart[i.id]).map((i) => ({ item_id: i.id, name: i.name, qty: cart[i.id], price: i.base, gst: i.gst }))
+function offSettle() {
+  pay = { mode: 'Cash', split: {}, disc: '' }
+  const modes = [['Cash', 'Cash'], ['UPI', 'UPI'], ['Card', 'Card'], ...(can('due') ? [['Credit', 'Due']] : []), ['Split', 'Split']]
+  sheet(`<h2>Bill</h2><div id="tot"></div>
+    ${can('discount') ? `<label for="disc">Discount (₹)</label><input class="f" id="disc" inputmode="decimal" placeholder="0">` : ''}
+    <label>Paid by</label><div class="chips" id="modes">${modes.map(([k, l]) => `<button class="chip ${k === 'Cash' ? 'on' : ''}" type="button" data-pm="${k}">${l}</button>`).join('')}</div>
+    <div id="split"></div>
+    <label for="cn">Customer name</label><input class="f" id="cn" autocomplete="off" maxlength="60">
+    <label for="cp">Mobile</label><input class="f" id="cp" inputmode="numeric" maxlength="13" autocomplete="off">
+    <div class="err" id="serr"></div>
+    <button class="btn green" id="sgo" type="button">Save bill</button>
+    <button class="btn sec" style="margin-top:8px" type="button" onclick="sheet('')">Cancel</button>`)
+  let t
+  const draw = () => {
+    t = totalsOf(offLines(), Math.round((parseFloat(pay.disc) || 0) * 100))
+    $('tot').innerHTML = `${offLines().map((l) => `<div class="row"><span>${l.qty} × ${esc(l.name)}</span><span>${rs(l.price * l.qty)}</span></div>`).join('')}
+      ${t.discount ? `<div class="row"><span>Discount</span><span>− ${rs(t.discount)}</span></div>` : ''}<div class="row"><span>GST</span><span>${rs(t.gst)}</span></div>
+      <div class="row"><b style="font-size:20px">Total</b><b style="font-size:20px">${rs(t.total)}</b></div>`
+    $('sgo').textContent = `Save bill ${rs(t.total)}`
+    if (pay.mode !== 'Split') return ($('split').innerHTML = '')
+    const ks = [['Cash', 'Cash'], ['UPI', 'UPI'], ['Card', 'Card'], ...(can('due') ? [['Credit', 'Due']] : [])]
+    const sum = ks.reduce((a, [k]) => a + Math.round((parseFloat(pay.split[k]) || 0) * 100), 0)
+    $('split').innerHTML = ks.map(([k, l]) => `<label for="sp${k}">${l} (₹)</label><input class="f" id="sp${k}" data-sp="${k}" inputmode="decimal" value="${esc(pay.split[k] || '')}">`).join('') + `<div class="muted b" style="margin-top:8px">${sum === t.total ? 'Adds up to the total' : `Left: ${rs(t.total - sum)}`}</div>`
+    $('split').querySelectorAll('[data-sp]').forEach((x) => (x.onchange = () => { pay.split[x.dataset.sp] = x.value; draw() }))
+  }
+  $('modes').querySelectorAll('[data-pm]').forEach((b) => (b.onclick = () => { pay.mode = b.dataset.pm; $('modes').querySelectorAll('[data-pm]').forEach((x) => x.classList.toggle('on', x === b)); draw() }))
+  if ($('disc')) $('disc').onchange = () => { pay.disc = $('disc').value; draw() }
+  draw()
+  const cid = 'b' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10)
+  $('sgo').onclick = async () => {
+    const split = pay.mode === 'Split' ? Object.entries(pay.split).map(([mode, v]) => ({ mode, amount: Math.round((parseFloat(v) || 0) * 100) })).filter((p) => p.amount > 0) : []
+    if (pay.mode === 'Split' && split.reduce((a, p) => a + p.amount, 0) !== t.total) return ($('serr').textContent = 'The split must add up to the total')
+    const b = $('sgo'); b.disabled = true; b.textContent = 'Saving…'
+    try {
+      const bill = await api('bill', { cid, lines: offLines().map((l) => ({ item_id: l.item_id, qty: l.qty })), mode: pay.mode === 'Split' ? 'Cash' : pay.mode, split, discount: t.discount, customer: $('cn').value, phone: $('cp').value })
+      cart = {}; $('kbar')?.remove()
+      offShow(bill.no)
+    } catch (e) { $('serr').textContent = e.message; b.disabled = false; b.textContent = `Save bill ${rs(t.total)}` }
+  }
+}
+async function offShow(no) {
+  try {
+    const b = await api('bill/' + encodeURIComponent(no))
+    const text = [`*${b.shop || me.shop}*`, b.bill?.address || '', b.bill?.gstin ? 'GSTIN ' + b.bill.gstin : '', `Bill ${b.no} · ${new Date(b.at).toLocaleString('en-IN')}`, '',
+      ...b.lines.map((l) => `${l.qty} x ${l.name}  Rs. ${((l.price * l.qty) / 100).toFixed(2)}`), '',
+      b.discount ? `Discount  Rs. ${(b.discount / 100).toFixed(2)}` : '', `GST  Rs. ${(b.gst / 100).toFixed(2)}`, `*Total  Rs. ${(b.total / 100).toFixed(2)}*`, b.bill?.footer || 'Thank you!'].filter((x) => x !== '').join('\n')
+    const wa = `https://wa.me/${b.phone ? '91' + b.phone : ''}?text=${encodeURIComponent(text)}`
+    sheet(`<h2>Bill ${esc(b.no)}</h2><span class="badge ${b.status === 'done' ? 'g' : 'a'}">${b.status === 'done' ? 'On the PC' : 'Waiting for the PC'}</span>
+      <div class="muted" style="margin:6px 0 10px">${new Date(b.at).toLocaleString('en-IN')} · ${esc(b.user)}</div>
+      ${b.lines.map((l) => `<div class="row"><span>${l.qty} × ${esc(l.name)}</span><span>${rs(l.price * l.qty)}</span></div>`).join('')}
+      ${b.discount ? `<div class="row"><span>Discount</span><span>− ${rs(b.discount)}</span></div>` : ''}<div class="row"><span>GST</span><span>${rs(b.gst)}</span></div>
+      <div class="row"><b style="font-size:20px">Total</b><b style="font-size:20px">${rs(b.total)}</b></div>
+      <div class="muted" style="margin-top:6px">${esc((b.split && b.split.length ? b.split.map((p) => `${p.mode === 'Credit' ? 'Due' : p.mode} ${rs(p.amount)}`).join(' + ') : b.mode === 'Credit' ? 'Due' : b.mode))}${b.customer ? ' · ' + esc(b.customer) : ''}</div>
+      <a class="btn green" style="display:flex;align-items:center;justify-content:center;text-decoration:none;margin-top:14px" href="${esc(wa)}">Send on WhatsApp</a>
+      <div class="muted" style="font-size:13px;margin-top:8px">Print it on the PC later: Reports → Bill register.</div>
+      <button class="btn sec" style="margin-top:10px" type="button" onclick="sheet('');offRender()">Done</button>`)
+  } catch (e) { toast(e.message) }
+}
+async function offBills() {
+  title('Bills today')
+  try {
+    const d = await api('home')
+    const s = d.snap || {}
+    const pc = s.today === d.today ? s.bills || [] : []
+    let h = `<div class="card"><h3>Made in this app (PC off)</h3>${d.app.list.length ? d.app.list.map((b) => `<div class="row" onclick="offShow('${esc(b.no)}')"><span><b>${esc(b.no)}</b><br><span class="muted" style="font-size:13px">${time(b.created_at)}${b.customer ? ' · ' + esc(b.customer) : ''}</span></span>
+      <span style="text-align:right"><b>${rs(b.total)}</b><br><span class="badge ${b.error ? 'r' : b.status === 'done' ? 'g' : 'a'}">${b.error ? 'Problem' : b.status === 'done' ? 'On the PC' : 'Waiting for PC'}</span></span></div>`).join('') : '<div class="muted">None yet</div>'}</div>`
+    if (s.bills) h += `<div class="card"><h3>On the PC (till ${esc(d.at ? time(d.at) : '—')})</h3>${pc.length ? pc.map((b) => { const gone = b.mode === 'Cancelled' || b.mode === 'Deleted'
+      return `<div class="row"><span><b class="${gone ? 'strike' : ''}">${esc(b.no)}</b><br><span class="muted" style="font-size:13px">${time(b.created_at)}${b.customer ? ' · ' + esc(b.customer) : ''}</span></span><span style="text-align:right"><b class="${gone ? 'strike' : ''}">${rs(b.total)}</b><br><span class="badge ${gone ? 'r' : 'g'}">${esc(b.mode.replace(/Credit/g, 'Due'))}</span></span></div>` }).join('') : '<div class="muted">No bills</div>'}</div>`
+    if (tab === 'bills') $('main').innerHTML = h
+  } catch (e) { fail(e) }
+}
 
 // ------------------------------------------------------------ home
 async function homeView() {
@@ -283,8 +443,9 @@ function drawItems(table) {
       ? `<div class="qty"><button type="button" data-m="${i.id}" aria-label="Remove one">−</button><b>${n}</b><button type="button" data-p="${i.id}" aria-label="Add one">+</button></div>`
       : `<button class="add" type="button" data-p="${i.id}">Add</button>`}</div>`
   }).join('') || '<div class="empty">No items</div>'
-  $('items').querySelectorAll('[data-p]').forEach((b) => (b.onclick = () => { cart[b.dataset.p] = Math.min((cart[b.dataset.p] || 0) + 1, 99); drawItems(table) }))
-  $('items').querySelectorAll('[data-m]').forEach((b) => (b.onclick = () => { cart[b.dataset.m]--; if (cart[b.dataset.m] <= 0) delete cart[b.dataset.m]; drawItems(table) }))
+  const again = () => (OFF ? offItems() : drawItems(table))
+  $('items').querySelectorAll('[data-p]').forEach((b) => (b.onclick = () => { cart[b.dataset.p] = Math.min((cart[b.dataset.p] || 0) + 1, 99); again() }))
+  $('items').querySelectorAll('[data-m]').forEach((b) => (b.onclick = () => { cart[b.dataset.m]--; if (cart[b.dataset.m] <= 0) delete cart[b.dataset.m]; again() }))
   const n = Object.values(cart).reduce((a, b) => a + b, 0)
   const amt = menu.items.reduce((s, i) => s + (cart[i.id] || 0) * i.price, 0)
   $('kbar')?.remove()
@@ -446,7 +607,7 @@ function meView() {
   title('Me')
   const R = { owner: 'Owner', manager: 'Manager', cashier: 'Cashier', waiter: 'Waiter' }
   $('main').innerHTML = `<div class="card"><div class="big" style="font-size:26px">${esc(me.name)}</div><div class="muted b">${esc(R[me.role] || me.role)} · ${esc(me.shop)}</div></div>
-    ${can('reports') && (me.role === 'owner' || me.role === 'manager') ? `<div class="card"><h3>See the shop from anywhere</h3><div class="muted" style="font-size:14px;line-height:1.45">Today's sale, running tables and bills on mobile data, outside the shop. Read only. Needs Cloud sync on the shop PC.</div>
+    ${!OFF && can('reports') && (me.role === 'owner' || me.role === 'manager') ? `<div class="card"><h3>See the shop from anywhere</h3><div class="muted" style="font-size:14px;line-height:1.45">Today's sale, running tables and bills on mobile data, outside the shop. Read only. Needs Cloud sync on the shop PC.</div>
       <button class="btn" style="margin-top:12px" type="button" id="remote">Open from anywhere</button><div class="err" id="rerr"></div></div>` : ''}
     <button class="btn sec" type="button" onclick="signOut()">Sign out</button>
     ${window.SA ? '<button class="btn sec" style="margin-top:10px" type="button" onclick="SA.change()">Connect to another shop PC</button>' : ''}
@@ -462,6 +623,7 @@ function meView() {
 }
 
 if (!CLOUD && token) api('ping').then(keepCloud).catch(() => {})
+if (OFF && me) me.shop = me.shop || ''
 render()
 </script>
 </body>

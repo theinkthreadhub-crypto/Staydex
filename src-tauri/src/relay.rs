@@ -135,22 +135,32 @@ pub fn tick(conn: &mut Connection, last_publish: &mut std::time::Instant) -> Res
 /// The owner's "from anywhere" view: while at least one owner / manager phone has opened the link, the PC sends
 /// the cloud a snapshot of today's numbers (when they change, at least every minute) with the hashes of the open
 /// links. When the last link is closed it sends an empty list once, so the cloud stops showing the numbers.
-pub fn owner_tick(conn: &Connection, last: &mut std::time::Instant) -> Res<()> {
+pub fn owner_tick(conn: &mut Connection, last: &mut std::time::Instant) -> Res<()> {
     let cfg = cloud::config(conn);
     if !cfg.on || cfg.hotel.is_empty() || cfg.key.is_empty() {
         return Ok(());
     }
+    // first: bills the owner made in the app while this PC was off
+    pull_app_bills(conn, &cfg)?;
     let keys = crate::mobile::remote_keys(conn);
-    if keys.is_empty() {
+    let sessions = crate::mobile::cloud_sessions(conn);
+    if keys.is_empty() && sessions.is_empty() {
         if setting(conn, "owner_snap_hash").is_empty() {
             return Ok(());
         }
-        call(&cfg, "/api/relay/owner", &json!({ "keys": [], "snap": null }))?;
+        call(&cfg, "/api/relay/owner", &json!({ "keys": [], "sessions": [], "snap": null }))?;
         put(conn, "owner_snap_hash", "")?;
         return Ok(());
     }
-    let snap = crate::mobile::owner_snapshot(conn)?;
-    let body = json!({ "keys": keys, "snap": snap });
+    // the phone page itself, so the app still opens while this PC is off (sent again with each new version)
+    let ver = env!("CARGO_PKG_VERSION");
+    if setting(conn, "phone_page_ver") != ver {
+        call(&cfg, "/api/relay/page", &json!({ "version": ver, "html": crate::mobile::PAGE }))?;
+        put(conn, "phone_page_ver", ver)?;
+    }
+    let mut snap = crate::mobile::owner_snapshot(conn)?;
+    snap["menu"] = json!(crate::mobile::cloud_menu(conn));
+    let body = json!({ "keys": keys, "sessions": sessions, "snap": snap });
     let hash = hex::encode(Sha256::digest(body.to_string().as_bytes()));
     if hash == setting(conn, "owner_snap_hash") && last.elapsed().as_secs() < 60 {
         return Ok(());
@@ -160,6 +170,29 @@ pub fn owner_tick(conn: &Connection, last: &mut std::time::Instant) -> Res<()> {
     call(&cfg, "/api/relay/owner", &body)?;
     put(conn, "owner_snap_hash", &hash)?;
     *last = std::time::Instant::now();
+    Ok(())
+}
+
+/// Adds the app bills waiting at the cloud (each once) and tells the cloud which are done.
+fn pull_app_bills(conn: &mut Connection, cfg: &Config) -> Res<()> {
+    let got = call(cfg, "/api/relay/c/pending", &json!({}))?;
+    let items = got["items"].as_array().cloned().unwrap_or_default();
+    if items.is_empty() {
+        return Ok(());
+    }
+    let mut done = vec![];
+    for it in items {
+        let id = it["id"].as_str().unwrap_or("").to_string();
+        let res = serde_json::from_value::<db::AppBill>(it.clone()).map_err(|err| format!("App bill could not be read: {err}")).and_then(|b| db::import_app_bill(conn, &b));
+        match res {
+            Ok(no) => done.push(json!({ "id": id, "no": no })),
+            Err(m) => {
+                db::log_error(conn, "app bill", &m, &id);
+                done.push(json!({ "id": id, "error": m }));
+            }
+        }
+    }
+    call(cfg, "/api/relay/c/done", &json!({ "items": done }))?;
     Ok(())
 }
 
@@ -269,7 +302,7 @@ pub fn start(db_path: std::path::PathBuf) {
             owner_wait = owner_wait.saturating_sub(1);
             if owner_wait == 0 {
                 owner_wait = 3;
-                match owner_tick(&conn, &mut last_owner) {
+                match owner_tick(&mut conn, &mut last_owner) {
                     Ok(()) => owner_err.clear(),
                     Err(m) => {
                         if m != owner_err && m != "No internet" {
@@ -288,7 +321,7 @@ pub fn start(db_path: std::path::PathBuf) {
                     last_err = m;
                 }
             }
-            let busy = enabled(&conn) || !crate::mobile::remote_keys(&conn).is_empty();
+            let busy = enabled(&conn) || !crate::mobile::remote_keys(&conn).is_empty() || !crate::mobile::cloud_sessions(&conn).is_empty();
             std::thread::sleep(std::time::Duration::from_secs(if busy { 8 } else { 30 }));
         }
     });
@@ -339,7 +372,7 @@ mod tests {
         let rh = hex::encode(Sha256::digest(format!("remote|{key}").as_bytes()));
         c.execute("INSERT INTO mobile_sessions(token_hash,user_id,device,created_at,last_seen,remote_hash) VALUES ('t',1,'x','2026-01-01','2026-01-01',?1)", params![rh]).unwrap();
         let mut last = std::time::Instant::now() - std::time::Duration::from_secs(3600);
-        owner_tick(&c, &mut last).unwrap();
+        owner_tick(&mut c, &mut last).unwrap();
         let get = |k: &str| ureq::get(&format!("{url}/api/relay/r/snap")).set("X-Setu-Hotel", &hotel).set("X-Remote-Key", k).call();
         let v: Value = get(&key).unwrap().into_json().unwrap();
         println!("snap shop={} bills={}", v["snap"]["shop"], v["snap"]["day_book"]["bills"]);
@@ -347,7 +380,7 @@ mod tests {
         assert!(matches!(get(&"cd".repeat(32)), Err(ureq::Error::Status(401, _))), "wrong key refused");
         // signing the phone out closes the link at the next update
         c.execute("DELETE FROM mobile_sessions", []).unwrap();
-        owner_tick(&c, &mut last).unwrap();
+        owner_tick(&mut c, &mut last).unwrap();
         assert!(matches!(get(&key), Err(ureq::Error::Status(401, _))), "closed after sign-out");
     }
 }

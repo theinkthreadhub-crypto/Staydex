@@ -18,6 +18,7 @@ async fn main() {
         let npw = std::env::var("CLOUD_NEWPW").unwrap_or_default();
         cloud::link(&c, &url, &hotel, &pw, &npw).or_else(|_| cloud::link(&c, &url, &hotel, &npw, "")).unwrap();
         relay::start_phone(path.clone());
+        relay::start(path.clone());
         println!("linked {hotel}");
     }
     lan::serve(Arc::new(Mutex::new(c))).await;

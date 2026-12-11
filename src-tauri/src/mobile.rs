@@ -17,7 +17,7 @@ use sha2::{Digest, Sha256};
 use std::sync::{Arc, Mutex};
 
 type Db = Arc<Mutex<Connection>>;
-const PAGE: &str = include_str!("mobile.html");
+pub const PAGE: &str = include_str!("mobile.html");
 
 pub fn routes() -> Router<Db> {
     Router::new()
@@ -595,6 +595,34 @@ async fn remote_link(State(db): State<Db>, h: HeaderMap) -> Response {
     ok(serde_json::json!({ "url": format!("{}/r/{}#{key}", cfg.url, cfg.hotel) }))
 }
 
+/// Owner / manager phones that may keep working through the cloud while this PC is off: the hash of each
+/// sign-in token (the cloud keeps no token, only these hashes), with the person's name, role and permissions.
+pub fn cloud_sessions(c: &Connection) -> Vec<serde_json::Value> {
+    let Ok(mut st) = c.prepare(
+        "SELECT s.token_hash, u.name, u.role FROM mobile_sessions s JOIN users u ON u.id=s.user_id
+         WHERE u.active=1 AND u.role IN ('owner','manager') ORDER BY s.last_seen DESC LIMIT 30",
+    ) else {
+        return vec![];
+    };
+    let rows: Vec<(String, String, String)> = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map(|r| r.filter_map(Result::ok).collect()).unwrap_or_default();
+    rows.into_iter()
+        .map(|(h, name, role)| {
+            let perms = auth::perms_of(c, &role).unwrap_or_default();
+            serde_json::json!({ "h": h, "name": name, "role": role, "perms": perms })
+        })
+        .collect()
+}
+
+/// The menu the owner bills from while this PC is off: price before GST and GST %, as the PC bills them.
+pub fn cloud_menu(c: &Connection) -> Vec<serde_json::Value> {
+    db::list_items(c)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|i| i.kind == "menu")
+        .map(|i| serde_json::json!({ "id": i.id, "code": i.code, "name": i.name, "cat": i.cat, "veg": i.veg, "off": i.off, "base": i.price, "gst": i.gst, "price": db::with_gst(i.price, i.gst) }))
+        .collect()
+}
+
 /// Hashes of the open "from anywhere" links (sent to the cloud with the snapshot).
 pub fn remote_keys(c: &Connection) -> Vec<String> {
     let Ok(mut st) = c.prepare(
@@ -616,8 +644,13 @@ pub fn owner_snapshot(c: &Connection) -> db::Res<serde_json::Value> {
         .map(|t| serde_json::json!({ "name": t.name, "area": t.area, "amount": t.amount, "since": t.opened_at, "guests": t.guests }))
         .collect();
     let calls = guestx::list_calls(c).unwrap_or_default().len();
+    let s = db::get_settings(c).unwrap_or_default();
+    let pick = |k: &str| s.get(k).cloned().unwrap_or_default();
     Ok(serde_json::json!({
         "shop": shop(c),
+        // for bills made in the app while this PC is off (printed / shared from the phone)
+        "bill": { "address": pick("address"), "phone": pick("phone"), "gstin": pick("gstin"), "fssai": pick("fssai"), "footer": pick("bill_footer") },
+        "fy_prefix": "APP",
         "today": today,
         "day_book": reports::day_book(c, &today, &today)?,
         "summary": reports::register_summary(c, &today, &today, "", "", "")?,
@@ -656,5 +689,27 @@ mod tests {
             assert_eq!(db::with_gst(stored, gst), typed, "typed {typed} at {gst}%");
             assert!((t.subtotal + t.gst - typed).abs() <= 1);
         }
+    }
+
+    /// A bill made in the app while the PC was off is added once, with its own number, day, time and prices.
+    #[test]
+    fn app_bill_added_once() {
+        let mut c = rusqlite::Connection::open_in_memory().unwrap();
+        db::migrate_for_tests(&c);
+        crate::horeca::seed(&mut c, false).unwrap();
+        let it = db::list_items(&c).unwrap().into_iter().find(|i| i.kind == "menu").unwrap();
+        let day = db::today();
+        let b = db::AppBill {
+            id: "b123456789".into(), no: "APP/26-27/00001".into(), day: day.clone(), at: format!("{day}T08:01:13.957+05:30"),
+            user: "Surya".into(), role: "owner".into(), mode: "UPI".into(), discount: 0, customer: "Ravi".into(), phone: "".into(), split: vec![],
+            lines: vec![db::AppLine { item_id: it.id, qty: 2, price: 5000, gst: 5 }], total: 10500,
+        };
+        assert_eq!(db::import_app_bill(&mut c, &b).unwrap(), "APP/26-27/00001");
+        assert_eq!(db::import_app_bill(&mut c, &b).unwrap(), "APP/26-27/00001");
+        let (n, total, at): (i64, i64, String) = c.query_row("SELECT COUNT(*), SUM(total), MAX(created_at) FROM bills", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap();
+        assert_eq!((n, total), (1, 10500), "once, at the app's prices");
+        assert!(at.contains("T08:01:13"));
+        // the PC's own numbering is untouched
+        assert!(db::peek_next_no(&c).unwrap().ends_with("00001") || db::peek_next_no(&c).unwrap().ends_with("00002"));
     }
 }

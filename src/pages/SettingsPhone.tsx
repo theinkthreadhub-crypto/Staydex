@@ -35,6 +35,7 @@ export function PhoneApp({ role, notify }: { role: string; notify: (m: string) =
             <li><b>Owner and manager:</b> today's sale, bills (cancelled and deleted shown apart), settle bills, change menu prices, mark items sold out, and see the shop from anywhere (needs Cloud sync).</li>
             <li><b>Cashier:</b> tables, orders, KOT, settle bills. <b>Waiter:</b> tables, orders, KOT (prints here), print the bill, guest calls. Everyone: own attendance IN/OUT.</li>
             <li>What each role may do follows Settings → Users & roles (billing, discount, due, menu, reports).</li>
+            <li><b>When this PC is off:</b> the owner and managers still see the last numbers and can make bills in the app (numbered APP/26-27/00001…); they are added here by themselves when this PC is on and online. Sign in on the phone once while this PC is on.</li>
             <li>Sign in with the mobile number and PIN from Settings → Users. Add a user with the Waiter role for each waiter.</li>
           </ul>
         </div>
