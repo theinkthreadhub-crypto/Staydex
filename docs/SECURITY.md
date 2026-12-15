@@ -26,6 +26,7 @@ Last updated: 11 Dec 2026
 - Secrets (`cloud_key`, `feature_key`, Google Drive token, `*.pem`, keystores) never go to a screen, a phone or git.
   `save_settings` refuses protected keys. The bill detail sent to phones has the shop's settings removed.
 - Google Drive backup token lives only in the cloud registry, scope `drive.file`.
+- The full cloud copy has `cloud_key` removed before upload; restore keeps the new PC's own cloud link and is owner-only.
 - The desktop window has a strict CSP (no remote scripts, no `blob:`).
 - Reports use fixed dimensions — no user text reaches SQL. All SQL uses parameters.
 - The LAN server answers only the phone app, guest QR and attendance routes; the cloud forwarder only `/m` paths.

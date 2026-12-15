@@ -1,7 +1,7 @@
 import { Download, FileSpreadsheet, FolderOpen, HardDrive, History, Printer, RefreshCw, ScanSearch, Upload } from 'lucide-react'
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { Badge, Button, Card, Input, Segmented } from '../components/ui'
-import { api, pickFile, v2, v3, type BackupInfo, type Edition, type ImportResult, type Printer as PrinterT, type CloudStatus, type LicenceInfo, type Settings as S, type UpdateInfo } from '../lib/api'
+import { api, pickFile, v2, v3, type BackupInfo, type Edition, type ImportResult, type Printer as PrinterT, type CloudStatus, type CloudCopy, type LicenceInfo, type Settings as S, type UpdateInfo } from '../lib/api'
 import { cn } from '../lib/utils'
 import { Field } from './Setup'
 import { loadFeatures } from '../lib/perms'
@@ -604,6 +604,51 @@ export function CloudSync({ role, notify }: { role: string; notify: (m: string) 
         </details>
         {!owner && <p className="text-xs text-muted-foreground">Only the owner can change the cloud account.</p>}
       </Card>
+      {st.configured && <CloudFullBackup role={role} notify={notify} />}
     </div>
+  )
+}
+
+/** The whole database on the cloud: newest copy, Back up now, Restore from cloud (new or repaired PC). */
+function CloudFullBackup({ role, notify }: { role: string; notify: (m: string) => void }) {
+  const [info, setInfo] = useState<CloudCopy | null>(null)
+  const [err, setErr] = useState('')
+  const [busy, setBusy] = useState('')
+  const owner = role === 'owner'
+  const load = useCallback(() => { setErr(''); v3.cloudFullInfo().then(setInfo).catch((e) => setErr(String(e).replace(/^Error: /, ''))) }, [])
+  useEffect(() => { load() }, [load])
+  const mb = (n: number) => `${(n / 1048576).toFixed(1)} MB`
+  const backup = async () => {
+    setBusy('backup')
+    try { notify(await v3.cloudFullBackup()); load() } catch (e) { notify(String(e).replace(/^Error: /, '')) } finally { setBusy('') }
+  }
+  const restore = async () => {
+    if (!info?.at) return
+    if (!confirm(`Restore everything from the cloud backup of ${new Date(info.at).toLocaleString('en-IN')} (${info.bills} bills)?\n\nAll data on this PC will be replaced by that backup. A copy of the current data is saved first.`)) return
+    setBusy('restore')
+    try {
+      const safety = await v3.cloudFullRestore()
+      alert(`Data restored from the cloud.\n\nYour previous data was saved as:\n${safety}\n\nHoReCa One will now reload.`)
+      window.location.reload()
+    } catch (e) { notify(String(e).replace(/^Error: /, '')); setBusy('') }
+  }
+  return (
+    <Card className="flex min-w-0 flex-[1_1_360px] flex-col gap-3 p-6">
+      <h2 className="text-lg font-extrabold">Full backup on the cloud</h2>
+      <div className={cn('rounded-2xl px-4 py-3 text-sm', info?.at ? 'bg-success-soft text-success' : 'bg-muted')}>
+        {err ? <p className="font-semibold text-warning">{err}</p> : !info ? <p>Checking…</p> : info.at ? (
+          <>
+            <p className="font-bold">Newest copy: {new Date(info.at).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: 'numeric', minute: '2-digit' })}</p>
+            <p>{info.bills} bills · {mb(info.size)}{info.version ? ` · HoReCa One ${info.version}` : ''}</p>
+          </>
+        ) : <p className="font-bold">No full backup yet. The first one goes today.</p>}
+      </div>
+      <p className="text-xs text-muted-foreground">Once a day the whole database (menu, stock, customers, staff, bills and settings) goes to the cloud. If this PC breaks, install HoReCa One on a new PC, connect the same Hotel ID and restore everything.</p>
+      <div className="flex gap-2">
+        <Button variant="secondary" disabled={!!busy || role === 'cashier'} onClick={backup}>{busy === 'backup' ? 'Sending…' : 'Back up now'}</Button>
+        <Button className="flex-1" disabled={!!busy || !owner || !info?.at} onClick={restore}>{busy === 'restore' ? 'Restoring…' : 'Restore from cloud'}</Button>
+      </div>
+      {!owner && <p className="text-xs text-muted-foreground">Only the owner can restore data.</p>}
+    </Card>
   )
 }

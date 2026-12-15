@@ -5,6 +5,7 @@ Last updated: 11 Dec 2026
 ## Data safety
 
 - **Daily backup** on the PC (newest 7) and an optional second folder (Settings → Backup); restore there.
+- **Full cloud copy:** whole database once a day (newest 3 on the cloud, weekly/monthly to Drive). New PC: Setup → connect cloud → Restore all data; or Settings → Cloud sync → Restore from cloud.
 - **Cloud:** bills sync every few minutes; Google Drive backup (vendor's Drive, `drive.file`) once connected.
 - The data folder survives installs and updates.
 
@@ -27,9 +28,8 @@ Last updated: 11 Dec 2026
 - Phone: when a staff member leaves, remove the user (all their phones are signed out).
 - Keep these docs and `../DESIGN.md` §9 up to date in the same commit as the change.
 
-## Known gaps (as of 11 Dec 2026)
+## Known gaps (as of 16 Dec 2026)
 
-- Full restore of menu, stock and customers on a new PC from the cloud (only bills are synced today).
 - APK signing secrets not set (new APK = uninstall the old one).
 - Table bills cannot use a past bill date.
 - Phone billing while the PC is off: owner / manager only, no printing from the phone (WhatsApp instead).

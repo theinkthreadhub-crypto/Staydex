@@ -285,6 +285,9 @@ export const v3 = {
   cloudLink: (url: string, hotel: string, password: string, newPassword = ''): Promise<CloudLink> => call('cloud_link', { url, hotel, password, newPassword }),
   cloudTest: (): Promise<string> => call('cloud_test'),
   cloudSyncNow: (): Promise<number> => call('cloud_sync_now'),
+  cloudFullBackup: (): Promise<string> => call('cloud_full_backup'),
+  cloudFullInfo: (): Promise<CloudCopy> => call('cloud_full_info'),
+  cloudFullRestore: (): Promise<string> => call('cloud_full_restore'),
   installUpdate: (url: string): Promise<void> => call('install_update', { url }),
   installUpdateFile: (path: string): Promise<void> => call('install_update_file', { path }),
   openLink: (url: string): Promise<void> => call('open_link', { url }),
@@ -363,6 +366,7 @@ export type Token = { no: number; bill_no: string; status: 'preparing' | 'ready'
 export type OutletLink = { name: string; path: string }
 export type OutletSummary = { name: string; path: string; this_pc: boolean; bills: number; sales: number; gst: number; due: number; last_bill: string; error: string }
 export type PrinterHealth = { name: string; port: string; driver: string; is_default: boolean; state: 'ready' | 'offline' | 'paused' | 'error' | 'busy'; problems: string[]; jobs: { id: number; document: string; status: string; pages: number; submitted: string }[] }
+export type CloudCopy = { at: string | null; size: number; bills: number; last_bill: string; shop: string; version: string; sent_at: string }
 export type MobileInfo = { address: string | null; running: boolean; cloud_on: boolean; internet: boolean; shop_code: string; devices: [number, string, string, string, string][] }
 export type RegisterSummary = { bills: number; total: number; gst: number; discount: number; cancelled: [number, number]; deleted: [number, number] }
 export type LogRow = { id: number; at: string; a: string; b: string; c: string; ok: boolean }

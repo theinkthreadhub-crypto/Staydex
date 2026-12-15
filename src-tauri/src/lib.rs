@@ -11,6 +11,7 @@ pub mod lan;
 pub mod print;
 pub mod relay;
 pub mod mobile;
+pub mod fullbackup;
 pub mod reports;
 pub mod wa;
 
@@ -1447,6 +1448,55 @@ async fn restore_backup(db: State<'_, Db>, dir: State<'_, AppDir>, path: String)
     db::restore_from(&mut c, std::path::Path::new(&path), &dir.0.join("backups"))
 }
 
+/// Sends a full backup of the whole database to the cloud now (the scheduler also does it once a day).
+#[tauri::command]
+async fn cloud_full_backup(db: State<'_, Db>, dir: State<'_, AppDir>) -> Res<String> {
+    require_manager()?;
+    let tmp = {
+        let c = lock(&db)?;
+        fullbackup::copy_db(&c, &dir.0)?
+    };
+    let d = db.0.clone();
+    let path = dir.0.join("setu.db");
+    tauri::async_runtime::spawn_blocking(move || {
+        let c = db::open(&path)?;
+        let note = fullbackup::send_copy(&c, &tmp);
+        if let Ok(main) = d.lock() {
+            let _ = db::audit(&main, "cloud_full_backup", note.as_deref().unwrap_or("failed"));
+        }
+        note
+    })
+    .await
+    .map_err(db::e)?
+}
+
+/// The newest full backup the cloud has for this hotel (for Settings → Cloud sync and the new-PC restore).
+#[tauri::command]
+async fn cloud_full_info(dir: State<'_, AppDir>) -> Res<fullbackup::CloudCopy> {
+    let path = dir.0.join("setu.db");
+    // its own connection, so the cloud's answer never holds up billing
+    tauri::async_runtime::spawn_blocking(move || fullbackup::latest(&db::open(&path)?)).await.map_err(db::e)?
+}
+
+/// Restores the newest full backup from the cloud over this PC's data (owner; or a new PC with no users yet).
+#[tauri::command]
+async fn cloud_full_restore(db: State<'_, Db>, dir: State<'_, AppDir>) -> Res<String> {
+    let cfg = {
+        let c = lock(&db)?;
+        if auth::has_users(&c)? {
+            require_owner()?;
+        }
+        cloud::config(&c)
+    };
+    if cfg.hotel.is_empty() || cfg.key.is_empty() {
+        return Err("Connect Cloud sync first".into());
+    }
+    let d = dir.0.clone();
+    let file = tauri::async_runtime::spawn_blocking(move || fullbackup::download(&cfg, &d)).await.map_err(db::e)??;
+    let mut c = lock(&db)?;
+    fullbackup::restore(&mut c, &file, &dir.0.join("backups"))
+}
+
 // ---------------------------------------------------------------- file and folder picker
 
 #[derive(Deserialize)]
@@ -1493,10 +1543,23 @@ fn start_scheduler(db_path: std::path::PathBuf, backup_dir: std::path::PathBuf) 
         };
         let mut backed_up_on = String::new();
         let (mut cloud_last, mut cloud_first) = (std::time::Instant::now(), true);
+        let mut full_try = std::time::Instant::now() - std::time::Duration::from_secs(7200);
         loop {
             cloud::tick(&conn, &mut cloud_last, &mut cloud_first);
             let today = db::today();
             let s = db::get_settings(&conn).unwrap_or_default();
+            // full backup of the whole database to the cloud, once a day (retry hourly after a failure)
+            let cfg = cloud::config(&conn);
+            let sent_today = s.get("full_bk_at").map(|x| x.starts_with(&today)).unwrap_or(false);
+            if cfg.on && !cfg.hotel.is_empty() && !cfg.key.is_empty() && !sent_today && full_try.elapsed().as_secs() >= 3600 {
+                full_try = std::time::Instant::now();
+                let res = fullbackup::copy_db(&conn, &backup_dir).and_then(|tmp| fullbackup::send_copy(&conn, &tmp));
+                if let Err(m) = res {
+                    if m != "No internet or the cloud cannot be reached" {
+                        db::log_error(&conn, "cloud full backup", &m, "");
+                    }
+                }
+            }
             if backed_up_on != today {
                 if let Err(err) = db::daily_backup(&conn, &backup_dir) {
                     eprintln!("backup failed: {err}");
@@ -1607,7 +1670,7 @@ pub fn run() {
             add_cash, list_cash, delete_cash,
             list_employees, save_employee, get_attendance, mark_attendance, add_advance, salary_sheet, pay_salary,
             import_items, import_bills,
-            backup_info, backup_now, set_backup_dir, restore_backup, pick_path
+            backup_info, backup_now, set_backup_dir, restore_backup, cloud_full_backup, cloud_full_info, cloud_full_restore, pick_path
         ])
         .run(tauri::generate_context!())
         .expect("HoReCa One failed to start");

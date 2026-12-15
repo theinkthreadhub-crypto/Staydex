@@ -204,6 +204,11 @@ pub fn envelope(conn: &Connection, hotel: &str, bills: Vec<Value>) -> Res<Value>
     }))
 }
 
+/// The same call for other modules (full backup).
+pub fn post_pub(cfg: &Config, path: &str, body: &Value) -> Result<(u16, Value), String> {
+    post(cfg, path, body)
+}
+
 fn post(cfg: &Config, path: &str, body: &Value) -> Result<(u16, Value), String> {
     let r = ureq::post(&format!("{}{path}", cfg.url))
         .set("X-Setu-Hotel", &cfg.hotel)

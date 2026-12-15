@@ -3527,13 +3527,15 @@ dependencies = [
 
 [[package]]
 name = "setu"
-version = "0.5.7"
+version = "0.5.8"
 dependencies = [
  "argon2",
  "axum",
+ "base64 0.22.1",
  "calamine",
  "chrono",
  "csv",
+ "flate2",
  "hex",
  "local-ip-address",
  "p256",

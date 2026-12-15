@@ -1,7 +1,7 @@
 import { ArrowRight, BedDouble, Coffee, ShoppingBag } from 'lucide-react'
 import { useState, type FormEvent, type ReactNode } from 'react'
 import { Button, Card, Input } from '../components/ui'
-import { v3, type Edition } from '../lib/api'
+import { v3, type CloudCopy, type Edition } from '../lib/api'
 import { cn } from '../lib/utils'
 
 export type SetupValues = { edition: Edition; shop_name: string; owner_name: string; phone: string; pin: string; gstin: string; daily_goal: string }
@@ -19,6 +19,9 @@ export function Setup({ onDone }: { onDone: (v: SetupValues) => Promise<void> })
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [cloud, setCloud] = useState({ open: false, hotel: '', pw: '', busy: false, linked: '', npw: null as null | { a: string; b: string } })
+  // a full backup of this hotel on the cloud: a new PC can take everything back
+  const [copy, setCopy] = useState<CloudCopy | null>(null)
+  const [restoring, setRestoring] = useState(false)
 
   // Existing HoReCa One cloud account: Hotel ID + password fills the details and connects sync.
   const linkCloud = async () => {
@@ -31,10 +34,23 @@ export function Setup({ onDone }: { onDone: (v: SetupValues) => Promise<void> })
       const phone = r.phone.replace(/\D/g, '').slice(-10)
       setV((s) => ({ ...s, edition: ed, shop_name: r.name || s.shop_name, owner_name: r.owner || s.owner_name, phone: /^[6-9]\d{9}$/.test(phone) ? phone : s.phone }))
       setCloud((c) => ({ ...c, pw: '', busy: false, linked: r.name || r.hotel, npw: null }))
+      v3.cloudFullInfo().then((x) => setCopy(x.at ? x : null)).catch(() => {})
     } catch (err) {
       const m = String(err).replace(/^Error: /, '')
       if (m.startsWith('MUST_CHANGE_PASSWORD')) { setCloud((c) => ({ ...c, busy: false, npw: { a: '', b: '' } })); setError('The password from support is temporary. Choose your own below.') }
       else { setError(m); setCloud((c) => ({ ...c, busy: false })) }
+    }
+  }
+
+  const restoreAll = async () => {
+    setError('')
+    setRestoring(true)
+    try {
+      await v3.cloudFullRestore()
+      window.location.reload()
+    } catch (err) {
+      setError(String(err).replace(/^Error: /, ''))
+      setRestoring(false)
     }
   }
 
@@ -65,7 +81,16 @@ export function Setup({ onDone }: { onDone: (v: SetupValues) => Promise<void> })
 
         <div className="mt-6 rounded-2xl border bg-muted/40 p-4">
           {cloud.linked ? (
-            <p className="text-sm font-semibold text-success">Connected to the cloud: {cloud.linked}. Details filled in; just create your PIN.</p>
+            copy ? (
+              <div className="flex flex-col gap-3">
+                <p className="text-sm font-semibold text-success">Connected to the cloud: {cloud.linked}.</p>
+                <p className="text-sm">A full backup of this business is on the cloud: {new Date(copy.at ?? '').toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' })} · {copy.bills} bills. Restore it to get the menu, stock, customers, staff, users, bills and settings back on this PC.</p>
+                <Button type="button" disabled={restoring} onClick={restoreAll}>{restoring ? 'Restoring… do not close HoReCa One' : 'Restore all data'}</Button>
+                <p className="text-xs text-muted-foreground">Or set up as a new business below.</p>
+              </div>
+            ) : (
+              <p className="text-sm font-semibold text-success">Connected to the cloud: {cloud.linked}. Details filled in; just create your PIN.</p>
+            )
           ) : !cloud.open ? (
             <button type="button" className="cursor-pointer text-sm font-semibold text-primary" onClick={() => setCloud((c) => ({ ...c, open: true }))}>Already have a HoReCa One cloud account? Connect it</button>
           ) : (

@@ -17,6 +17,7 @@ modules below. One SQLite connection behind a mutex for commands; background thr
 | `auth.rs` | Users (mobile + PIN, Argon2), roles and permissions (`PERMS`, `can`, `perms_of`), per-request phone user (`as_user`) |
 | `licence.rs` | Feature key (vendor-signed, ECDSA P-256): which modules a client has |
 | `cloud.rs` | Cloud link (hotel code, temporary-password flow), bill sync, cloud status |
+| `fullbackup.rs` | Daily full database copy to the cloud (sync key removed, gzip, SHA-256) and restore on a new PC (keeps the new PC's own cloud link, safety copy first) |
 | `relay.rs` | Cloud QR relay, owner snapshot and PC-off data, app-bill pull, phone-over-internet forwarder |
 | `lan.rs` | LAN server (axum :8787): guest QR, attendance; mounts `mobile.rs` |
 | `mobile.rs` | Phone app API `/m/api/*`, sessions, owner snapshot builder |

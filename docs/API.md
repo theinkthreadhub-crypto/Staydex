@@ -23,7 +23,7 @@ Called only through `src/lib/api.ts` (`call(cmd, args)`); defined in `src-tauri/
 | Tokens, outlets, licence and updates | `list_tokens`, `set_token`, `open_token_tv`, `outlet_links`, `set_outlet_links`, `outlets`, `licence_info`, `apply_feature_key`, `check_update`, `install_update`, `install_update_file` |
 | Printing | `list_printers`, `print_bill`, `print_kot`, `print_order`, `print_test`, `print_preview`, `printer_health`, `clear_print_queue`, `set_printing_paused`, `print_history` |
 | Logs and documents | `audit_log`, `error_log`, `log_error`, `clear_error_log`, `list_documents`, `add_document`, `open_document`, `remove_document` |
-| Cloud and phone app | `cloud_status`, `cloud_link`, `cloud_save`, `cloud_test`, `cloud_sync_now`, `mobile_info`, `mobile_sign_out` |
+| Cloud and phone app | `cloud_status`, `cloud_link`, `cloud_save`, `cloud_test`, `cloud_sync_now`, `cloud_full_backup`, `cloud_full_info`, `cloud_full_restore`, `mobile_info`, `mobile_sign_out` |
 | WhatsApp | `wa_status`, `wa_start`, `wa_stop`, `wa_logout`, `wa_recent`, `wa_retry`, `wa_test`, `wa_send_text` |
 | Backup | `backup_info`, `backup_now`, `set_backup_dir`, `restore_backup` |
 ## 2. Phone app → PC (`/m/api/*`, `src-tauri/src/mobile.rs`)
@@ -81,6 +81,8 @@ PC calls carry `X-Setu-Hotel` + `X-Setu-Sync` (sync key). Public calls carry `X-
 | `GET /m/<HOTEL>`, `/api/relay/m/*` | phone | Phone app through the cloud (forwarded to the PC) |
 | `GET /api/relay/c/state` · `/c/home` · `/c/menu` · `POST /c/bill` · `GET /c/bill/:no` | owner phone | PC-off mode: numbers, menu, APP bills |
 | `POST /api/relay/c/pending` · `/c/done` | PC | Collect APP bills and confirm them |
+| `POST /api/relay/full/start` · `/full/part` · `/full/finish` | PC | Send the whole database (gzip, 1 MB parts, SHA-256 checked); newest 3 kept |
+| `POST /api/relay/full/latest` · `/full/get` | PC (new or same) | Read the newest full copy and download it part by part for restore |
 | `GET /r/<HOTEL>`, `/api/relay/r/snap` | owner browser | Owner read-only page (`X-Remote-Key`) |
 
 Change a route or command → update this file in the same commit (`node tools/docs-check.mjs`).
