@@ -69,6 +69,15 @@ main{padding-bottom:190px}
     <button id="close" type="button" style="width:100%;height:46px;border:0;background:none;color:var(--mute);font-family:inherit;font-weight:600;font-size:15px;margin-top:6px">Add more items</button>
   </div>
 </div>
+<div class="sheet" id="osheet">
+  <div class="panel">
+    <h3 id="oname"></h3>
+    <div class="note" id="ocombo"></div>
+    <div id="obody"></div>
+    <button id="oadd" type="button" style="width:100%;height:56px;border:0;border-radius:18px;background:var(--blue);color:#fff;font-family:inherit;font-weight:700;font-size:16px;margin-top:16px">Add</button>
+    <button id="oclose" type="button" style="width:100%;height:46px;border:0;background:none;color:var(--mute);font-family:inherit;font-weight:600;font-size:15px;margin-top:6px">Cancel</button>
+  </div>
+</div>
 <script>
 const token = location.pathname.split('/').pop()
 const rs = p => '₹' + (p / 100).toLocaleString('en-IN', { maximumFractionDigits: 2 })
@@ -83,6 +92,40 @@ async function load(){
     render()
   }catch(e){ $('list').innerHTML = '<div class="msg"><b>Menu not available</b>' + esc(e.message) + '</div>'; $('table').textContent='' }
 }
+// cart key: "12" for a plain item, "12|3,7" for item 12 with size / add-on ids 3 and 7
+const keyId = k => +String(k).split('|')[0]
+const keyOpts = k => (String(k).split('|')[1] || '').split(',').filter(Boolean).map(Number)
+const cntOf = id => Object.entries(cart).filter(([k]) => keyId(k) === id).reduce((a, [, n]) => a + n, 0)
+function lineOf(k){
+  const i = items.find(x => x.id === keyId(k)); if(!i) return null
+  const ids = keyOpts(k), os = (i.opts || []).filter(o => ids.includes(o.id))
+  const s = os.find(o => o.kind === 'size'), ad = os.filter(o => o.kind === 'addon')
+  let name = s ? `${i.name} (${s.name})` : i.name
+  if(ad.length) name += ' + ' + ad.map(a => a.name).join(', ')
+  return { i, name, price: (s ? s.price : i.price) + ad.reduce((a, o) => a + o.price, 0) }
+}
+let pick = null
+function fromPrice(i){ const ps = (i.opts||[]).filter(o=>o.kind==='size').map(o=>o.price); return ps.length ? 'from ' + rs(Math.min(...ps)) : rs(i.price) }
+function openPick(i){
+  const sizes = i.opts.filter(o => o.kind === 'size'), adds = i.opts.filter(o => o.kind === 'addon')
+  pick = { i, size: sizes.length ? sizes[0].id : 0, sel: new Set() }
+  $('oname').textContent = i.name
+  $('ocombo').textContent = i.combo ? 'Includes ' + i.combo : ''
+  $('obody').innerHTML = (sizes.length ? `<label>Size</label><div class="cats">${sizes.map(o => `<button type="button" class="${o.id === pick.size ? 'on' : ''}" data-sz="${o.id}">${esc(o.name)} ${rs(o.price)}</button>`).join('')}</div>` : '') +
+    (adds.length ? `<label>Add-ons</label><div class="cats">${adds.map(o => `<button type="button" data-ad="${o.id}">${esc(o.name)} + ${rs(o.price)}</button>`).join('')}</div>` : '')
+  $('osheet').style.display = 'flex'
+}
+$('obody').onclick = e => {
+  const t = e.target.closest('button'); if(!t || !pick) return
+  if(t.dataset.sz){ pick.size = +t.dataset.sz; $('obody').querySelectorAll('[data-sz]').forEach(x => x.classList.toggle('on', x === t)) }
+  if(t.dataset.ad){ const v = +t.dataset.ad; pick.sel.has(v) ? pick.sel.delete(v) : pick.sel.add(v); t.classList.toggle('on', pick.sel.has(v)) }
+}
+$('oadd').onclick = () => {
+  const ids = [...(pick.size ? [pick.size] : []), ...pick.sel].sort((a, b) => a - b)
+  const k = ids.length ? `${pick.i.id}|${ids.join(',')}` : String(pick.i.id)
+  cart[k] = Math.min((cart[k] || 0) + 1, 20); $('osheet').style.display = 'none'; pick = null; render()
+}
+$('oclose').onclick = () => { $('osheet').style.display = 'none'; pick = null }
 function render(){
   const cats = ['All', ...new Set(items.map(i => i.cat))]
   $('cats').innerHTML = cats.map(c => `<button type="button" class="${c===activeCat?'on':''}" data-c="${esc(c)}">${esc(c)}</button>`).join('')
@@ -90,8 +133,8 @@ function render(){
   let html = '', last = ''
   for(const i of shown){
     if(i.cat !== last){ html += `<h2>${esc(i.cat)}</h2>`; last = i.cat }
-    const q = cart[i.id] || 0
-    html += `<div class="item"><span class="dot ${i.veg?'':'nv'}" aria-label="${i.veg?'Veg':'Non-veg'}"><i></i></span><div class="nm"><b>${esc(i.name)}</b><span>${rs(i.price)}</span></div>` +
+    const q = cntOf(i.id)
+    html += `<div class="item"><span class="dot ${i.veg?'':'nv'}" aria-label="${i.veg?'Veg':'Non-veg'}"><i></i></span><div class="nm"><b>${esc(i.name)}</b><span>${fromPrice(i)}${i.combo?` · ${esc(i.combo)}`:''}</span></div>` +
       (q ? `<div class="qty"><button type="button" aria-label="Remove one" data-m="${i.id}">−</button><b>${q}</b><button type="button" aria-label="Add one" data-p="${i.id}">+</button></div>`
          : `<button class="add" type="button" data-p="${i.id}">Add</button>`) + '</div>'
   }
@@ -100,22 +143,22 @@ function render(){
   $('bar').style.display = n ? 'block' : 'none'
   $('view').textContent = `View order · ${n} item${n>1?'s':''} · ${rs(total())}`
 }
-function total(){ return Math.round(items.reduce((s,i)=> s + (cart[i.id]||0) * i.price * (1 + i.gst/100), 0)) }
+function total(){ return Math.round(Object.entries(cart).reduce((s,[k,n])=>{ const l = lineOf(k); return s + (l ? n * l.price * (1 + l.i.gst/100) : 0) }, 0)) }
 document.addEventListener('click', e => {
   const t = e.target.closest('button'); if(!t) return
   if(t.dataset.c){ activeCat = t.dataset.c; render() }
-  if(t.dataset.p){ const id=+t.dataset.p; cart[id]=Math.min((cart[id]||0)+1,20); render() }
-  if(t.dataset.m){ const id=+t.dataset.m; cart[id]=(cart[id]||0)-1; if(cart[id]<=0) delete cart[id]; render() }
+  if(t.dataset.p){ const id=+t.dataset.p; const i=items.find(x=>x.id===id); if(i && i.opts && i.opts.length) return openPick(i); cart[id]=Math.min((cart[id]||0)+1,20); render() }
+  if(t.dataset.m){ const id=+t.dataset.m; const k=Object.keys(cart).filter(x=>keyId(x)===id).pop(); if(!k) return; cart[k]--; if(cart[k]<=0) delete cart[k]; render() }
 })
 $('view').onclick = () => {
-  $('lines').innerHTML = items.filter(i=>cart[i.id]).map(i=>`<div class="row"><span>${cart[i.id]} × ${esc(i.name)}</span><span>${rs(cart[i.id]*i.price)}</span></div>`).join('')
+  $('lines').innerHTML = Object.entries(cart).map(([k,n])=>{ const l=lineOf(k); return l ? `<div class="row"><span>${n} × ${esc(l.name)}</span><span>${rs(n*l.price)}</span></div>` : '' }).join('')
   $('tot').textContent = rs(total()); $('err').textContent=''; $('sheet').style.display='flex'
 }
 $('close').onclick = () => $('sheet').style.display='none'
 $('send').onclick = async () => {
   const btn = $('send'); btn.disabled = true; btn.textContent = 'Sending…'
   try{
-    const lines = Object.entries(cart).map(([id,qty])=>({item_id:+id, qty, note:''}))
+    const lines = Object.entries(cart).map(([k,qty])=>({item_id:keyId(k), qty, note:'', opts:keyOpts(k)}))
     const r = await fetch('/api/order/' + token, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({name:$('nm').value, phone:$('ph').value, lines})})
     const d = await r.json(); if(!r.ok) throw new Error(d.error || 'Could not send')
     cart = {}; $('sheet').style.display='none'; render(); status()

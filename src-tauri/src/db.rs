@@ -494,6 +494,25 @@ const MIGRATIONS: &[&str] = &[
         bill_no TEXT NOT NULL,
         at      TEXT NOT NULL
      );",
+    // v19: sizes (half/full) and add-ons for a menu item, combos made of other items
+    "CREATE TABLE item_options (
+        id         INTEGER PRIMARY KEY,
+        item_id    INTEGER NOT NULL REFERENCES items(id),
+        kind       TEXT NOT NULL CHECK (kind IN ('size','addon')),
+        name       TEXT NOT NULL,
+        price      INTEGER NOT NULL DEFAULT 0 CHECK (price >= 0),  -- paise before GST; size = full price, add-on = extra
+        sort       INTEGER NOT NULL DEFAULT 0,
+        deleted_at TEXT
+     );
+     CREATE INDEX idx_item_options_item ON item_options(item_id);
+     CREATE TABLE combo_parts (
+        combo_id INTEGER NOT NULL REFERENCES items(id),
+        item_id  INTEGER NOT NULL REFERENCES items(id),
+        qty      INTEGER NOT NULL DEFAULT 1 CHECK (qty > 0),
+        PRIMARY KEY (combo_id, item_id)
+     );
+     ALTER TABLE bill_lines ADD COLUMN opts TEXT NOT NULL DEFAULT '';
+     ALTER TABLE hrc_order_lines ADD COLUMN opts TEXT NOT NULL DEFAULT '';",
 ];
 
 #[cfg(test)]
@@ -748,6 +767,9 @@ pub struct BillSummary {
 pub struct NewLine {
     pub item_id: i64,
     pub qty: i64,
+    /// chosen size / add-on ids (see options.rs)
+    #[serde(default)]
+    pub opts: Vec<i64>,
 }
 
 #[derive(Deserialize, Debug)]
@@ -961,6 +983,8 @@ pub struct PricedLine {
     pub price: i64,
     pub gst: i64,
     pub track_stock: bool,
+    /// chosen option ids ("3,7"), empty for a plain item
+    pub opts: String,
 }
 
 /// Writes one bill inside an existing transaction: bill + lines + stock + credit ledger.
@@ -1025,8 +1049,8 @@ fn write_bill_body(tx: &Connection, bill_id: i64, customer: &str, phone: &str, m
     }
     for l in lines {
         tx.execute(
-            "INSERT INTO bill_lines(bill_id, item_id, name, qty, price, gst, amount) VALUES (?1,?2,?3,?4,?5,?6,?7)",
-            params![bill_id, l.item_id, l.name, l.qty, l.price, l.gst, l.price * l.qty],
+            "INSERT INTO bill_lines(bill_id, item_id, name, qty, price, gst, amount, opts) VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
+            params![bill_id, l.item_id, l.name, l.qty, l.price, l.gst, l.price * l.qty, l.opts],
         )
         .map_err(e)?;
         if l.track_stock {
@@ -1164,10 +1188,11 @@ pub fn edit_bill(conn: &mut Connection, input: EditBill) -> Res<BillSummary> {
     if source == "import" {
         return Err("Imported old bills cannot be edited".into());
     }
-    let mut old: std::collections::HashMap<i64, (String, i64, i64)> = std::collections::HashMap::new();
+    // lines already on the bill keep the name and price they were sold at (same item + same options)
+    let mut old: std::collections::HashMap<(i64, String), (String, i64, i64)> = std::collections::HashMap::new();
     {
-        let mut st = tx.prepare("SELECT item_id, name, price, gst FROM bill_lines WHERE bill_id=?1").map_err(e)?;
-        for r in st.query_map(params![id], |r| Ok((r.get::<_, i64>(0)?, (r.get::<_, String>(1)?, r.get::<_, i64>(2)?, r.get::<_, i64>(3)?)))).map_err(e)? {
+        let mut st = tx.prepare("SELECT item_id, opts, name, price, gst FROM bill_lines WHERE bill_id=?1").map_err(e)?;
+        for r in st.query_map(params![id], |r| Ok(((r.get::<_, i64>(0)?, r.get::<_, String>(1)?), (r.get::<_, String>(2)?, r.get::<_, i64>(3)?, r.get::<_, i64>(4)?)))).map_err(e)? {
             let (k, v) = r.map_err(e)?;
             old.entry(k).or_insert(v);
         }
@@ -1179,11 +1204,16 @@ pub fn edit_bill(conn: &mut Connection, input: EditBill) -> Res<BillSummary> {
             return Err("Quantity must be between 1 and 10,000".into());
         }
         let track: bool = tx.query_row("SELECT track_stock FROM items WHERE id=?1", params![l.item_id], |r| r.get::<_, i64>(0)).map(|v| v == 1).unwrap_or(false);
-        match old.get(&l.item_id) {
-            Some((name, price, gst)) => lines.push(PricedLine { item_id: l.item_id, name: name.clone(), qty: l.qty, price: *price, gst: *gst, track_stock: track }),
+        let mut ids = l.opts.clone();
+        ids.sort_unstable();
+        ids.dedup();
+        let key = ids.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(",");
+        match old.get(&(l.item_id, key.clone())) {
+            Some((name, price, gst)) => lines.push(PricedLine { item_id: l.item_id, name: name.clone(), qty: l.qty, price: *price, gst: *gst, track_stock: track, opts: key }),
             None => {
                 let it = get_item(&tx, l.item_id)?;
-                lines.push(PricedLine { item_id: it.id, name: it.name, qty: l.qty, price: it.price, gst: it.gst, track_stock: it.track_stock });
+                let (name, price, opts) = crate::options::priced(&tx, &it, &l.opts)?;
+                lines.push(PricedLine { item_id: it.id, name, qty: l.qty, price, gst: it.gst, track_stock: it.track_stock, opts });
             }
         }
     }
@@ -1249,7 +1279,8 @@ pub fn save_bill(conn: &mut Connection, input: NewBill) -> Res<BillSummary> {
             return Err("Quantity must be between 1 and 10,000".into());
         }
         let item = get_item(&tx, l.item_id)?;
-        lines.push(PricedLine { item_id: item.id, name: item.name, qty: l.qty, price: item.price, gst: item.gst, track_stock: item.track_stock });
+        let (name, price, opts) = crate::options::priced(&tx, &item, &l.opts)?;
+        lines.push(PricedLine { item_id: item.id, name, qty: l.qty, price, gst: item.gst, track_stock: item.track_stock, opts });
     }
     let channel = input.channel.as_deref().filter(|c| !c.is_empty());
     let (customer, mode) = match channel {
@@ -1306,6 +1337,11 @@ pub struct AppLine {
     /// price before GST and GST % as charged (from the menu the PC last sent the cloud)
     pub price: i64,
     pub gst: i64,
+    /// name with size / add-ons ("Paneer Tikka (Full) + Cheese") and their ids ("3,7"); empty for a plain item
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub opts: String,
 }
 
 /// Adds an app bill with its own number, day and time, the prices it was charged at, and its stock and due.
@@ -1318,7 +1354,7 @@ pub fn import_app_bill(conn: &mut Connection, b: &AppBill) -> Res<String> {
     if !ok_no || b.no.len() > 30 || chrono::NaiveDate::parse_from_str(&b.day, "%Y-%m-%d").is_err() || b.at.len() < 16 || !b.at.starts_with(&b.day) {
         return Err(format!("App bill {} is not valid", b.no));
     }
-    if b.lines.is_empty() || b.lines.len() > 200 || b.lines.iter().any(|l| l.qty < 1 || l.qty > 10_000 || l.price < 0 || !(0..=28).contains(&l.gst)) {
+    if b.lines.is_empty() || b.lines.len() > 200 || b.lines.iter().any(|l| l.qty < 1 || l.qty > 10_000 || l.price < 0 || !(0..=40).contains(&l.gst)) {
         return Err(format!("App bill {} has invalid items", b.no));
     }
     let tx = conn.transaction().map_err(e)?;
@@ -1326,7 +1362,9 @@ pub fn import_app_bill(conn: &mut Connection, b: &AppBill) -> Res<String> {
         let mut lines = Vec::with_capacity(b.lines.len());
         for l in &b.lines {
             let item = get_item(&tx, l.item_id).map_err(|_| format!("App bill {}: an item was deleted on the PC", b.no))?;
-            lines.push(PricedLine { item_id: item.id, name: item.name, qty: l.qty, price: l.price, gst: l.gst, track_stock: item.track_stock });
+            let opts: String = l.opts.chars().filter(|c| c.is_ascii_digit() || *c == ',').take(200).collect();
+            let name = if opts.is_empty() || l.name.trim().is_empty() { item.name } else { l.name.trim().chars().take(160).collect() };
+            lines.push(PricedLine { item_id: item.id, name, qty: l.qty, price: l.price, gst: l.gst, track_stock: item.track_stock, opts });
         }
         BILL_DAY.with(|d| *d.borrow_mut() = Some(b.day.clone()));
         BILL_FIXED.with(|f| *f.borrow_mut() = Some((b.no.clone(), b.at.clone())));
@@ -1698,12 +1736,12 @@ mod tests {
         let mut conn = open(&dir.join("live.db")).unwrap();
         seed_items(&mut conn).unwrap();
         let id: i64 = conn.query_row("SELECT id FROM items WHERE code='R101'", [], |r| r.get(0)).unwrap();
-        save_bill(&mut conn, NewBill { customer: "".into(), phone: None, mode: "Cash".into(), discount: 0, lines: vec![NewLine { item_id: id, qty: 1 }], whatsapp: None, split: vec![], channel: None, day: None }).unwrap();
+        save_bill(&mut conn, NewBill { customer: "".into(), phone: None, mode: "Cash".into(), discount: 0, lines: vec![NewLine { item_id: id, qty: 1, opts: vec![] }], whatsapp: None, split: vec![], channel: None, day: None }).unwrap();
         let file = dir.join("copy").join("setu-test.db");
         backup_to(&conn, &file).unwrap();
         assert_eq!(list_backups(&dir.join("copy")).len(), 1);
         // more bills after the backup, then restore: back to one bill
-        save_bill(&mut conn, NewBill { customer: "".into(), phone: None, mode: "Cash".into(), discount: 0, lines: vec![NewLine { item_id: id, qty: 1 }], whatsapp: None, split: vec![], channel: None, day: None }).unwrap();
+        save_bill(&mut conn, NewBill { customer: "".into(), phone: None, mode: "Cash".into(), discount: 0, lines: vec![NewLine { item_id: id, qty: 1, opts: vec![] }], whatsapp: None, split: vec![], channel: None, day: None }).unwrap();
         let safety = restore_from(&mut conn, &file, &dir.join("safety")).unwrap();
         let n: i64 = conn.query_row("SELECT COUNT(*) FROM bills", [], |r| r.get(0)).unwrap();
         assert_eq!(n, 1);
@@ -1721,7 +1759,7 @@ mod tests {
         seed_items(&mut conn).unwrap();
         let id: i64 = conn.query_row("SELECT id FROM items WHERE code='R101'", [], |r| r.get(0)).unwrap();
         let y = (chrono::Local::now() - chrono::Duration::days(1)).format("%Y-%m-%d").to_string();
-        let mk = |day: &str| NewBill { customer: "".into(), phone: None, mode: "Cash".into(), discount: 0, lines: vec![NewLine { item_id: id, qty: 1 }], whatsapp: None, split: vec![], channel: None, day: Some(day.to_string()) };
+        let mk = |day: &str| NewBill { customer: "".into(), phone: None, mode: "Cash".into(), discount: 0, lines: vec![NewLine { item_id: id, qty: 1, opts: vec![] }], whatsapp: None, split: vec![], channel: None, day: Some(day.to_string()) };
         let b = save_bill(&mut conn, mk(&y)).unwrap();
         let (day, created): (String, String) = conn.query_row("SELECT day, created_at FROM bills WHERE no=?1", params![b.no], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
         assert_eq!(day, y);
@@ -1753,11 +1791,11 @@ mod tests {
         let stock = |c: &Connection, i: i64| -> i64 { c.query_row("SELECT stock FROM items WHERE id=?1", [i], |r| r.get(0)).unwrap() };
         let due = |c: &Connection| -> i64 { c.query_row("SELECT COALESCE(SUM(amount),0) FROM credit_balances WHERE customer='Ravi'", [], |r| r.get(0)).unwrap() };
         let s0 = stock(&conn, id);
-        let b = save_bill(&mut conn, NewBill { customer: "Ravi".into(), phone: None, mode: "Credit".into(), discount: 0, lines: vec![NewLine { item_id: id, qty: 2 }], whatsapp: None, split: vec![], channel: None, day: None }).unwrap();
+        let b = save_bill(&mut conn, NewBill { customer: "Ravi".into(), phone: None, mode: "Credit".into(), discount: 0, lines: vec![NewLine { item_id: id, qty: 2, opts: vec![] }], whatsapp: None, split: vec![], channel: None, day: None }).unwrap();
         assert_eq!(stock(&conn, id), s0 - 2);
         assert_eq!(due(&conn), b.total);
         // edit: 1 rice + 1 ghee, paid cash → due gone, stock back by 1
-        let e2 = edit_bill(&mut conn, EditBill { no: b.no.clone(), customer: "Ravi".into(), phone: None, mode: "Cash".into(), discount: 0, lines: vec![NewLine { item_id: id, qty: 1 }, NewLine { item_id: ghee, qty: 1 }], split: vec![], reason: "wrong qty".into() }).unwrap();
+        let e2 = edit_bill(&mut conn, EditBill { no: b.no.clone(), customer: "Ravi".into(), phone: None, mode: "Cash".into(), discount: 0, lines: vec![NewLine { item_id: id, qty: 1, opts: vec![] }, NewLine { item_id: ghee, qty: 1, opts: vec![] }], split: vec![], reason: "wrong qty".into() }).unwrap();
         assert_eq!(e2.no, b.no);
         assert_eq!(stock(&conn, id), s0 - 1);
         assert_eq!(due(&conn), 0);
@@ -1780,7 +1818,7 @@ mod tests {
         let id: i64 = conn.query_row("SELECT id FROM items WHERE code='R101'", [], |r| r.get(0)).unwrap();
         let b = save_bill(
             &mut conn,
-            NewBill { customer: "".into(), phone: None, mode: "UPI".into(), discount: 0, lines: vec![NewLine { item_id: id, qty: 2 }], whatsapp: None, split: vec![], channel: None, day: None },
+            NewBill { customer: "".into(), phone: None, mode: "UPI".into(), discount: 0, lines: vec![NewLine { item_id: id, qty: 2, opts: vec![] }], whatsapp: None, split: vec![], channel: None, day: None },
         )
         .unwrap();
         // default: a new series every financial year
@@ -1791,7 +1829,7 @@ mod tests {
         // unknown item → nothing is saved
         let err = save_bill(
             &mut conn,
-            NewBill { customer: "X".into(), phone: None, mode: "UPI".into(), discount: 0, lines: vec![NewLine { item_id: 99999, qty: 1 }], whatsapp: None, split: vec![], channel: None, day: None },
+            NewBill { customer: "X".into(), phone: None, mode: "UPI".into(), discount: 0, lines: vec![NewLine { item_id: 99999, qty: 1, opts: vec![] }], whatsapp: None, split: vec![], channel: None, day: None },
         );
         assert!(err.is_err());
         let bills: i64 = conn.query_row("SELECT COUNT(*) FROM bills", [], |r| r.get(0)).unwrap();
@@ -1801,7 +1839,7 @@ mod tests {
         assert_eq!(fy_of("2027-04-01").1, "27-28");
         assert_eq!(ex_gst(10000, 5), 9524);
         // credit bill → added to credit_balances
-        save_bill(&mut conn, NewBill { customer: "Sharma Traders".into(), phone: None, mode: "Credit".into(), discount: 0, lines: vec![NewLine { item_id: id, qty: 1 }], whatsapp: None, split: vec![], channel: None, day: None }).unwrap();
+        save_bill(&mut conn, NewBill { customer: "Sharma Traders".into(), phone: None, mode: "Credit".into(), discount: 0, lines: vec![NewLine { item_id: id, qty: 1, opts: vec![] }], whatsapp: None, split: vec![], channel: None, day: None }).unwrap();
         let st = stats(&conn).unwrap();
         assert_eq!(st.credit_total, 56700); // 540 + 5% GST = 567
         assert_eq!(st.credit_customers, 1);

@@ -439,7 +439,7 @@ mod tests {
         db::migrate_for_tests(&c);
         crate::horeca::seed(&mut c, false).unwrap();
         let id: i64 = c.query_row("SELECT id FROM items WHERE kind='menu' LIMIT 1", [], |r| r.get(0)).unwrap();
-        db::save_bill(&mut c, db::NewBill { customer: "".into(), phone: None, mode: "UPI".into(), discount: 0, lines: vec![db::NewLine { item_id: id, qty: 2 }], whatsapp: None, split: vec![], channel: None, day: None }).unwrap();
+        db::save_bill(&mut c, db::NewBill { customer: "".into(), phone: None, mode: "UPI".into(), discount: 0, lines: vec![db::NewLine { item_id: id, qty: 2, opts: vec![] }], whatsapp: None, split: vec![], channel: None, day: None }).unwrap();
         let (ids, bills) = pending_bills(&c).unwrap();
         assert_eq!(ids.len(), 1);
         assert_eq!(bills[0]["items"].as_array().unwrap().len(), 1);
@@ -468,7 +468,7 @@ mod tests {
         assert!(status(&c).unwrap().configured);
         println!("{}", test(&c).unwrap());
         let id: i64 = c.query_row("SELECT id FROM items WHERE kind='menu' LIMIT 1", [], |r| r.get(0)).unwrap();
-        db::save_bill(&mut c, db::NewBill { customer: "Asha".into(), phone: None, mode: "Cash".into(), discount: 0, lines: vec![db::NewLine { item_id: id, qty: 2 }], whatsapp: Some(false), split: vec![], channel: None, day: None }).unwrap();
+        db::save_bill(&mut c, db::NewBill { customer: "Asha".into(), phone: None, mode: "Cash".into(), discount: 0, lines: vec![db::NewLine { item_id: id, qty: 2, opts: vec![] }], whatsapp: Some(false), split: vec![], channel: None, day: None }).unwrap();
         assert_eq!(push(&c).unwrap(), 1);
     }
 
@@ -484,14 +484,14 @@ mod tests {
         let id: i64 = c.query_row("SELECT id FROM items WHERE kind='menu' LIMIT 1", [], |r| r.get(0)).unwrap();
         let mut nos = vec![];
         for q in 1..=3 {
-            let b = db::save_bill(&mut c, db::NewBill { customer: "Ravi".into(), phone: Some("9000000077".into()), mode: "Cash".into(), discount: 0, lines: vec![db::NewLine { item_id: id, qty: q }], whatsapp: Some(false), split: vec![], channel: None, day: None }).unwrap();
+            let b = db::save_bill(&mut c, db::NewBill { customer: "Ravi".into(), phone: Some("9000000077".into()), mode: "Cash".into(), discount: 0, lines: vec![db::NewLine { item_id: id, qty: q, opts: vec![] }], whatsapp: Some(false), split: vec![], channel: None, day: None }).unwrap();
             nos.push(b.no);
         }
         assert_eq!(push(&c).unwrap(), 3);
         assert_eq!(status(&c).unwrap().pending, 0);
         // a cancel and an edit go again as updates of the same bills
         db::cancel_bill(&mut c, &nos[0], "guest left").unwrap();
-        db::edit_bill(&mut c, db::EditBill { no: nos[1].clone(), customer: "Ravi".into(), phone: None, mode: "UPI".into(), discount: 0, lines: vec![db::NewLine { item_id: id, qty: 5 }], split: vec![], reason: "qty".into() }).unwrap();
+        db::edit_bill(&mut c, db::EditBill { no: nos[1].clone(), customer: "Ravi".into(), phone: None, mode: "UPI".into(), discount: 0, lines: vec![db::NewLine { item_id: id, qty: 5, opts: vec![] }], split: vec![], reason: "qty".into() }).unwrap();
         assert_eq!(push(&c).unwrap(), 2);
         println!("{}", test(&c).unwrap());
         // nothing pending: a push is a no-op

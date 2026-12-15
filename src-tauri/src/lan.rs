@@ -60,6 +60,9 @@ struct MenuItem {
     price: i64,
     gst: i64,
     veg: bool,
+    /// sizes / add-ons (price with GST) and what a combo includes
+    opts: serde_json::Value,
+    combo: String,
 }
 
 async fn menu(State(db): State<Db>, Path(token): Path<String>) -> Response {
@@ -72,11 +75,15 @@ async fn menu(State(db): State<Db>, Path(token): Path<String>) -> Response {
         Err(m) => return err(StatusCode::NOT_FOUND, m),
     };
     let shop = db::get_settings(&c).ok().and_then(|s| s.get("shop_name").cloned()).unwrap_or_default();
+    let extras = crate::options::extras(&c).unwrap_or_default();
     let items: Vec<MenuItem> = db::list_items(&c)
         .unwrap_or_default()
         .into_iter()
         .filter(|i| i.kind == "menu" && !i.off)
-        .map(|i| MenuItem { id: i.id, name: i.name, cat: i.cat, price: db::with_gst(i.price, i.gst), gst: 0, veg: i.veg })
+        .map(|i| {
+            let x = crate::options::menu_json(&extras, &i);
+            MenuItem { id: i.id, name: i.name, cat: i.cat, price: db::with_gst(i.price, i.gst), gst: 0, veg: i.veg, opts: x["opts"].clone(), combo: x["combo"].as_str().unwrap_or("").to_string() }
+        })
         .collect();
     Json(serde_json::json!({ "shop": shop, "table": t.name, "items": items })).into_response()
 }

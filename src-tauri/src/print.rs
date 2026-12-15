@@ -542,6 +542,9 @@ pub struct BillLine {
     pub price: i64,
     pub gst: i64,
     pub amount: i64,
+    /// chosen size / add-on ids ("3,7"); the bill edit screen sends them back
+    #[serde(default)]
+    pub opts: String,
 }
 
 #[derive(Serialize, Debug, Clone)]
@@ -594,9 +597,9 @@ pub fn bill_detail(conn: &Connection, no: &str) -> Res<BillDetail> {
     let (source, cancelled, cancel_reason, token, channel): (String, bool, String, i64, String) = conn
         .query_row("SELECT source, deleted_at IS NOT NULL, cancel_reason, token, channel FROM bills WHERE id=?1", params![id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))
         .map_err(|_| format!("Bill {no} not found"))?;
-    let mut st = conn.prepare("SELECT name, qty, price, gst, amount, item_id FROM bill_lines WHERE bill_id=?1 ORDER BY id").map_err(e)?;
+    let mut st = conn.prepare("SELECT name, qty, price, gst, amount, item_id, opts FROM bill_lines WHERE bill_id=?1 ORDER BY id").map_err(e)?;
     let lines: Vec<BillLine> = st
-        .query_map(params![id], |r| Ok(BillLine { item_id: r.get(5)?, name: r.get(0)?, qty: r.get(1)?, price: r.get(2)?, gst: r.get(3)?, amount: r.get(4)? }))
+        .query_map(params![id], |r| Ok(BillLine { item_id: r.get(5)?, name: r.get(0)?, qty: r.get(1)?, price: r.get(2)?, gst: r.get(3)?, amount: r.get(4)?, opts: r.get(6)? }))
         .map_err(e)?
         .collect::<Result<_, _>>()
         .map_err(e)?;
@@ -672,7 +675,7 @@ pub fn order_detail(conn: &Connection, order_id: i64, discount: i64) -> Res<Bill
                 m.qty += l.qty;
                 m.amount += l.price * l.qty;
             }
-            None => merged.push(BillLine { item_id: l.item_id, name: l.name.clone(), qty: l.qty, price: l.price, gst: l.gst, amount: l.price * l.qty }),
+            None => merged.push(BillLine { item_id: l.item_id, name: l.name.clone(), qty: l.qty, price: l.price, gst: l.gst, amount: l.price * l.qty, opts: l.opts.clone() }),
         }
     }
     let t = db::compute_totals(&merged.iter().map(|l| (l.price, l.qty, l.gst)).collect::<Vec<_>>(), discount);
@@ -992,7 +995,7 @@ mod tests {
                 phone: Some("9000000001".into()),
                 mode: "Cash".into(),
                 discount: 1000,
-                lines: vec![db::NewLine { item_id: id, qty: 3 }],
+                lines: vec![db::NewLine { item_id: id, qty: 3, opts: vec![] }],
                 whatsapp: None, split: vec![db::Pay { mode: "Cash".into(), amount: 99_999 }, db::Pay { mode: "UPI".into(), amount: 0 }], channel: None, day: None },
         );
         // split must match the total: compute the real total and retry
@@ -1008,7 +1011,7 @@ mod tests {
                 phone: Some("9000000001".into()),
                 mode: "Cash".into(),
                 discount: 1000,
-                lines: vec![db::NewLine { item_id: id, qty: 3 }],
+                lines: vec![db::NewLine { item_id: id, qty: 3, opts: vec![] }],
                 whatsapp: None, split: vec![db::Pay { mode: "Cash".into(), amount: 2000 }, db::Pay { mode: "UPI".into(), amount: d0 - 2000 }], channel: None, day: None },
         )
         .unwrap();

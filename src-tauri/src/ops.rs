@@ -171,7 +171,15 @@ pub fn save_recipe(conn: &mut Connection, item_id: i64, rows: Vec<RecipeRow>) ->
 pub fn consume(tx: &Connection, bill_id: i64, sign: f64) -> Res<()> {
     let no: String = tx.query_row("SELECT no FROM bills WHERE id=?1", params![bill_id], |r| r.get(0)).map_err(e)?;
     let mut st = tx
-        .prepare("SELECT r.material_id, SUM(r.qty * l.qty) FROM bill_lines l JOIN recipes r ON r.item_id=l.item_id WHERE l.bill_id=?1 GROUP BY r.material_id")
+        // the item's own recipe, plus the recipes of what goes into a combo
+        .prepare(
+            "SELECT material_id, SUM(q) FROM (
+                SELECT r.material_id, r.qty * l.qty AS q FROM bill_lines l JOIN recipes r ON r.item_id=l.item_id WHERE l.bill_id=?1
+                UNION ALL
+                SELECT r.material_id, r.qty * c.qty * l.qty FROM bill_lines l JOIN combo_parts c ON c.combo_id=l.item_id
+                  JOIN recipes r ON r.item_id=c.item_id WHERE l.bill_id=?1
+             ) GROUP BY material_id",
+        )
         .map_err(e)?;
     let used: Vec<(i64, f64)> = st.query_map(params![bill_id], |r| Ok((r.get(0)?, r.get(1)?))).map_err(e)?.collect::<Result<Vec<_>, _>>().map_err(e)?;
     let now = now_iso();
@@ -594,7 +602,7 @@ mod tests {
         assert_eq!(due, 56000 - 20000);
         let coffee: i64 = c.query_row("SELECT id FROM items WHERE name='Cold Coffee'", [], |r| r.get(0)).unwrap();
         save_recipe(&mut c, coffee, vec![RecipeRow { material_id: milk.id, qty: 0.25, name: String::new(), unit: String::new() }]).unwrap();
-        let b = db::save_bill(&mut c, db::NewBill { customer: "A".into(), phone: None, mode: "Cash".into(), discount: 0, lines: vec![db::NewLine { item_id: coffee, qty: 2 }], whatsapp: None, split: vec![], channel: None, day: None }).unwrap();
+        let b = db::save_bill(&mut c, db::NewBill { customer: "A".into(), phone: None, mode: "Cash".into(), discount: 0, lines: vec![db::NewLine { item_id: coffee, qty: 2, opts: vec![] }], whatsapp: None, split: vec![], channel: None, day: None }).unwrap();
         let stock: f64 = c.query_row("SELECT stock FROM materials WHERE id=?1", [milk.id], |r| r.get(0)).unwrap();
         assert!((stock - 9.5).abs() < 1e-9);
         db::cancel_bill(&mut c, &b.no, "test cancel").unwrap();

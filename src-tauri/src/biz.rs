@@ -742,17 +742,17 @@ mod tests {
         crate::horeca::seed(&mut c, false).unwrap();
         let id: i64 = c.query_row("SELECT id FROM items WHERE kind='menu' ORDER BY id LIMIT 1", [], |r| r.get(0)).unwrap();
         for _ in 0..2 {
-            db::save_bill(&mut c, db::NewBill { customer: "Ramesh Ji".into(), phone: None, mode: "Cash".into(), discount: 0, lines: vec![db::NewLine { item_id: id, qty: 1 }], whatsapp: None, split: vec![], channel: None, day: None }).unwrap();
+            db::save_bill(&mut c, db::NewBill { customer: "Ramesh Ji".into(), phone: None, mode: "Cash".into(), discount: 0, lines: vec![db::NewLine { item_id: id, qty: 1, opts: vec![] }], whatsapp: None, split: vec![], channel: None, day: None }).unwrap();
         }
         let list = list_customers(&c, "ramesh", 10, 0).unwrap();
         assert_eq!(list.len(), 1);
         assert_eq!((list[0].name.as_str(), list[0].phone.as_str(), list[0].visits), ("Ramesh Ji", "", 2));
         save_customer(&c, CustomerInput { phone: "".into(), name: "Ramesh Ji".into(), address: "Orai".into(), gstin: "".into(), birthday: "".into(), anniversary: "".into(), notes: "".into() }).unwrap();
         assert_eq!(list_customers(&c, "ramesh", 10, 0).unwrap()[0].address, "Orai");
-        let (k, bytes, _, _) = crate::horeca::counter_kot(&mut c, &[db::NewLine { item_id: id, qty: 2 }], "Ramesh Ji").unwrap();
+        let (k, bytes, _, _) = crate::horeca::counter_kot(&mut c, &[db::NewLine { item_id: id, qty: 2, opts: vec![] }], "Ramesh Ji").unwrap();
         assert_eq!(k.table, "Counter - Ramesh Ji");
         assert!(bytes.len() > 20);
-        let (k2, ..) = crate::horeca::counter_kot(&mut c, &[db::NewLine { item_id: id, qty: 1 }], "").unwrap();
+        let (k2, ..) = crate::horeca::counter_kot(&mut c, &[db::NewLine { item_id: id, qty: 1, opts: vec![] }], "").unwrap();
         assert_eq!(k2.no, k.no + 1);
     }
 
@@ -780,7 +780,7 @@ mod tests {
                 phone: Some("+91 90000 00001".into()),
                 mode: "Cash".into(),
                 discount: 0,
-                lines: vec![db::NewLine { item_id: id, qty: 1 }],
+                lines: vec![db::NewLine { item_id: id, qty: 1, opts: vec![] }],
                 whatsapp: None, split: vec![db::Pay { mode: "Cash".into(), amount: 30000 }, db::Pay { mode: "Credit".into(), amount: 26700 }], channel: None, day: None },
         )
         .unwrap();
@@ -797,7 +797,7 @@ mod tests {
         // split total must match
         let bad = db::save_bill(
             &mut c,
-            db::NewBill { customer: "".into(), phone: None, mode: "Cash".into(), discount: 0, lines: vec![db::NewLine { item_id: id, qty: 1 }], whatsapp: None, split: vec![db::Pay { mode: "Cash".into(), amount: 99_999_999 }, db::Pay { mode: "UPI".into(), amount: 0 }], channel: None, day: None },
+            db::NewBill { customer: "".into(), phone: None, mode: "Cash".into(), discount: 0, lines: vec![db::NewLine { item_id: id, qty: 1, opts: vec![] }], whatsapp: None, split: vec![db::Pay { mode: "Cash".into(), amount: 99_999_999 }, db::Pay { mode: "UPI".into(), amount: 0 }], channel: None, day: None },
         );
         assert!(bad.is_err());
     }

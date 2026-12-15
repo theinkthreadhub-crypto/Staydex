@@ -11,6 +11,7 @@ modules below. One SQLite connection behind a mutex for commands; background thr
 | `db.rs` | Schema and migrations, settings, items, bills (`insert_bill`, `save_bill`, `compute_totals`, bill numbers, cancel / delete / edit), backups, audit log, error log, WhatsApp outbox, app-bill import |
 | `horeca.rs` | Tables, orders, KOTs, QR requests, rooms and stays, counter running bills, `bill_order` |
 | `biz.rs` | Customers and dues, reservations, cash book, staff, attendance, advances, salary |
+| `options.rs` | Sizes (Half / Full), add-ons and combos: saved per item, priced on the PC for every line; combo contents on the KOT and in recipe stock |
 | `ops.rs` | Inventory (materials, recipes, purchase, stock moves), online channels, tokens, outlets, updates |
 | `reports.rs` | Report engine (fixed dimensions, no user SQL), Day Book, bill register and its totals |
 | `print.rs` | ESC/POS thermal and A4 jobs, Windows printer queue / IP:9100, printer health, bill detail |

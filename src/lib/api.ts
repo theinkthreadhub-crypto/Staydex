@@ -15,7 +15,7 @@ export type Stats = {
   week: { day: string; amount: number }[]
   mix: Partial<Record<PaymentMode, number>>
 }
-export type NewBill = { customer: string; phone?: string; mode: PaymentMode; discount: number; lines: { item_id: number; qty: number }[] }
+export type NewBill = { customer: string; phone?: string; mode: PaymentMode; discount: number; lines: { item_id: number; qty: number; opts?: number[] }[] }
 export type Settings = Record<string, string>
 
 export const isDesktop = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
@@ -129,7 +129,13 @@ export type Edition = 'retail' | 'restaurant' | 'hotel'
 export type RunningView = { order_id: number; kind: 'table' | 'counter' | 'room'; table_id: number | null; name: string; amount: number; unsent: number; opened_at: string; pending_qr: number }
 export type KotEvent = { id: number; no: number; place: string; items: string; qty: number; user: string; created_at: string }
 export type TableView = { id: number; name: string; area: string; seats: number; qr_token: string; order_id: number | null; guests: number; amount: number; unsent: number; opened_at: string | null; pending_qr: number }
-export type OrderLine = { id: number; item_id: number; name: string; qty: number; price: number; gst: number; note: string; source: 'pos' | 'qr'; kot_no: number | null }
+export type OrderLine = { id: number; item_id: number; name: string; qty: number; price: number; gst: number; note: string; source: 'pos' | 'qr'; kot_no: number | null; opts?: string }
+/** A size (its price replaces the item price) or an add-on (price added); paise before GST. */
+export type ItemOption = { id: number; item_id: number; kind: 'size' | 'addon'; name: string; price: number }
+export type ComboPart = { combo_id: number; item_id: number; qty: number; name: string }
+export type Extras = { options: ItemOption[]; parts: ComboPart[] }
+/** A line sent to the PC: item, quantity and the chosen option ids. */
+export type LineIn = { item_id: number; qty: number; opts?: number[] }
 export type OrderView = { id: number; table: string | null; room: string | null; guests: number; customer: string; phone: string; opened_at: string; lines: OrderLine[] }
 export type Kot = { no: number; table: string; created_at: string; lines: [string, number, string][] }
 export type QrRequest = { id: number; table: string; name: string; phone: string; created_at: string; lines: [string, number, string, number][] }
@@ -171,7 +177,7 @@ export const v2 = {
   addTable: (name: string, area: string, seats: number): Promise<void> => call('add_table', { name, area, seats }),
   openTable: (tableId: number, guests: number): Promise<OrderView> => call('open_table', { tableId, guests }),
   getOrder: (orderId: number): Promise<OrderView> => call('get_order', { orderId }),
-  addOrderItem: (orderId: number, itemId: number, qty: number, note = ''): Promise<OrderView> => call('add_order_item', { orderId, itemId, qty, note }),
+  addOrderItem: (orderId: number, itemId: number, qty: number, note = '', opts: number[] = []): Promise<OrderView> => call('add_order_item', { orderId, itemId, qty, note, opts }),
   setLineQty: (lineId: number, qty: number): Promise<OrderView> => call('set_line_qty', { lineId, qty }),
   setOrderCustomer: (orderId: number, customer: string, phone: string, guests: number): Promise<void> => call('set_order_customer', { orderId, customer, phone, guests }),
   sendKot: (orderId: number): Promise<Kot | null> => call('send_kot', { orderId }),
@@ -213,7 +219,7 @@ export type Pay = { mode: PaymentMode; amount: number }
 export type Printer = { name: string; is_default: boolean; kind: 'thermal' | 'page' | 'unknown'; width: 58 | 80 }
 export type BillDetail = {
   no: string; created_at: string; customer: string; phone: string; customer_gstin: string; customer_address: string; place: string; user: string
-  lines: { item_id: number; name: string; qty: number; price: number; gst: number; amount: number }[]
+  lines: { item_id: number; name: string; qty: number; price: number; gst: number; amount: number; opts?: string }[]
   subtotal: number; discount: number; gst: number; round_off: number; total: number
   gst_rows: { rate: number; taxable: number; tax: number }[]; payments: [string, number][]; shop: Settings
   mode: string; source: string; cancelled: boolean; deleted?: boolean; cancel_reason: string
@@ -241,17 +247,17 @@ export const v3 = {
   printKot: (kotNo: number): Promise<void> => call('print_kot', { kotNo }),
   printTest: (printer: string, width: number): Promise<void> => call('print_test', { printer, width }),
   printOrder: (orderId: number, discount: number): Promise<void> => call('print_order', { orderId, discount }),
-  counterKot: (lines: { item_id: number; qty: number }[], customer: string, print: boolean): Promise<number> => call('counter_kot', { lines, customer, print }),
+  counterKot: (lines: LineIn[], customer: string, print: boolean): Promise<number> => call('counter_kot', { lines, customer, print }),
   printPreview: (kind: 'bill' | 'kot'): Promise<string> => call('print_preview', { kind }),
   billDetail: (no: string): Promise<BillDetail> => call('bill_detail', { no }),
   saveDownload: (name: string, bytes: Uint8Array, open = true): Promise<string> => call('save_download', { name, bytes: Array.from(bytes), open }),
   fySessions: (): Promise<[string, string, string, number, number][]> => call('fy_sessions'),
   cancelBill: (no: string, reason: string): Promise<void> => call('cancel_bill', { no, reason }),
   deleteBill: (no: string, reason: string): Promise<void> => call('delete_bill', { no, reason }),
-  openCounterOrder: (customer: string, phone: string, lines: { item_id: number; qty: number }[], sent: { item_id: number; qty: number }[], kotNo: number | null): Promise<OrderView> => call('open_counter_order', { customer, phone, lines, sent, kotNo }),
+  openCounterOrder: (customer: string, phone: string, lines: LineIn[], sent: LineIn[], kotNo: number | null): Promise<OrderView> => call('open_counter_order', { customer, phone, lines, sent, kotNo }),
   listRunning: (): Promise<RunningView[]> => call('list_running'),
   kotsAfter: (after: number): Promise<KotEvent[]> => call('kots_after', { after }),
-  editBill: (input: { no: string; customer: string; phone: string; mode: PaymentMode; discount: number; lines: { item_id: number; qty: number }[]; split: Pay[]; reason: string }): Promise<BillSummary> => call('edit_bill', { input }),
+  editBill: (input: { no: string; customer: string; phone: string; mode: PaymentMode; discount: number; lines: LineIn[]; split: Pay[]; reason: string }): Promise<BillSummary> => call('edit_bill', { input }),
   billHistory: (no: string): Promise<[string, string, string, string, string][]> => call('bill_history', { no }),
   reportBills: (q: { level: string; dim: string; from: string; to: string; mode?: string; source?: string }, key: string): Promise<BillRow[]> => call('report_bills', { q, key }),
   listKots: (from: string, to: string): Promise<[number, string, string, string, number, string][]> => call('list_kots', { from, to }),
@@ -298,6 +304,8 @@ export const v3 = {
   attPunches: (day: string): Promise<PunchRow[]> => call('att_punches', { day }),
   crmAudience: (kind: string): Promise<Customer[]> => call('crm_audience', { kind }),
   setItemOff: (id: number, off: boolean): Promise<Item> => call('set_item_off', { id, off }),
+  listItemExtras: (): Promise<Extras> => call('list_item_extras'),
+  saveItemExtras: (itemId: number, options: Omit<ItemOption, 'item_id'>[], parts: { item_id: number; qty: number }[], gstIncl: boolean): Promise<Extras> => call('save_item_extras', { itemId, options, parts, gstIncl }),
   mobileInfo: (): Promise<MobileInfo> => call('mobile_info'),
   mobileSignOut: (id: number): Promise<void> => call('mobile_sign_out', { id }),
   qrLinks: (): Promise<Record<number, string>> => call('qr_links'),

@@ -12,7 +12,7 @@ Called only through `src/lib/api.ts` (`call(cmd, args)`); defined in `src-tauri/
 | Area | Commands |
 | --- | --- |
 | Setup, sign-in, users and permissions | `get_settings`, `save_settings`, `setup_business`, `has_users`, `login`, `logout`, `list_users`, `add_user`, `remove_user`, `permissions`, `set_role_perms`, `set_edition`, `pick_path`, `open_link` |
-| Menu and items | `list_items`, `save_item`, `delete_item`, `set_item_off`, `import_items` |
+| Menu and items | `list_items`, `save_item`, `delete_item`, `set_item_off`, `import_items`, `list_item_extras`, `save_item_extras` (sizes, add-ons, combo parts) |
 | Counter billing and bills | `list_bills`, `next_bill_no`, `save_bill`, `stats`, `mark_all_synced`, `cancel_bill`, `delete_bill`, `edit_bill`, `bill_history`, `bill_detail`, `open_counter_order`, `list_running`, `counter_kot`, `fy_sessions`, `import_bills` |
 | Tables, orders, KOT and QR | `list_tables`, `add_table`, `open_table`, `get_order`, `add_order_item`, `set_line_qty`, `set_order_customer`, `send_kot`, `bill_order`, `cancel_order`, `list_qr_requests`, `accept_qr_request`, `reject_qr_request`, `lan_info`, `list_kots`, `kots_after`, `latest_kot_no`, `list_calls`, `done_call`, `qr_links` |
 | Rooms and bookings | `list_rooms`, `check_in`, `room_service_order`, `check_out`, `set_room_status`, `save_reservation`, `list_reservations`, `set_reservation_status` |
@@ -39,7 +39,7 @@ Header `X-Setu-Token` (from login). The same calls come over the cloud as `/api/
 | POST | `/m/api/logout` | Ends this phone's session | signed in |
 | GET | `/m/api/home` | Today (Day Book if allowed), running total, guest calls, own attendance | signed in |
 | GET | `/m/api/tables` | Tables with running amount, unsent items, QR waiting; guest calls | signed in |
-| GET | `/m/api/menu` | Menu: price + GST, base price, GST %, sold out | signed in |
+| GET | `/m/api/menu` | Menu: price + GST, base price, GST %, sold out, `opts` (sizes / add-ons), `combo` | signed in |
 | GET | `/m/api/order/:table` | The table's open order | signed in |
 | POST | `/m/api/order/:table/kot` | Add lines and send one KOT (printed on the PC) | signed in |
 | POST | `/m/api/order/:table/print` | Print the running bill at the counter | signed in |
@@ -59,7 +59,7 @@ Header `X-Setu-Token` (from login). The same calls come over the cloud as `/api/
 | --- | --- | --- |
 | GET | `/` | Short text page |
 | GET | `/t/:token` | Guest QR page for the table |
-| GET | `/api/menu/:token` | Menu for guests (price + GST, sold-out hidden) |
+| GET | `/api/menu/:token` | Menu for guests (price + GST, sold-out hidden, sizes / add-ons with GST, combo contents) |
 | POST | `/api/order/:token` | Guest order → QR request for the staff to accept |
 | GET | `/api/status/:token` | The table's order so far |
 | POST | `/api/call/:token` | Call waiter / water / bill |
@@ -86,3 +86,7 @@ PC calls carry `X-Setu-Hotel` + `X-Setu-Sync` (sync key). Public calls carry `X-
 | `GET /r/<HOTEL>`, `/api/relay/r/snap` | owner browser | Owner read-only page (`X-Remote-Key`) |
 
 Change a route or command → update this file in the same commit (`node tools/docs-check.mjs`).
+
+## Sizes, add-ons and combos
+
+Every line sent to the PC (counter bill, table order, KOT, phone, guest QR, PC-off app bill) may carry `opts`: the ids of the chosen size and add-ons. The PC (or, while the PC is off, the cloud from the menu the PC last sent) works out the name ("Paneer Tikka (Full) + Extra cheese") and price; prices are never taken from a screen or phone. An item with sizes needs exactly one size. Bill and order lines store the ids in `opts`, so an edited bill keeps the price each line was sold at.

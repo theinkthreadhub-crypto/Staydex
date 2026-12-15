@@ -13,6 +13,7 @@ Last updated: 11 Dec 2026
 | `src/lib/reportCatalog.ts`, `sound.ts`, `utils.ts` | Report list, alert sounds, `cn`, `inr` |
 | `src/components/` | Shared parts: `ui.tsx` (locked), `TopNav` (locked), `Toast`, `Clickable`, `OrderPanel`, `PayBox`, `FinishDialog`, `BillView`, `DateRange`, `RunningStrip`, `LiveAlerts`, `HelpDialog` |
 | `src/pages/` | Screens: `Dashboard` (Overview), `Tables`, `Rooms`, `Billing` (Counter), `Kitchen` (KOT), `Bookings`, `Reports`, `Menu`, `Inventory`, `Customers`, `Accounts`, `Staff`, `Outlets`, `TokenTv`, `Login`, `Setup`, `Help`, `Settings` (+ `SettingsBusiness`, `SettingsMore`, `SettingsLogs`, `SettingsPhone`) |
+| `src/lib/extras.ts`, `src/components/OptionPicker.tsx` | Sizes / add-ons / combos shared by Menu, Counter and table orders; the picker opens before an item with options goes on the bill |
 
 Rules: screens call `v2.*` / `v3.*` from `api.ts` only; money arrives in paise and is shown with `inr()`;
 hide buttons with `usePerms()`; images only as data URLs (CSP has no `blob:`); look only from existing components.

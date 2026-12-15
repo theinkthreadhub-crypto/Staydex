@@ -1,5 +1,7 @@
 import { Ban, ChefHat, ChevronLeft, Minus, Plus, Printer, Search, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { fromPrice, needsPick, useExtras } from '../lib/extras'
+import { OptionPicker } from './OptionPicker'
 import { catColor, type Category, type Item } from '../data/sample'
 import { computeTotals, invokeRaw, v2, v3, type OrderView, type Settings } from '../lib/api'
 import { printBill } from '../lib/print'
@@ -79,9 +81,13 @@ export function OrderPanel({ order, items, title, canBill, settings, onChange, o
     }
   }
 
-  const add = (it: Item) =>
+  // an item with sizes or add-ons opens the picker first
+  const extras = useExtras()
+  const [picking, setPicking] = useState<Item | null>(null)
+  const add = (it: Item) => (needsPick(extras, it.id) ? setPicking(it) : put(it, []))
+  const put = (it: Item, opts: number[]) =>
     run(async () => {
-      onChange(await v2.addOrderItem(order.id, it.id, 1))
+      onChange(await v2.addOrderItem(order.id, it.id, 1, '', opts))
       setQuery('')
       setHi(0)
       searchRef.current?.focus()
@@ -125,7 +131,7 @@ export function OrderPanel({ order, items, title, canBill, settings, onChange, o
   }
 
   useEffect(() => {
-    if (finish) return
+    if (finish || picking) return
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'F4') { e.preventDefault(); kot() }
       else if (e.key === 'F10' && canBill) { e.preventDefault(); bill() }
@@ -194,7 +200,7 @@ export function OrderPanel({ order, items, title, canBill, settings, onChange, o
                 </span>
               </div>
               <span className="line-clamp-2 min-h-[40px] text-[15px] leading-5 font-semibold">{it.name}</span>
-              <span className="num text-[15px] font-bold">{inr(it.price)}</span>
+              <span className="num text-[15px] font-bold">{fromPrice(extras, it, (p) => inr(p))}</span>
             </button>
           ))}
           {!visible.length && <p className="col-span-full py-10 text-center text-sm text-muted-foreground">No menu item matches “{query}”.</p>}
@@ -293,6 +299,7 @@ export function OrderPanel({ order, items, title, canBill, settings, onChange, o
             ))}
         </Card>
       </aside>
+      {picking && <OptionPicker item={picking} onCancel={() => { setPicking(null); searchRef.current?.focus() }} onPick={(opts) => { const it = picking; setPicking(null); put(it, opts) }} />}
       {finish && <FinishDialog total={totals.total} phone={phone} horeca={false} unsentQty={0} value={finish} onChange={setFinish} onConfirm={settle} onCancel={() => setFinish(null)} />}
     </div>
   )

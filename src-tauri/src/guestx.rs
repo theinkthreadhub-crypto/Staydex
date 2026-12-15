@@ -273,9 +273,9 @@ mod tests {
         let mut c = setup();
         let (tid, token): (i64, String) = c.query_row("SELECT id, qr_token FROM hrc_tables LIMIT 1", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
         let item: i64 = c.query_row("SELECT id FROM items WHERE kind='menu' LIMIT 1", [], |r| r.get(0)).unwrap();
-        horeca::create_qr_request(&c, &token, "", "", vec![horeca::QrLine { item_id: item, qty: 2, note: String::new() }]).unwrap();
+        horeca::create_qr_request(&c, &token, "", "", vec![horeca::QrLine { item_id: item, qty: 2, note: String::new(), opts: vec![] }]).unwrap();
         let o = horeca::open_table(&mut c, tid, 2).unwrap();
-        horeca::add_item(&mut c, o, item, 1, "").unwrap();
+        horeca::add_item(&mut c, o, item, 1, "", &[]).unwrap();
         horeca::send_kot(&mut c, o).unwrap();
         let s = guest_status(&c, &token).unwrap();
         assert_eq!(s.lines.len(), 2);

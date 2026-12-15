@@ -261,7 +261,7 @@ function offItems() {
     $('kot').onclick = offSettle
   }
 }
-const offLines = () => menu.items.filter((i) => cart[i.id]).map((i) => ({ item_id: i.id, name: i.name, qty: cart[i.id], price: i.base, gst: i.gst }))
+const offLines = () => Object.entries(cart).map(([k, qty]) => { const l = lineOf(k); return l && { item_id: l.i.id, name: l.name, qty, price: l.base, gst: l.i.gst, opts: l.ids } }).filter(Boolean)
 function offSettle() {
   pay = { mode: 'Cash', split: {}, disc: '' }
   const modes = [['Cash', 'Cash'], ['UPI', 'UPI'], ['Card', 'Card'], ...(can('due') ? [['Credit', 'Due']] : []), ['Split', 'Split']]
@@ -296,7 +296,7 @@ function offSettle() {
     if (pay.mode === 'Split' && split.reduce((a, p) => a + p.amount, 0) !== t.total) return ($('serr').textContent = 'The split must add up to the total')
     const b = $('sgo'); b.disabled = true; b.textContent = 'Saving…'
     try {
-      const bill = await api('bill', { cid, lines: offLines().map((l) => ({ item_id: l.item_id, qty: l.qty })), mode: pay.mode === 'Split' ? 'Cash' : pay.mode, split, discount: t.discount, customer: $('cn').value, phone: $('cp').value })
+      const bill = await api('bill', { cid, lines: offLines().map((l) => ({ item_id: l.item_id, qty: l.qty, opts: l.opts })), mode: pay.mode === 'Split' ? 'Cash' : pay.mode, split, discount: t.discount, customer: $('cn').value, phone: $('cp').value })
       cart = {}; $('kbar')?.remove()
       offShow(bill.no)
     } catch (e) { $('serr').textContent = e.message; b.disabled = false; b.textContent = `Save bill ${rs(t.total)}` }
@@ -402,6 +402,37 @@ async function tablesView() {
 }
 
 let menu = null, cart = {}, cat = 'All', q = ''
+// cart key: "12" for a plain item, "12|3,7" for item 12 with size / add-on ids 3 and 7
+const keyId = (k) => +String(k).split('|')[0]
+const keyOpts = (k) => (String(k).split('|')[1] || '').split(',').filter(Boolean).map(Number)
+const cntOf = (id) => Object.entries(cart).filter(([k]) => keyId(k) === id).reduce((a, [, n]) => a + n, 0)
+function lineOf(k) {
+  const i = menu.items.find((x) => x.id === keyId(k)); if (!i) return null
+  const ids = keyOpts(k), os = (i.opts || []).filter((o) => ids.includes(o.id))
+  const s = os.find((o) => o.kind === 'size'), ad = os.filter((o) => o.kind === 'addon')
+  let name = s ? `${i.name} (${s.name})` : i.name
+  if (ad.length) name += ' + ' + ad.map((a) => a.name).join(', ')
+  return { i, ids, name, base: (s ? s.base : i.base) + ad.reduce((a, o) => a + o.base, 0), price: (s ? s.price : i.price) + ad.reduce((a, o) => a + o.price, 0) }
+}
+const fromP = (i) => { const ps = (i.opts || []).filter((o) => o.kind === 'size').map((o) => o.price); return ps.length ? 'from ' + rs(Math.min(...ps)) : rs(i.price) }
+/** Size and add-ons of an item, then into the cart. */
+function pickOpts(i, done) {
+  const sizes = i.opts.filter((o) => o.kind === 'size'), adds = i.opts.filter((o) => o.kind === 'addon')
+  let size = sizes.length ? sizes[0].id : 0
+  const sel = new Set()
+  sheet(`<h2>${esc(i.name)}</h2>${i.combo ? `<div class="muted">Includes ${esc(i.combo)}</div>` : ''}
+    ${sizes.length ? `<label>Size</label><div class="chips">${sizes.map((o) => `<button class="chip ${o.id === size ? 'on' : ''}" type="button" data-sz="${o.id}">${esc(o.name)} ${rs(o.price)}</button>`).join('')}</div>` : ''}
+    ${adds.length ? `<label>Add-ons</label><div class="chips">${adds.map((o) => `<button class="chip" type="button" data-ad="${o.id}">${esc(o.name)} + ${rs(o.price)}</button>`).join('')}</div>` : ''}
+    <button class="btn" id="ogo" type="button">Add</button>
+    <button class="btn sec" style="margin-top:8px" type="button" onclick="sheet('')">Cancel</button>`)
+  $('panel').querySelectorAll('[data-sz]').forEach((b) => (b.onclick = () => { size = +b.dataset.sz; $('panel').querySelectorAll('[data-sz]').forEach((x) => x.classList.toggle('on', x === b)) }))
+  $('panel').querySelectorAll('[data-ad]').forEach((b) => (b.onclick = () => { const v = +b.dataset.ad; sel.has(v) ? sel.delete(v) : sel.add(v); b.classList.toggle('on', sel.has(v)) }))
+  $('ogo').onclick = () => {
+    const ids = [...(size ? [size] : []), ...sel].sort((a, b) => a - b)
+    const k = ids.length ? `${i.id}|${ids.join(',')}` : String(i.id)
+    cart[k] = Math.min((cart[k] || 0) + 1, 99); sheet(''); done()
+  }
+}
 async function orderView(table) {
   clearInterval(timer)
   cart = {}; cat = 'All'; q = ''
@@ -437,17 +468,22 @@ function drawItems(table) {
   const t = q.trim().toLowerCase()
   const list = menu.items.filter((i) => (cat === 'All' || i.cat === cat) && (!t || i.name.toLowerCase().includes(t) || (i.code || '').toLowerCase() === t)).slice(0, 200)
   $('items').innerHTML = list.map((i) => {
-    const n = cart[i.id] || 0
+    const n = cntOf(i.id)
     if (i.off) return `<div class="item" style="opacity:.5"><span class="veg ${i.veg ? '' : 'nv'}"></span><div class="nm"><b>${esc(i.name)}</b><span>${rs(i.price)}</span></div><span class="badge r">Sold out</span></div>`
-    return `<div class="item"><span class="veg ${i.veg ? '' : 'nv'}"></span><div class="nm"><b>${esc(i.name)}</b><span>${rs(i.price)}</span></div>${n
+    return `<div class="item"><span class="veg ${i.veg ? '' : 'nv'}"></span><div class="nm"><b>${esc(i.name)}</b><span>${fromP(i)}${i.combo ? ` · ${esc(i.combo)}` : ''}</span></div>${n
       ? `<div class="qty"><button type="button" data-m="${i.id}" aria-label="Remove one">−</button><b>${n}</b><button type="button" data-p="${i.id}" aria-label="Add one">+</button></div>`
       : `<button class="add" type="button" data-p="${i.id}">Add</button>`}</div>`
   }).join('') || '<div class="empty">No items</div>'
   const again = () => (OFF ? offItems() : drawItems(table))
-  $('items').querySelectorAll('[data-p]').forEach((b) => (b.onclick = () => { cart[b.dataset.p] = Math.min((cart[b.dataset.p] || 0) + 1, 99); again() }))
-  $('items').querySelectorAll('[data-m]').forEach((b) => (b.onclick = () => { cart[b.dataset.m]--; if (cart[b.dataset.m] <= 0) delete cart[b.dataset.m]; again() }))
+  $('items').querySelectorAll('[data-p]').forEach((b) => (b.onclick = () => {
+    const i = menu.items.find((x) => x.id === +b.dataset.p)
+    if (i && i.opts && i.opts.length) return pickOpts(i, again)
+    cart[b.dataset.p] = Math.min((cart[b.dataset.p] || 0) + 1, 99); again()
+  }))
+  // minus takes one off the last line of that item
+  $('items').querySelectorAll('[data-m]').forEach((b) => (b.onclick = () => { const k = Object.keys(cart).filter((x) => keyId(x) === +b.dataset.m).pop(); if (!k) return; cart[k]--; if (cart[k] <= 0) delete cart[k]; again() }))
   const n = Object.values(cart).reduce((a, b) => a + b, 0)
-  const amt = menu.items.reduce((s, i) => s + (cart[i.id] || 0) * i.price, 0)
+  const amt = Object.entries(cart).reduce((s, [k, c]) => s + c * ((lineOf(k) || {}).price || 0), 0)
   $('kbar')?.remove()
   if (n) {
     const bar = document.createElement('div'); bar.className = 'bar'; bar.id = 'kbar'
@@ -459,7 +495,7 @@ function drawItems(table) {
 async function sendKot(table) {
   const b = $('kot'); b.disabled = true; b.textContent = 'Sending…'
   try {
-    const d = await api(`order/${table}/kot`, { guests: 1, lines: Object.entries(cart).map(([item_id, qty]) => ({ item_id: +item_id, qty, note: '' })) })
+    const d = await api(`order/${table}/kot`, { guests: 1, lines: Object.entries(cart).map(([k, qty]) => ({ item_id: keyId(k), qty, note: '', opts: keyOpts(k) })) })
     $('kbar')?.remove()
     toast(d.printed ? `KOT #${d.kot} sent and printed` : `KOT #${d.kot} sent${d.print_error ? ' (not printed: ' + d.print_error + ')' : ''}`)
     orderView(table)

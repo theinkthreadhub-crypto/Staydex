@@ -229,12 +229,16 @@ async fn tables(State(db): State<Db>, h: HeaderMap) -> Response {
 async fn menu(State(db): State<Db>, h: HeaderMap) -> Response {
     let c = conn!(db);
     let _ = signed_in!(c, h);
+    let extras = crate::options::extras(&c).unwrap_or_default();
     let items: Vec<serde_json::Value> = db::list_items(&c)
         .unwrap_or_default()
         .into_iter()
         .filter(|i| i.kind == "menu")
-        .map(|i| serde_json::json!({ "id": i.id, "code": i.code, "name": i.name, "cat": i.cat, "veg": i.veg, "off": i.off,
-            "price": db::with_gst(i.price, i.gst), "base": i.price, "gst": i.gst, "gst_incl": i.gst_incl }))
+        .map(|i| {
+            let x = crate::options::menu_json(&extras, &i);
+            serde_json::json!({ "id": i.id, "code": i.code, "name": i.name, "cat": i.cat, "veg": i.veg, "off": i.off,
+            "price": db::with_gst(i.price, i.gst), "base": i.price, "gst": i.gst, "gst_incl": i.gst_incl, "opts": x["opts"], "combo": x["combo"] })
+        })
         .collect();
     ok(serde_json::json!({ "items": items }))
 }
@@ -263,6 +267,8 @@ struct KotLine {
     qty: i64,
     #[serde(default)]
     note: String,
+    #[serde(default)]
+    opts: Vec<i64>,
 }
 
 #[derive(Deserialize)]
@@ -284,7 +290,7 @@ async fn send_kot(State(db): State<Db>, h: HeaderMap, Path(table): Path<i64>, Js
             let id = horeca::open_table(&mut c, table, b.guests.max(1))?;
             for l in &b.lines {
                 let note: String = l.note.chars().take(80).collect();
-                horeca::add_item(&mut c, id, l.item_id, l.qty, &note)?;
+                horeca::add_item(&mut c, id, l.item_id, l.qty, &note, &l.opts)?;
             }
             horeca::send_kot(&mut c, id)
         });
@@ -615,11 +621,15 @@ pub fn cloud_sessions(c: &Connection) -> Vec<serde_json::Value> {
 
 /// The menu the owner bills from while this PC is off: price before GST and GST %, as the PC bills them.
 pub fn cloud_menu(c: &Connection) -> Vec<serde_json::Value> {
+    let extras = crate::options::extras(c).unwrap_or_default();
     db::list_items(c)
         .unwrap_or_default()
         .into_iter()
         .filter(|i| i.kind == "menu")
-        .map(|i| serde_json::json!({ "id": i.id, "code": i.code, "name": i.name, "cat": i.cat, "veg": i.veg, "off": i.off, "base": i.price, "gst": i.gst, "price": db::with_gst(i.price, i.gst) }))
+        .map(|i| {
+            let x = crate::options::menu_json(&extras, &i);
+            serde_json::json!({ "id": i.id, "code": i.code, "name": i.name, "cat": i.cat, "veg": i.veg, "off": i.off, "base": i.price, "gst": i.gst, "price": db::with_gst(i.price, i.gst), "opts": x["opts"], "combo": x["combo"] })
+        })
         .collect()
 }
 
@@ -702,7 +712,7 @@ mod tests {
         let b = db::AppBill {
             id: "b123456789".into(), no: "APP/26-27/00001".into(), day: day.clone(), at: format!("{day}T08:01:13.957+05:30"),
             user: "Surya".into(), role: "owner".into(), mode: "UPI".into(), discount: 0, customer: "Ravi".into(), phone: "".into(), split: vec![],
-            lines: vec![db::AppLine { item_id: it.id, qty: 2, price: 5000, gst: 5 }], total: 10500,
+            lines: vec![db::AppLine { item_id: it.id, qty: 2, price: 5000, gst: 5, name: String::new(), opts: String::new() }], total: 10500,
         };
         assert_eq!(db::import_app_bill(&mut c, &b).unwrap(), "APP/26-27/00001");
         assert_eq!(db::import_app_bill(&mut c, &b).unwrap(), "APP/26-27/00001");

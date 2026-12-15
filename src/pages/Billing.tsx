@@ -1,6 +1,8 @@
 import { ChefHat, Clock, Minus, Plus, Printer, QrCode, Search, ShoppingBag, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { FinishDialog } from '../components/FinishDialog'
+import { OptionPicker } from '../components/OptionPicker'
+import { fromPrice, needsPick, optsKey, parseOpts, splitName, useExtras } from '../lib/extras'
 import { OrderPanel } from '../components/OrderPanel'
 import { CustomerHint, DiscountInput, discountPaise, newPay, noDiscount, payPayload, PayBox, useCustomerLookup, type Discount, type PayState } from '../components/PayBox'
 import { Button, Card, Input, Kbd, Segmented } from '../components/ui'
@@ -16,7 +18,10 @@ import { PRESETS } from '../components/DateRange'
 
 const colorOf = (cat: string) => catColor[cat as Category] ?? 'var(--c-indigo)'
 
-type Line = { item: Item; qty: number }
+/** `item` carries the name and price with the chosen size / add-ons; `opts` = their ids. */
+type Line = { item: Item; qty: number; opts?: number[] }
+const keyOf = (l: { item: Item; opts?: number[] }) => `${l.item.id}|${optsKey(l.opts)}`
+const lineIn = (l: Line, qty = l.qty) => ({ item_id: l.item.id, qty, opts: l.opts ?? [] })
 
 type Props = {
   items: Item[]
@@ -57,8 +62,10 @@ export function Billing({ items, nextNo, online, focusSignal, horeca, settings, 
   const discountRef = useRef<HTMLInputElement>(null)
   const customerRef = useRef<HTMLInputElement>(null)
   const known = useCustomerLookup(phone, customer, setCustomer)
-  // quantities already sent to the kitchen for this counter bill (item id → qty)
-  const [sent, setSent] = useState<Record<number, number>>({})
+  // quantities already sent to the kitchen for this counter bill (line key → qty)
+  const [sent, setSent] = useState<Record<string, number>>({})
+  const extras = useExtras()
+  const [picking, setPicking] = useState<Item | null>(null)
   const [finish, setFinish] = useState<{ wa: boolean; kot: boolean; print: boolean } | null>(null)
   const [suggest, setSuggest] = useState<Customer[]>([])
   useEffect(() => {
@@ -67,13 +74,13 @@ export function Billing({ items, nextNo, online, focusSignal, horeca, settings, 
     const t = setTimeout(() => v3.listCustomers(q, 8).then(setSuggest).catch(() => {}), 200)
     return () => clearTimeout(t)
   }, [customer])
-  const unsent = lines.map((l) => ({ item_id: l.item.id, qty: l.qty - (sent[l.item.id] ?? 0) })).filter((l) => l.qty > 0)
+  const unsent = lines.map((l) => lineIn(l, l.qty - (sent[keyOf(l)] ?? 0))).filter((l) => l.qty > 0)
   const sendKot = async (quiet = false) => {
     if (!unsent.length) { if (!quiet) notify('Nothing new to send to the kitchen'); return true }
     try {
       const no = await v3.counterKot(unsent, customer, true)
       kotNoRef.current = no
-      setSent(Object.fromEntries(lines.map((l) => [l.item.id, l.qty])))
+      setSent(Object.fromEntries(lines.map((l) => [keyOf(l), l.qty])))
       notify(`KOT #${no} sent to kitchen`)
       return true
     } catch (err) {
@@ -99,20 +106,23 @@ export function Billing({ items, nextNo, online, focusSignal, horeca, settings, 
   const sub = priced.reduce((s, l) => s + l.price * l.qty, 0)
   const totals = computeTotals(priced, discountPaise(discount, sub))
 
-  const qtyOf = (id: number) => lines.find((l) => l.item.id === id)?.qty ?? 0
+  const qtyOf = (id: number) => lines.filter((l) => l.item.id === id).reduce((s, l) => s + l.qty, 0)
 
-  const add = (item: Item) => {
+  // an item with sizes or add-ons opens the picker first
+  const add = (item: Item) => (needsPick(extras, item.id) ? setPicking(item) : put(item, []))
+  const put = (item: Item, opts: number[]) => {
+    const k = keyOf({ item, opts })
     setLines((ls) => {
-      const found = ls.find((l) => l.item.id === item.id)
-      return found ? ls.map((l) => (l.item.id === item.id ? { ...l, qty: l.qty + 1 } : l)) : [...ls, { item, qty: 1 }]
+      const found = ls.find((l) => keyOf(l) === k)
+      return found ? ls.map((l) => (keyOf(l) === k ? { ...l, qty: l.qty + 1 } : l)) : [...ls, { item, qty: 1, opts }]
     })
     setQuery('')
     setHi(0)
     searchRef.current?.focus()
   }
 
-  const changeQty = (id: number, d: number) =>
-    setLines((ls) => ls.flatMap((l) => (l.item.id !== id ? [l] : l.qty + d <= 0 ? [] : [{ ...l, qty: l.qty + d }])))
+  const changeQty = (key: string, d: number) =>
+    setLines((ls) => ls.flatMap((l) => (keyOf(l) !== key ? [l] : l.qty + d <= 0 ? [] : [{ ...l, qty: l.qty + d }])))
 
   const print = (no: string) => printBill(no, settings).catch((err) => notify(`Saved, but printing failed: ${String(err).replace(/^Error: /, '')}`))
 
@@ -133,7 +143,7 @@ export function Billing({ items, nextNo, online, focusSignal, horeca, settings, 
     setSaving(true)
     try {
       if (choice.kot && unsent.length) await sendKot(true)
-      const bill = await v3.saveBill({ customer, phone, whatsapp: choice.wa, mode: p.mode, split: p.split, discount: totals.discount, channel: channel === 'Counter' ? '' : channel.toLowerCase(), day: billDay === todayIso() ? undefined : billDay, lines: lines.map((l) => ({ item_id: l.item.id, qty: l.qty })) })
+      const bill = await v3.saveBill({ customer, phone, whatsapp: choice.wa, mode: p.mode, split: p.split, discount: totals.discount, channel: channel === 'Counter' ? '' : channel.toLowerCase(), day: billDay === todayIso() ? undefined : billDay, lines: lines.map((l) => lineIn(l)) })
       notify(`${bill.no} saved · ${inr(bill.total)}${bill.token ? ` · Token ${bill.token}` : ''}${channel !== 'Counter' ? ` · ${channel} order` : ''}${choice.wa && phone.length === 10 ? ' · bill sent on WhatsApp' : ''}`)
       play('success')
       setChannel('Counter')
@@ -162,15 +172,15 @@ export function Billing({ items, nextNo, online, focusSignal, horeca, settings, 
       setLines(d.lines.map((l) => {
         const it = items.find((x) => x.id === l.item_id)
         const base: Item = it ?? { id: l.item_id, code: '', name: l.name, hsn: '', price: l.price, gst: l.gst, stock: 0, cat: 'Main Course', kind: 'service', track_stock: false }
-        return { item: { ...base, name: l.name, price: l.price, gst: l.gst }, qty: l.qty }
-      }).reduce<Line[]>((acc, l) => { const f = acc.find((x) => x.item.id === l.item.id); if (f) f.qty += l.qty; else acc.push(l); return acc }, []))
+        return { item: { ...base, name: l.name, price: l.price, gst: l.gst }, qty: l.qty, opts: parseOpts(l.opts) }
+      }).reduce<Line[]>((acc, l) => { const f = acc.find((x) => keyOf(x) === keyOf(l)); if (f) f.qty += l.qty; else acc.push(l); return acc }, []))
       setCustomer(d.customer === 'Walk-in Customer' ? '' : d.customer)
       setPhone(d.phone.replace(/^91(?=\d{10}$)/, ''))
       setDiscount(d.discount ? { kind: '₹', value: String(d.discount / 100) } : noDiscount)
       const parts = d.payments
       if (parts.length > 1) setPay({ mode: parts[0][0] as PayState['mode'], split: true, parts: parts.map(([m, a]) => ({ mode: m as PayState['mode'], amount: String(a / 100) })) })
       else setPay(newPay((parts[0]?.[0] ?? 'Cash') as PayState['mode']))
-      setSent(Object.fromEntries(d.lines.map((l) => [l.item_id, 9999])))
+      setSent(Object.fromEntries(d.lines.map((l) => [`${l.item_id}|${optsKey(parseOpts(l.opts))}`, 9999])))
       setEditing({ no: editNo, reason: '' })
     }).catch((e) => notify(String(e)))
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -184,7 +194,7 @@ export function Billing({ items, nextNo, online, focusSignal, horeca, settings, 
     if (editing.reason.trim().length < 3) return notify('Write why the bill is being changed')
     setSaving(true)
     try {
-      const bill = await v3.editBill({ no: editing.no, customer, phone, mode: p.mode, split: p.split, discount: totals.discount, reason: editing.reason, lines: lines.map((l) => ({ item_id: l.item.id, qty: l.qty })) })
+      const bill = await v3.editBill({ no: editing.no, customer, phone, mode: p.mode, split: p.split, discount: totals.discount, reason: editing.reason, lines: lines.map((l) => lineIn(l)) })
       notify(`${bill.no} updated · ${inr(bill.total)}`)
       setLastNo(bill.no)
       if (settings.print_auto_bill === '1' && isDesktop) print(bill.no)
@@ -222,8 +232,8 @@ export function Billing({ items, nextNo, online, focusSignal, horeca, settings, 
     if (keeping) return
     setKeeping(true)
     try {
-      const sentLines = Object.entries(sent).map(([id, q]) => ({ item_id: Number(id), qty: q })).filter((l) => l.qty > 0)
-      const o = await v3.openCounterOrder(customer, phone, lines.map((l) => ({ item_id: l.item.id, qty: l.qty })), sentLines, kotNoRef.current)
+      const sentLines = lines.map((l) => lineIn(l, Math.min(l.qty, sent[keyOf(l)] ?? 0))).filter((l) => l.qty > 0)
+      const o = await v3.openCounterOrder(customer, phone, lines.map((l) => lineIn(l)), sentLines, kotNoRef.current)
       notify(`${o.customer} is running · add more items any time, then bill`)
       setLines([]); setSent({}); setDiscount(noDiscount); setCustomer(''); setPhone(''); kotNoRef.current = null
     } catch (err) {
@@ -348,7 +358,7 @@ export function Billing({ items, nextNo, online, focusSignal, horeca, settings, 
                   <div className="w-full">
                     <p className="line-clamp-2 min-h-[40px] text-[15px] leading-5 font-semibold">{it.name}</p>
                     <div className="mt-2 flex items-center">
-                      <span className="num text-[15px] font-bold">{inr(it.price)}</span>
+                      <span className="num text-[15px] font-bold">{fromPrice(extras, it, (p) => inr(p))}</span>
                       {it.off && <span className="ml-auto text-xs font-bold text-danger">Sold out</span>}
                       {!it.off && it.track_stock !== false && it.kind !== 'menu' && (
                         <span className={cn('ml-auto text-xs font-semibold', it.stock <= 6 ? 'text-danger' : 'text-muted-foreground')}>{it.stock <= 6 ? `Only ${it.stock} left` : `${it.stock} in stock`}</span>
@@ -395,17 +405,22 @@ export function Billing({ items, nextNo, online, focusSignal, horeca, settings, 
 
             <ul className="mt-2 flex max-h-[260px] flex-col overflow-y-auto">
               {lines.map((l) => (
-                <li key={l.item.id} className="flex items-center gap-3 border-b py-3 last:border-0">
+                <li key={keyOf(l)} className="flex items-center gap-3 border-b py-3 last:border-0">
                   <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-semibold">{l.item.name}</p>
-                    <p className="num text-xs text-muted-foreground">{inr(l.item.price, 2)} · GST {l.item.gst}%</p>
+                    {(() => {
+                      const [name, extra] = splitName(l.item.name, l.opts?.length ? items.find((i) => i.id === l.item.id)?.name : undefined)
+                      return <>
+                        <p className="truncate text-sm font-semibold" title={l.item.name}>{name}</p>
+                        <p className="num text-xs text-muted-foreground">{extra ? `${extra} · ` : ''}{inr(l.item.price, 2)} · GST {l.item.gst}%</p>
+                      </>
+                    })()}
                   </div>
                   <div className="flex items-center gap-1 rounded-full bg-muted p-0.5">
-                    <button aria-label={`Decrease ${l.item.name}`} onClick={() => changeQty(l.item.id, -1)} className="flex size-7 cursor-pointer items-center justify-center rounded-full hover:bg-card">
+                    <button aria-label={`Decrease ${l.item.name}`} onClick={() => changeQty(keyOf(l), -1)} className="flex size-7 cursor-pointer items-center justify-center rounded-full hover:bg-card">
                       {l.qty === 1 ? <X className="size-3.5" /> : <Minus className="size-3.5" />}
                     </button>
                     <span className="num w-6 text-center text-sm font-bold">{l.qty}</span>
-                    <button aria-label={`Increase ${l.item.name}`} onClick={() => changeQty(l.item.id, 1)} className="flex size-7 cursor-pointer items-center justify-center rounded-full hover:bg-card"><Plus className="size-3.5" /></button>
+                    <button aria-label={`Increase ${l.item.name}`} onClick={() => changeQty(keyOf(l), 1)} className="flex size-7 cursor-pointer items-center justify-center rounded-full hover:bg-card"><Plus className="size-3.5" /></button>
                   </div>
                   <span className="num w-[84px] text-right text-sm font-bold">{inr(l.item.price * l.qty)}</span>
                 </li>
@@ -473,6 +488,7 @@ export function Billing({ items, nextNo, online, focusSignal, horeca, settings, 
           </Card>
         </aside>
       </div>
+      {picking && <OptionPicker item={picking} onCancel={() => { setPicking(null); searchRef.current?.focus() }} onPick={(opts, shown) => { setPicking(null); put(shown, opts) }} />}
       {finish && (
         <FinishDialog
           total={totals.total}

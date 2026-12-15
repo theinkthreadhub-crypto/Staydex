@@ -162,6 +162,8 @@ pub struct OrderLine {
     pub note: String,
     pub source: String,
     pub kot_no: Option<i64>,
+    /// chosen size / add-on ids ("3,7")
+    pub opts: String,
 }
 
 #[derive(Serialize, Debug)]
@@ -222,7 +224,7 @@ pub fn get_order(conn: &Connection, order_id: i64) -> Res<OrderView> {
 fn order_lines(conn: &Connection, order_id: i64) -> Res<Vec<OrderLine>> {
     let mut st = conn
         .prepare(
-            "SELECT l.id, l.item_id, l.name, l.qty, l.price, l.gst, l.note, l.source, k.no
+            "SELECT l.id, l.item_id, l.name, l.qty, l.price, l.gst, l.note, l.source, k.no, l.opts
              FROM hrc_order_lines l LEFT JOIN hrc_kots k ON k.id=l.kot_id
              WHERE l.order_id=?1 AND l.void=0 ORDER BY l.id",
         )
@@ -239,6 +241,7 @@ fn order_lines(conn: &Connection, order_id: i64) -> Res<Vec<OrderLine>> {
                 note: r.get(6)?,
                 source: r.get(7)?,
                 kot_no: r.get(8)?,
+                opts: r.get(9)?,
             })
         })
         .map_err(e)?
@@ -257,7 +260,7 @@ fn ensure_open(tx: &Connection, order_id: i64) -> Res<()> {
     Ok(())
 }
 
-fn add_line(tx: &Transaction, order_id: i64, item_id: i64, qty: i64, note: &str, source: &str) -> Res<()> {
+fn add_line(tx: &Transaction, order_id: i64, item_id: i64, qty: i64, note: &str, source: &str, opts: &[i64]) -> Res<()> {
     if qty <= 0 || qty > 100 {
         return Err("Quantity must be between 1 and 100".into());
     }
@@ -269,17 +272,18 @@ fn add_line(tx: &Transaction, order_id: i64, item_id: i64, qty: i64, note: &str,
         return Err(format!("{} is sold out", item.name));
     }
     let note: String = note.trim().chars().take(80).collect();
-    // Same item, same note and not yet sent to the kitchen → increase quantity instead of a new line
+    let (name, price, key) = crate::options::priced(tx, &item, opts)?;
+    // Same item, same options, same note and not yet sent to the kitchen → increase quantity instead of a new line
     let merged = tx
         .execute(
-            "UPDATE hrc_order_lines SET qty = qty + ?1 WHERE order_id=?2 AND item_id=?3 AND note=?4 AND kot_id IS NULL AND void=0",
-            params![qty, order_id, item_id, note],
+            "UPDATE hrc_order_lines SET qty = qty + ?1 WHERE order_id=?2 AND item_id=?3 AND note=?4 AND opts=?5 AND price=?6 AND kot_id IS NULL AND void=0",
+            params![qty, order_id, item_id, note, key, price],
         )
         .map_err(e)?;
     if merged == 0 {
         tx.execute(
-            "INSERT INTO hrc_order_lines(order_id, item_id, name, qty, price, gst, note, source, created_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
-            params![order_id, item.id, item.name, qty, item.price, item.gst, note, source, now_iso()],
+            "INSERT INTO hrc_order_lines(order_id, item_id, name, qty, price, gst, note, source, created_at, opts) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+            params![order_id, item.id, name, qty, price, item.gst, note, source, now_iso(), key],
         )
         .map_err(e)?;
     }
@@ -287,10 +291,10 @@ fn add_line(tx: &Transaction, order_id: i64, item_id: i64, qty: i64, note: &str,
     Ok(())
 }
 
-pub fn add_item(conn: &mut Connection, order_id: i64, item_id: i64, qty: i64, note: &str) -> Res<OrderView> {
+pub fn add_item(conn: &mut Connection, order_id: i64, item_id: i64, qty: i64, note: &str, opts: &[i64]) -> Res<OrderView> {
     let tx = conn.transaction().map_err(e)?;
     ensure_open(&tx, order_id)?;
-    add_line(&tx, order_id, item_id, qty, note, "pos")?;
+    add_line(&tx, order_id, item_id, qty, note, "pos", opts)?;
     tx.commit().map_err(e)?;
     get_order(conn, order_id)
 }
@@ -382,10 +386,10 @@ pub fn order_label(tx: &Connection, order_id: i64) -> Res<String> {
 pub fn send_kot_tx(tx: &Transaction, order_id: i64) -> Res<Option<Kot>> {
     ensure_open(tx, order_id)?;
     let mut st = tx
-        .prepare("SELECT id, name, qty, note FROM hrc_order_lines WHERE order_id=?1 AND kot_id IS NULL AND void=0 ORDER BY id")
+        .prepare("SELECT id, name, qty, note, item_id FROM hrc_order_lines WHERE order_id=?1 AND kot_id IS NULL AND void=0 ORDER BY id")
         .map_err(e)?;
     let new: Vec<(i64, String, i64, String)> = st
-        .query_map(params![order_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+        .query_map(params![order_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, kitchen_note(tx, r.get(4)?, &r.get::<_, String>(3)?))))
         .map_err(e)?
         .collect::<Result<_, _>>()
         .map_err(e)?;
@@ -403,6 +407,16 @@ pub fn send_kot_tx(tx: &Transaction, order_id: i64) -> Res<Option<Kot>> {
     let k = Kot { no, table: order_label(tx, order_id)?, created_at: now, lines: new.into_iter().map(|(_, n, q, note)| (n, q, note)).collect() };
     log_kot(tx, &k)?;
     Ok(Some(k))
+}
+
+/// The line note plus, for a combo, what goes in it ("Burger, Fries, Coke").
+pub fn kitchen_note(conn: &Connection, item_id: i64, note: &str) -> String {
+    let parts = crate::options::combo_note(conn, item_id);
+    match (note.is_empty(), parts.is_empty()) {
+        (_, true) => note.to_string(),
+        (true, false) => parts,
+        (false, false) => format!("{note} · {parts}"),
+    }
 }
 
 pub fn send_kot(conn: &mut Connection, order_id: i64) -> Res<Option<Kot>> {
@@ -465,7 +479,7 @@ pub fn bill_order(conn: &mut Connection, input: BillOrderInput) -> Res<BillSumma
     }
     let lines: Vec<PricedLine> = order_lines(&tx, input.order_id)?
         .into_iter()
-        .map(|l| PricedLine { item_id: l.item_id, name: l.name, qty: l.qty, price: l.price, gst: l.gst, track_stock: false })
+        .map(|l| PricedLine { item_id: l.item_id, name: l.name, qty: l.qty, price: l.price, gst: l.gst, track_stock: false, opts: l.opts })
         .collect();
     let phone = clean_phone(&input.phone);
     let counter: bool = tx.query_row("SELECT table_id IS NULL AND stay_id IS NULL FROM hrc_orders WHERE id=?1", params![input.order_id], |r| r.get(0)).map_err(e)?;
@@ -509,17 +523,24 @@ pub fn open_counter_order(conn: &mut Connection, customer: &str, phone: &str, li
         None
     };
     for l in lines {
-        let done = sent.iter().find(|s| s.item_id == l.item_id).map(|s| s.qty.clamp(0, l.qty)).unwrap_or(0);
+        let same = |a: &[i64], b: &[i64]| {
+            let (mut a, mut b) = (a.to_vec(), b.to_vec());
+            a.sort_unstable();
+            b.sort_unstable();
+            a == b
+        };
+        let done = sent.iter().find(|s| s.item_id == l.item_id && same(&s.opts, &l.opts)).map(|s| s.qty.clamp(0, l.qty)).unwrap_or(0);
         if done > 0 {
             let item = get_item(&tx, l.item_id)?;
+            let (name, price, key) = crate::options::priced(&tx, &item, &l.opts)?;
             tx.execute(
-                "INSERT INTO hrc_order_lines(order_id, item_id, name, qty, price, gst, note, source, kot_id, created_at) VALUES (?1,?2,?3,?4,?5,?6,'','pos',?7,?8)",
-                params![order_id, item.id, item.name, done, item.price, item.gst, kot_id, now],
+                "INSERT INTO hrc_order_lines(order_id, item_id, name, qty, price, gst, note, source, kot_id, created_at, opts) VALUES (?1,?2,?3,?4,?5,?6,'','pos',?7,?8,?9)",
+                params![order_id, item.id, name, done, price, item.gst, kot_id, now, key],
             )
             .map_err(e)?;
         }
         if l.qty > done {
-            add_line(&tx, order_id, l.item_id, l.qty - done, "", "pos")?;
+            add_line(&tx, order_id, l.item_id, l.qty - done, "", "pos", &l.opts)?;
         }
     }
     db::audit(&tx, "counter_running", &name)?;
@@ -701,6 +722,8 @@ pub struct QrLine {
     pub qty: i64,
     #[serde(default)]
     pub note: String,
+    #[serde(default)]
+    pub opts: Vec<i64>,
 }
 
 #[derive(Serialize, Debug)]
@@ -744,6 +767,7 @@ pub fn create_qr_request(conn: &Connection, token: &str, name: &str, phone: &str
         if it.off {
             return Err(format!("Sorry, {} is sold out", it.name));
         }
+        crate::options::priced(conn, &it, &l.opts)?;
     }
     let pending: i64 = conn
         .query_row("SELECT COUNT(*) FROM hrc_qr_requests WHERE table_id=?1 AND status='pending'", params![t.id], |r| r.get(0))
@@ -789,7 +813,8 @@ pub fn list_qr_requests(conn: &Connection) -> Res<Vec<QrRequest>> {
         let mut view = Vec::new();
         for l in ls {
             if let Ok(it) = get_item(conn, l.item_id) {
-                view.push((it.name, l.qty, l.note, it.price));
+                let (name, price) = crate::options::priced(conn, &it, &l.opts).map(|(n, p, _)| (n, p)).unwrap_or((it.name, it.price));
+                view.push((name, l.qty, kitchen_note(conn, it.id, &l.note), price));
             }
         }
         out.push(QrRequest { id, table, name, phone, created_at, lines: view });
@@ -811,7 +836,7 @@ pub fn accept_qr_request(conn: &mut Connection, id: i64) -> Res<Option<Kot>> {
     let order_id = open_order_for_table(&tx, table_id, 1)?;
     let ls: Vec<QrLine> = serde_json::from_str(&lines).map_err(e)?;
     for l in ls {
-        add_line(&tx, order_id, l.item_id, l.qty, &l.note, "qr")?;
+        add_line(&tx, order_id, l.item_id, l.qty, &l.note, "qr", &l.opts)?;
     }
     if !name.is_empty() || !phone.is_empty() {
         tx.execute(
@@ -974,13 +999,13 @@ pub fn check_out(conn: &mut Connection, c: CheckOut) -> Res<BillSummary> {
     }
     let nights = c.nights.clamp(1, 365);
     let room_item: i64 = tx.query_row("SELECT id FROM items WHERE code='ROOM'", [], |r| r.get(0)).map_err(e)?;
-    let mut lines = vec![PricedLine { item_id: room_item, name: format!("Room {no} · {ty}"), qty: nights, price: rate, gst, track_stock: false }];
+    let mut lines = vec![PricedLine { item_id: room_item, name: format!("Room {no} · {ty}"), qty: nights, price: rate, gst, track_stock: false, opts: String::new() }];
     let mut st = tx.prepare("SELECT id FROM hrc_orders WHERE stay_id=?1 AND status='open'").map_err(e)?;
     let orders: Vec<i64> = st.query_map(params![c.stay_id], |r| r.get(0)).map_err(e)?.collect::<Result<_, _>>().map_err(e)?;
     drop(st);
     for oid in &orders {
         for l in order_lines(&tx, *oid)? {
-            lines.push(PricedLine { item_id: l.item_id, name: l.name, qty: l.qty, price: l.price, gst: l.gst, track_stock: false });
+            lines.push(PricedLine { item_id: l.item_id, name: l.name, qty: l.qty, price: l.price, gst: l.gst, track_stock: false, opts: l.opts });
         }
     }
     let (bill_id, bill) = insert_bill(&tx, &guest, &phone, &c.mode, "room", &lines, c.discount, &c.split)?;
@@ -1024,11 +1049,11 @@ mod tests {
         let m = item(&c, "M01");
         let b = item(&c, "B01");
         // 2 x M01 already on counter KOT 7, 3 x B01 not sent yet
-        let id = open_counter_order(&mut c, "Ramesh", "9876543210", &[db::NewLine { item_id: m, qty: 2 }, db::NewLine { item_id: b, qty: 3 }], &[db::NewLine { item_id: m, qty: 2 }], Some(7)).unwrap();
+        let id = open_counter_order(&mut c, "Ramesh", "9876543210", &[db::NewLine { item_id: m, qty: 2, opts: vec![] }, db::NewLine { item_id: b, qty: 3, opts: vec![] }], &[db::NewLine { item_id: m, qty: 2, opts: vec![] }], Some(7)).unwrap();
         let run = list_running(&c).unwrap();
         let r = run.iter().find(|r| r.order_id == id).unwrap();
         assert_eq!((r.kind.as_str(), r.name.as_str(), r.unsent), ("counter", "Ramesh", 1));
-        add_item(&mut c, id, m, 1, "").unwrap();
+        add_item(&mut c, id, m, 1, "", &[]).unwrap();
         let k = send_kot(&mut c, id).unwrap().unwrap();
         assert_eq!(k.table, "Counter · Ramesh");
         assert_eq!(k.lines.iter().map(|l| l.1).sum::<i64>(), 4, "only the 3 new B01 and 1 new M01 go to the kitchen");
@@ -1038,7 +1063,7 @@ mod tests {
         assert_eq!(qty, 6);
         assert!(list_running(&c).unwrap().iter().all(|r| r.order_id != id));
         // auto name when no customer
-        let id2 = open_counter_order(&mut c, "", "", &[db::NewLine { item_id: b, qty: 1 }], &[], None).unwrap();
+        let id2 = open_counter_order(&mut c, "", "", &[db::NewLine { item_id: b, qty: 1, opts: vec![] }], &[], None).unwrap();
         assert_eq!(get_order(&c, id2).unwrap().customer, "Counter 1");
         // delete the wrong bill: gone from every list
         db::delete_bill(&mut c, &bill.no, "made by mistake").unwrap();
@@ -1046,9 +1071,9 @@ mod tests {
         assert_eq!(shown, 1);
         assert!(db::delete_bill(&mut c, &bill.no, "again").is_err());
         // a second bill, then cancelled: the register shows each where it belongs
-        let id3 = open_counter_order(&mut c, "Sita", "", &[db::NewLine { item_id: b, qty: 1 }], &[], None).unwrap();
+        let id3 = open_counter_order(&mut c, "Sita", "", &[db::NewLine { item_id: b, qty: 1, opts: vec![] }], &[], None).unwrap();
         let ok = bill_order(&mut c, BillOrderInput { order_id: id3, mode: "UPI".into(), discount: 0, customer: "Sita".into(), phone: "".into(), split: vec![], whatsapp: Some(false) }).unwrap();
-        let id4 = open_counter_order(&mut c, "Gita", "", &[db::NewLine { item_id: b, qty: 2 }], &[], None).unwrap();
+        let id4 = open_counter_order(&mut c, "Gita", "", &[db::NewLine { item_id: b, qty: 2, opts: vec![] }], &[], None).unwrap();
         let gone = bill_order(&mut c, BillOrderInput { order_id: id4, mode: "Cash".into(), discount: 0, customer: "Gita".into(), phone: "".into(), split: vec![], whatsapp: Some(false) }).unwrap();
         db::cancel_bill(&mut c, &gone.no, "guest left").unwrap();
         let d = db::today();
@@ -1072,9 +1097,9 @@ mod tests {
         let t1: i64 = c.query_row("SELECT id FROM hrc_tables WHERE name='T1'", [], |r| r.get(0)).unwrap();
         let o = open_table(&mut c, t1, 2).unwrap();
         assert_eq!(open_table(&mut c, t1, 2).unwrap(), o, "one open order per table");
-        let it_m01 = item(&c, "M01"); add_item(&mut c, o, it_m01, 1, "").unwrap();
-        let it_b01 = item(&c, "B01"); add_item(&mut c, o, it_b01, 2, "").unwrap();
-        let it_b01 = item(&c, "B01"); add_item(&mut c, o, it_b01, 2, "").unwrap(); // merges
+        let it_m01 = item(&c, "M01"); add_item(&mut c, o, it_m01, 1, "", &[]).unwrap();
+        let it_b01 = item(&c, "B01"); add_item(&mut c, o, it_b01, 2, "", &[]).unwrap();
+        let it_b01 = item(&c, "B01"); add_item(&mut c, o, it_b01, 2, "", &[]).unwrap(); // merges
         let v = get_order(&c, o).unwrap();
         assert_eq!(v.lines.len(), 2);
         assert_eq!(v.lines[1].qty, 4);
@@ -1083,7 +1108,7 @@ mod tests {
         assert!(send_kot(&mut c, o).unwrap().is_none(), "nothing new to send");
         // sent line cannot be edited, only voided
         assert!(set_line_qty(&mut c, v.lines[0].id, 3).is_err());
-        let it_c01 = item(&c, "C01"); add_item(&mut c, o, it_c01, 2, "less sugar").unwrap();
+        let it_c01 = item(&c, "C01"); add_item(&mut c, o, it_c01, 2, "less sugar", &[]).unwrap();
         let bill = bill_order(&mut c, BillOrderInput { order_id: o, mode: "UPI".into(), discount: 0, customer: "".into(), phone: "98765 43210".into(), split: vec![], whatsapp: None }).unwrap();
         // 240 + 4×40 + 2×20 = 440, GST 5% = 22 → 462
         assert_eq!(bill.total, 46200);
@@ -1095,7 +1120,7 @@ mod tests {
         };
         assert_eq!(wa, vec![("kot".into(), "919876543210".into()), ("kot".into(), "919876543210".into()), ("bill".into(), "919876543210".into())]);
         let it_c = item(&c, "C01");
-        assert!(add_item(&mut c, o, it_c, 1, "").is_err(), "billed order is closed");
+        assert!(add_item(&mut c, o, it_c, 1, "", &[]).is_err(), "billed order is closed");
         let free = list_tables(&c).unwrap().into_iter().find(|t| t.id == t1).unwrap();
         assert!(free.order_id.is_none());
     }
@@ -1104,9 +1129,9 @@ mod tests {
     fn qr_request_accept() {
         let mut c = setup();
         let token: String = c.query_row("SELECT qr_token FROM hrc_tables WHERE name='T3'", [], |r| r.get(0)).unwrap();
-        assert!(create_qr_request(&c, "bad", "", "", vec![QrLine { item_id: item(&c, "C01"), qty: 1, note: "".into() }]).is_err());
-        assert!(create_qr_request(&c, &token, "", "", vec![QrLine { item_id: item(&c, "ROOM"), qty: 1, note: "".into() }]).is_err());
-        create_qr_request(&c, &token, "Asha", "9000000001", vec![QrLine { item_id: item(&c, "S01"), qty: 2, note: "no onion".into() }]).unwrap();
+        assert!(create_qr_request(&c, "bad", "", "", vec![QrLine { item_id: item(&c, "C01"), qty: 1, note: "".into(), opts: vec![] }]).is_err());
+        assert!(create_qr_request(&c, &token, "", "", vec![QrLine { item_id: item(&c, "ROOM"), qty: 1, note: "".into(), opts: vec![] }]).is_err());
+        create_qr_request(&c, &token, "Asha", "9000000001", vec![QrLine { item_id: item(&c, "S01"), qty: 2, note: "no onion".into(), opts: vec![] }]).unwrap();
         let reqs = list_qr_requests(&c).unwrap();
         assert_eq!(reqs.len(), 1);
         let k = accept_qr_request(&mut c, reqs[0].id).unwrap().unwrap();
@@ -1123,7 +1148,7 @@ mod tests {
         let s = check_in(&mut c, CheckIn { room_id: r101, guest: "Dr. Saxena".into(), phone: "9415033671".into(), id_proof: "Aadhaar 4821".into(), guests: 2, nights: 2, advance: 300000 }).unwrap();
         assert!(check_in(&mut c, CheckIn { room_id: r101, guest: "X".into(), phone: "".into(), id_proof: "".into(), guests: 1, nights: 1, advance: 0 }).is_err());
         let o = room_service_order(&mut c, s).unwrap();
-        let it_c02 = item(&c, "C02"); add_item(&mut c, o, it_c02, 2, "").unwrap();
+        let it_c02 = item(&c, "C02"); add_item(&mut c, o, it_c02, 2, "", &[]).unwrap();
         let bill = check_out(&mut c, CheckOut { stay_id: s, nights: 2, mode: "Card".into(), discount: 0, split: vec![] }).unwrap();
         // 2 × 2200 + 2 × 90 = 4580, GST 5% = 229 → 4809
         assert_eq!(bill.total, 480900);
@@ -1149,8 +1174,9 @@ pub fn counter_kot(conn: &mut Connection, lines: &[db::NewLine], customer: &str)
     let tx = conn.transaction().map_err(e)?;
     let mut rows = vec![];
     for l in &lines {
-        let name: String = tx.query_row("SELECT name FROM items WHERE id=?1", params![l.item_id], |r| r.get(0)).map_err(|_| "Item not found".to_string())?;
-        rows.push((name, l.qty, String::new()));
+        let item = get_item(&tx, l.item_id)?;
+        let (name, ..) = crate::options::priced(&tx, &item, &l.opts)?;
+        rows.push((name, l.qty, kitchen_note(&tx, l.item_id, "")));
     }
     let no = next_seq(&tx, "kot_seq")?;
     let customer = customer.trim();
