@@ -32,5 +32,8 @@ Last updated: 11 Dec 2026
 
 - APK signing secrets not set (new APK = uninstall the old one).
 - Table bills cannot use a past bill date.
+- Zomato / Swiggy orders come in by hand (Order from: Zomato / Swiggy); a live feed needs an integrator account (UrbanPiper or similar).
+- e-invoice: the app makes the JSON for bulk upload; the IRN and signed QR come from the e-invoice portal (no direct GSP link). Tally export is intra-state (CGST + SGST) only.
+- Loyalty points cannot be used from the phone app yet (desktop Counter and table bills only).
 - Phone billing while the PC is off: owner / manager only, no printing from the phone (WhatsApp instead).
 - Windows printer health checked on build machines only; confirm on each client PC.

@@ -4,7 +4,7 @@ import { FinishDialog } from '../components/FinishDialog'
 import { OptionPicker } from '../components/OptionPicker'
 import { fromPrice, needsPick, optsKey, parseOpts, splitName, useExtras } from '../lib/extras'
 import { OrderPanel } from '../components/OrderPanel'
-import { CustomerHint, DiscountInput, discountPaise, newPay, noDiscount, payPayload, PayBox, useCustomerLookup, type Discount, type PayState } from '../components/PayBox'
+import { CustomerHint, DiscountInput, discountPaise, newPay, noDiscount, payPayload, PayBox, PointsToggle, usablePoints, useCustomerLookup, type Discount, type PayState } from '../components/PayBox'
 import { Button, Card, Input, Kbd, Segmented } from '../components/ui'
 import { catColor, type Category, type Item } from '../data/sample'
 import { computeTotals, isDesktop, v2, v3, type Customer, type OrderView, type RunningView, type Settings } from '../lib/api'
@@ -104,7 +104,13 @@ export function Billing({ items, nextNo, online, focusSignal, horeca, settings, 
 
   const priced = lines.map((l) => ({ price: l.item.price, qty: l.qty, gst: l.item.gst }))
   const sub = priced.reduce((s, l) => s + l.price * l.qty, 0)
-  const totals = computeTotals(priced, discountPaise(discount, sub))
+  const manualOff = discountPaise(discount, sub)
+  // loyalty points used on this bill (1 point = ₹1); the PC checks the balance again
+  const [usePts, setUsePts] = useState(false)
+  const points = editing || channel !== 'Counter' ? 0 : usablePoints(settings, known, sub - manualOff)
+  const redeem = usePts ? points : 0
+  useEffect(() => { setUsePts(false) }, [phone])
+  const totals = computeTotals(priced, manualOff + redeem * 100)
 
   const qtyOf = (id: number) => lines.filter((l) => l.item.id === id).reduce((s, l) => s + l.qty, 0)
 
@@ -143,7 +149,7 @@ export function Billing({ items, nextNo, online, focusSignal, horeca, settings, 
     setSaving(true)
     try {
       if (choice.kot && unsent.length) await sendKot(true)
-      const bill = await v3.saveBill({ customer, phone, whatsapp: choice.wa, mode: p.mode, split: p.split, discount: totals.discount, channel: channel === 'Counter' ? '' : channel.toLowerCase(), day: billDay === todayIso() ? undefined : billDay, lines: lines.map((l) => lineIn(l)) })
+      const bill = await v3.saveBill({ customer, phone, whatsapp: choice.wa, mode: p.mode, split: p.split, discount: Math.max(0, totals.discount - redeem * 100), redeem, channel: channel === 'Counter' ? '' : channel.toLowerCase(), day: billDay === todayIso() ? undefined : billDay, lines: lines.map((l) => lineIn(l)) })
       notify(`${bill.no} saved · ${inr(bill.total)}${bill.token ? ` · Token ${bill.token}` : ''}${channel !== 'Counter' ? ` · ${channel} order` : ''}${choice.wa && phone.length === 10 ? ' · bill sent on WhatsApp' : ''}`)
       play('success')
       setChannel('Counter')
@@ -152,6 +158,7 @@ export function Billing({ items, nextNo, online, focusSignal, horeca, settings, 
       setSent({})
       setLines([])
       setDiscount(noDiscount)
+      setUsePts(false)
       setCustomer('')
       setPhone('')
       setPay(newPay(pay.split ? 'UPI' : pay.mode))
@@ -440,7 +447,8 @@ export function Billing({ items, nextNo, online, focusSignal, horeca, settings, 
                 <label htmlFor="disc">Discount · F6</label>
                 <DiscountInput id="disc" value={discount} onChange={setDiscount} inputRef={discountRef} />
               </div>
-              {totals.discount > 0 && <Row label={discount.kind === '%' ? `${discount.value}% off` : 'Discount'} value={`− ${inr(totals.discount, 2)}`} />}
+              {points > 0 && <PointsToggle points={points} on={usePts} onChange={setUsePts} />}
+              {totals.discount > 0 && <Row label={redeem && !manualOff ? `${redeem} points` : discount.kind === '%' ? `${discount.value}% off${redeem ? ` + ${redeem} points` : ''}` : `Discount${redeem ? ` + ${redeem} points` : ''}`} value={`− ${inr(totals.discount, 2)}`} />}
               <Row label="GST (CGST + SGST)" value={inr(totals.gst, 2)} />
               <Row label="Round off" value={`${totals.roundOff < 0 ? '− ' : ''}${inr(Math.abs(totals.roundOff), 2)}`} />
             </div>

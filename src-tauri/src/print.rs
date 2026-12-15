@@ -869,30 +869,71 @@ fn money(p: i64) -> String {
 
 // ================================================================ KOT
 
-pub fn kot_doc(conn: &Connection, kot_no: i64) -> Res<Doc> {
-    let s = db::get_settings(conn)?;
+/// A KOT's place, time, lines with their kitchen station, and whether a guest ordered it by QR.
+type KotRows = (String, String, Vec<(String, i64, String, String)>, bool);
+
+fn kot_rows(conn: &Connection, kot_no: i64) -> Res<KotRows> {
     let found: Option<(i64, String)> = conn
         .query_row("SELECT order_id, created_at FROM hrc_kots WHERE no=?1 ORDER BY id DESC LIMIT 1", params![kot_no], |r| Ok((r.get(0)?, r.get(1)?)))
         .ok();
     let Some((order_id, created_at)) = found else {
         // counter KOT: only in the KOT register
-        let (place, at, items): (String, String, String) = conn
-            .query_row("SELECT place, created_at, items FROM kot_log WHERE no=?1 ORDER BY id DESC LIMIT 1", params![kot_no], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        let (place, at, items, lines): (String, String, String, String) = conn
+            .query_row("SELECT place, created_at, items, lines FROM kot_log WHERE no=?1 ORDER BY id DESC LIMIT 1", params![kot_no], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
             .map_err(|_| format!("KOT #{kot_no} not found"))?;
-        let rows: Vec<(String, i64, String)> = items
-            .split(", ")
-            .filter_map(|p| p.split_once(" x ").map(|(q, n)| (n.to_string(), q.trim().parse().unwrap_or(1), String::new())))
-            .collect();
-        return Ok(kot_lines_doc(&s, kot_no, &place, &at, &rows, false));
+        let rows = crate::horeca::kot_log_lines(&items, &lines).into_iter().map(|l| (l.name, l.qty, l.note, l.station)).collect();
+        return Ok((place, at, rows, false));
     };
     let place = crate::horeca::order_label(conn, order_id)?;
+    let sts = crate::horeca::stations(&db::get_settings(conn)?);
     let mut st = conn
-        .prepare("SELECT l.name, l.qty, l.note, l.source FROM hrc_order_lines l JOIN hrc_kots k ON k.id=l.kot_id WHERE k.no=?1 AND l.void=0 ORDER BY l.id")
+        .prepare("SELECT l.name, l.qty, l.note, l.source, l.item_id FROM hrc_order_lines l JOIN hrc_kots k ON k.id=l.kot_id WHERE k.no=?1 AND l.void=0 ORDER BY l.id")
         .map_err(e)?;
-    let rows: Vec<(String, i64, String, String)> = st.query_map(params![kot_no], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).map_err(e)?.collect::<Result<_, _>>().map_err(e)?;
+    let rows: Vec<(String, i64, String, String, i64)> = st.query_map(params![kot_no], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))).map_err(e)?.collect::<Result<_, _>>().map_err(e)?;
     let qr = rows.iter().any(|r| r.3 == "qr");
+    let rows = rows
+        .into_iter()
+        .map(|r| {
+            let note = crate::horeca::kitchen_note(conn, r.4, &r.2);
+            (r.0, r.1, note, crate::horeca::station_of(conn, &sts, r.4))
+        })
+        .collect();
+    Ok((place, created_at, rows, qr))
+}
+
+/// The whole KOT on one slip (preview, reprint when no stations are set).
+pub fn kot_doc(conn: &Connection, kot_no: i64) -> Res<Doc> {
+    let s = db::get_settings(conn)?;
+    let (place, at, rows, qr) = kot_rows(conn, kot_no)?;
     let rows: Vec<(String, i64, String)> = rows.into_iter().map(|r| (r.0, r.1, r.2)).collect();
-    Ok(kot_lines_doc(&s, kot_no, &place, &created_at, &rows, qr))
+    Ok(kot_lines_doc(&s, kot_no, &place, &at, &rows, qr))
+}
+
+/// Print jobs of a KOT: one slip per kitchen station, each on that station's printer
+/// (the KOT printer when the station has none). Without stations: one slip, as always.
+pub fn kot_jobs(conn: &Connection, kot_no: i64) -> Res<Vec<(String, Vec<u8>, usize)>> {
+    let s = db::get_settings(conn)?;
+    let (main_printer, copies) = kot_printer(&s);
+    let sts = crate::horeca::stations(&s);
+    let (place, at, rows, qr) = kot_rows(conn, kot_no)?;
+    if sts.is_empty() {
+        let rows: Vec<(String, i64, String)> = rows.into_iter().map(|r| (r.0, r.1, r.2)).collect();
+        return Ok(vec![(main_printer, kot_lines_doc(&s, kot_no, &place, &at, &rows, qr).escpos(), copies)]);
+    }
+    let mut order: Vec<String> = vec![];
+    for r in &rows {
+        if !order.contains(&r.3) {
+            order.push(r.3.clone());
+        }
+    }
+    let mut jobs = vec![];
+    for station in order {
+        let part: Vec<(String, i64, String)> = rows.iter().filter(|r| r.3 == station).map(|r| (r.0.clone(), r.1, r.2.clone())).collect();
+        let printer = sts.iter().find(|x| x.name.trim() == station).map(|x| x.printer.clone()).filter(|p| !p.is_empty()).unwrap_or_else(|| main_printer.clone());
+        let title = format!("{place} · {}", station.to_uppercase());
+        jobs.push((printer, kot_lines_doc(&s, kot_no, &title, &at, &part, qr).escpos(), copies));
+    }
+    Ok(jobs)
 }
 
 /// KOT layout shared by table, room and counter orders.
@@ -948,12 +989,6 @@ pub fn bill_job(conn: &Connection, no: &str) -> Res<(String, Vec<u8>, usize)> {
     Ok((printer, bill_doc(&d).escpos(), n))
 }
 
-pub fn kot_job(conn: &Connection, kot_no: i64) -> Res<(String, Vec<u8>, usize)> {
-    let s = db::get_settings(conn)?;
-    let printer = s.get("print_kot_printer").filter(|p| !p.is_empty()).or_else(|| s.get("print_bill_printer")).cloned().unwrap_or_default();
-    Ok((printer, kot_doc(conn, kot_no)?.escpos(), copies(&s, "print_kot_copies")))
-}
-
 /// Printer and copies for KOTs (falls back to the bill printer).
 pub fn kot_printer(s: &HashMap<String, String>) -> (String, usize) {
     let printer = s.get("print_kot_printer").filter(|p| !p.is_empty()).or_else(|| s.get("print_bill_printer")).cloned().unwrap_or_default();
@@ -991,6 +1026,7 @@ mod tests {
         let b = db::save_bill(
             &mut c,
             db::NewBill {
+                redeem: 0,
                 customer: "Asha".into(),
                 phone: Some("9000000001".into()),
                 mode: "Cash".into(),
@@ -1007,6 +1043,7 @@ mod tests {
         let b = db::save_bill(
             &mut c,
             db::NewBill {
+                redeem: 0,
                 customer: "Asha".into(),
                 phone: Some("9000000001".into()),
                 mode: "Cash".into(),

@@ -357,6 +357,36 @@ function RolePermissions({ owner, notify }: { owner: boolean; notify: (m: string
   )
 }
 
+/** Loyalty points: earn a share of every bill (by mobile number), use them later as money off. */
+function Loyalty({ settings, canEdit, notify, onSaved }: { settings: S; canEdit: boolean; notify: (m: string) => void; onSaved: () => void }) {
+  const [f, setF] = useState({ on: settings.loyalty_on === '1', pct: settings.loyalty_pct ?? '2', min: settings.loyalty_min ?? '100' })
+  const save = async () => {
+    const pct = parseFloat(f.pct)
+    if (!(pct > 0 && pct <= 50)) return notify('Points earned must be between 0.1% and 50% of the bill')
+    try {
+      await v2.saveSettingsAny({ loyalty_on: f.on ? '1' : '0', loyalty_pct: String(pct), loyalty_min: String(Math.max(0, Math.round(Number(f.min) || 0))) })
+      notify(f.on ? 'Loyalty points are on' : 'Loyalty points are off')
+      onSaved()
+    } catch (err) {
+      notify(String(err))
+    }
+  }
+  const pct = parseFloat(f.pct) || 0
+  return (
+    <Card className="flex max-w-[420px] flex-1 flex-col gap-3 p-6">
+      <h2 className="text-lg font-extrabold">Loyalty points</h2>
+      <p className="text-xs text-muted-foreground">Customers with a mobile number earn points on every bill. 1 point = ₹1 off a later bill. A cancelled bill takes its points back.</p>
+      <Toggle checked={f.on} onChange={(v) => setF({ ...f, on: v })} label="Loyalty points on" />
+      <div className="grid grid-cols-2 gap-2">
+        <Field label="Points earned (% of bill)"><Input value={f.pct} inputMode="decimal" onChange={(e) => setF({ ...f, pct: e.target.value.replace(/[^\d.]/g, '') })} /></Field>
+        <Field label="Can use from (points)"><Input value={f.min} inputMode="numeric" onChange={(e) => setF({ ...f, min: e.target.value.replace(/\D/g, '') })} /></Field>
+      </div>
+      {pct > 0 && <p className="rounded-xl bg-muted px-3 py-2 text-[13px]">A ₹1,000 bill earns <b>{Math.floor(1000 * pct / 100)} points</b> (₹{Math.floor(1000 * pct / 100)} off later).</p>}
+      <Button disabled={!canEdit} onClick={save}>Save loyalty</Button>
+    </Card>
+  )
+}
+
 function Business({ settings, edition, role, notify, onSaved }: { settings: S; edition: Edition; role: string; notify: (m: string) => void; onSaved: () => void }) {
   const [type, setType] = useState<Edition>(edition)
   const can = role !== 'cashier'
@@ -376,6 +406,7 @@ function Business({ settings, edition, role, notify, onSaved }: { settings: S; e
         <Button disabled={role !== 'owner' || type === edition} onClick={async () => { try { await v3.setEdition(type); notify(`Business type changed to ${type}. Reloading…`); setTimeout(() => location.reload(), 900) } catch (err) { notify(String(err)) } }}>Change business type</Button>
         {role !== 'owner' && <p className="text-xs text-muted-foreground">Only the owner can change this.</p>}
       </Card>
+      <Loyalty settings={settings} canEdit={can} notify={notify} onSaved={onSaved} />
       </div>
       <DocumentsCard canEdit={can} owner={role === 'owner'} notify={notify} />
     </div>

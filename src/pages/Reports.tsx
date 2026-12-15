@@ -319,6 +319,14 @@ function BillRegister({ range, settings, notify, initial = {}, go }: { range: Ra
     const body = rows.map((b) => [b.no, new Date(b.created_at).toLocaleString('en-IN'), b.customer, b.phone.replace(/^91/, ''), where(b.source), b.mode.replace(/Credit/g, 'Due'), b.user, (b.discount / 100).toFixed(2), (b.gst / 100).toFixed(2), (b.total / 100).toFixed(2)].map((v) => q(String(v))).join(','))
     notify(`Saved: ${await v2.exportCsv(fileName, ['Bill,Date & time,Customer,Mobile,Where,Mode,Cashier,Discount,GST,Total', ...body].join('\n'))}`)
   })
+  const tally = () => run('tally', async () => {
+    const [path, n] = await v3.tallyExport(range.from, range.to)
+    notify(`Tally file saved (${n} bills): ${path}`)
+  })
+  const einvoice = () => run('einv', async () => {
+    const [path, n, skipped] = await v3.einvoiceExport(range.from, range.to)
+    notify(`e-invoice file saved (${n} invoices): ${path}${skipped.length ? ` · Not included: ${skipped.join('; ')}` : ''}`)
+  })
   const chip = (on: boolean, label: string, f: () => void) => <button key={label} onClick={f} className={cn('h-8 cursor-pointer rounded-full px-3 text-xs font-semibold', on ? 'bg-foreground text-background' : 'bg-muted text-muted-foreground')}>{label}</button>
   return (
     <Card className="p-4">
@@ -344,6 +352,8 @@ function BillRegister({ range, settings, notify, initial = {}, go }: { range: Ra
         <div className="ml-auto flex gap-2">
           <Button variant="secondary" size="sm" disabled={!!busy || !sum} onClick={pdf}><FileDown className="size-4" aria-hidden /> {busy === 'pdf' ? 'Making…' : 'PDF'}</Button>
           <Button variant="secondary" size="sm" disabled={!!busy || !sum} onClick={excel}><Download className="size-4" aria-hidden /> {busy === 'excel' ? 'Saving…' : 'Excel'}</Button>
+          <Button variant="secondary" size="sm" disabled={!!busy || !sum} onClick={tally} title="Sales vouchers for Tally Prime (Gateway of Tally → Import → Transactions). All bills of the period."><Download className="size-4" aria-hidden /> {busy === 'tally' ? 'Saving…' : 'Tally'}</Button>
+          <Button variant="secondary" size="sm" disabled={!!busy || !sum} onClick={einvoice} title="e-invoice JSON for bills to customers with a GSTIN, for the e-invoice portal's bulk upload"><Download className="size-4" aria-hidden /> {busy === 'einv' ? 'Saving…' : 'e-invoice'}</Button>
           <Button size="sm" disabled={!!busy || !sum} onClick={() => setWaOpen(true)}><MessageCircle className="size-4" aria-hidden /> WhatsApp</Button>
         </div>
       </div>

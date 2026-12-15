@@ -339,6 +339,35 @@ pub struct Kot {
     pub table: String,
     pub created_at: String,
     pub lines: Vec<(String, i64, String)>,
+    /// kitchen station of each line (same order as `lines`)
+    #[serde(default)]
+    pub stations: Vec<String>,
+}
+
+/// A kitchen station (Kitchen, Bar, Tandoor…): its own KOT printer and the menu categories it makes.
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct Station {
+    pub name: String,
+    #[serde(default)]
+    pub printer: String,
+    #[serde(default)]
+    pub cats: Vec<String>,
+}
+
+pub const MAIN_STATION: &str = "Kitchen";
+
+/// Stations from Settings → Printing (`kot_stations`); empty = everything goes to one kitchen.
+pub fn stations(s: &std::collections::HashMap<String, String>) -> Vec<Station> {
+    s.get("kot_stations").and_then(|v| serde_json::from_str::<Vec<Station>>(v).ok()).unwrap_or_default().into_iter().filter(|x| !x.name.trim().is_empty()).collect()
+}
+
+/// The station that makes an item: the first station listing its category, else the main kitchen.
+pub fn station_of(conn: &Connection, st: &[Station], item_id: i64) -> String {
+    if st.is_empty() {
+        return MAIN_STATION.into();
+    }
+    let cat: String = conn.query_row("SELECT cat FROM items WHERE id=?1", params![item_id], |r| r.get(0)).unwrap_or_default();
+    st.iter().find(|s| s.cats.iter().any(|c| c.eq_ignore_ascii_case(&cat))).map(|s| s.name.trim().to_string()).unwrap_or_else(|| MAIN_STATION.into())
 }
 
 impl Kot {
@@ -388,8 +417,9 @@ pub fn send_kot_tx(tx: &Transaction, order_id: i64) -> Res<Option<Kot>> {
     let mut st = tx
         .prepare("SELECT id, name, qty, note, item_id FROM hrc_order_lines WHERE order_id=?1 AND kot_id IS NULL AND void=0 ORDER BY id")
         .map_err(e)?;
-    let new: Vec<(i64, String, i64, String)> = st
-        .query_map(params![order_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, kitchen_note(tx, r.get(4)?, &r.get::<_, String>(3)?))))
+    let sts = stations(&db::get_settings(tx)?);
+    let new: Vec<(i64, String, i64, String, String)> = st
+        .query_map(params![order_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, kitchen_note(tx, r.get(4)?, &r.get::<_, String>(3)?), station_of(tx, &sts, r.get(4)?))))
         .map_err(e)?
         .collect::<Result<_, _>>()
         .map_err(e)?;
@@ -404,7 +434,8 @@ pub fn send_kot_tx(tx: &Transaction, order_id: i64) -> Res<Option<Kot>> {
     for (id, ..) in &new {
         tx.execute("UPDATE hrc_order_lines SET kot_id=?1 WHERE id=?2", params![kot_id, id]).map_err(e)?;
     }
-    let k = Kot { no, table: order_label(tx, order_id)?, created_at: now, lines: new.into_iter().map(|(_, n, q, note)| (n, q, note)).collect() };
+    let stations_of: Vec<String> = new.iter().map(|x| x.4.clone()).collect();
+    let k = Kot { no, table: order_label(tx, order_id)?, created_at: now, lines: new.into_iter().map(|(_, n, q, note, _)| (n, q, note)).collect(), stations: stations_of };
     log_kot(tx, &k)?;
     Ok(Some(k))
 }
@@ -433,7 +464,13 @@ pub fn send_kot(conn: &mut Connection, order_id: i64) -> Res<Option<Kot>> {
 pub fn log_kot(tx: &Connection, k: &Kot) -> Res<()> {
     let items = k.lines.iter().map(|(n, q, note)| if note.is_empty() { format!("{q} x {n}") } else { format!("{q} x {n} ({note})") }).collect::<Vec<_>>().join(", ");
     let qty: i64 = k.lines.iter().map(|l| l.1).sum();
-    tx.execute("INSERT INTO kot_log(no, place, created_at, items, qty, user) VALUES (?1,?2,?3,?4,?5,?6)", params![k.no, k.table, k.created_at, items, qty, db::current_user()]).map_err(e)?;
+    let lines: Vec<(String, i64, String, String)> =
+        k.lines.iter().enumerate().map(|(i, (n, q, note))| (n.clone(), *q, note.clone(), k.stations.get(i).cloned().unwrap_or_else(|| MAIN_STATION.into()))).collect();
+    tx.execute(
+        "INSERT INTO kot_log(no, place, created_at, items, qty, user, lines) VALUES (?1,?2,?3,?4,?5,?6,?7)",
+        params![k.no, k.table, k.created_at, items, qty, db::current_user(), serde_json::to_string(&lines).map_err(e)?],
+    )
+    .map_err(e)?;
     Ok(())
 }
 
@@ -468,6 +505,9 @@ pub struct BillOrderInput {
     /// send the final bill to the customer's WhatsApp (when a number is given); default yes
     #[serde(default)]
     pub whatsapp: Option<bool>,
+    /// loyalty points the customer uses (1 point = ₹1)
+    #[serde(default)]
+    pub redeem: i64,
 }
 
 /// Turns an open order into a final bill. Unsent lines are sent to the kitchen first.
@@ -483,7 +523,7 @@ pub fn bill_order(conn: &mut Connection, input: BillOrderInput) -> Res<BillSumma
         .collect();
     let phone = clean_phone(&input.phone);
     let counter: bool = tx.query_row("SELECT table_id IS NULL AND stay_id IS NULL FROM hrc_orders WHERE id=?1", params![input.order_id], |r| r.get(0)).map_err(e)?;
-    let (bill_id, bill) = insert_bill(&tx, &input.customer, &phone, &input.mode, if counter { "counter" } else { "table" }, &lines, input.discount, &input.split)?;
+    let (bill_id, bill) = db::insert_bill_points(&tx, &input.customer, &phone, &input.mode, if counter { "counter" } else { "table" }, &lines, input.discount, &input.split, input.redeem)?;
     tx.execute(
         "UPDATE hrc_orders SET status='billed', bill_id=?1, closed_at=?2, updated_at=?2, customer=?3, phone=?4 WHERE id=?5",
         params![bill_id, now_iso(), bill.customer, phone, input.order_id],
@@ -1058,7 +1098,7 @@ mod tests {
         assert_eq!(k.table, "Counter · Ramesh");
         assert_eq!(k.lines.iter().map(|l| l.1).sum::<i64>(), 4, "only the 3 new B01 and 1 new M01 go to the kitchen");
         assert!(kots_after(&c, 0).unwrap()[0].no == k.no);
-        let bill = bill_order(&mut c, BillOrderInput { order_id: id, mode: "Cash".into(), discount: 0, customer: "Ramesh".into(), phone: "".into(), split: vec![], whatsapp: Some(false) }).unwrap();
+        let bill = bill_order(&mut c, BillOrderInput { redeem: 0, order_id: id, mode: "Cash".into(), discount: 0, customer: "Ramesh".into(), phone: "".into(), split: vec![], whatsapp: Some(false) }).unwrap();
         let qty: i64 = c.query_row("SELECT SUM(qty) FROM bill_lines l JOIN bills b ON b.id=l.bill_id WHERE b.no=?1", params![bill.no], |r| r.get(0)).unwrap();
         assert_eq!(qty, 6);
         assert!(list_running(&c).unwrap().iter().all(|r| r.order_id != id));
@@ -1072,9 +1112,9 @@ mod tests {
         assert!(db::delete_bill(&mut c, &bill.no, "again").is_err());
         // a second bill, then cancelled: the register shows each where it belongs
         let id3 = open_counter_order(&mut c, "Sita", "", &[db::NewLine { item_id: b, qty: 1, opts: vec![] }], &[], None).unwrap();
-        let ok = bill_order(&mut c, BillOrderInput { order_id: id3, mode: "UPI".into(), discount: 0, customer: "Sita".into(), phone: "".into(), split: vec![], whatsapp: Some(false) }).unwrap();
+        let ok = bill_order(&mut c, BillOrderInput { redeem: 0, order_id: id3, mode: "UPI".into(), discount: 0, customer: "Sita".into(), phone: "".into(), split: vec![], whatsapp: Some(false) }).unwrap();
         let id4 = open_counter_order(&mut c, "Gita", "", &[db::NewLine { item_id: b, qty: 2, opts: vec![] }], &[], None).unwrap();
-        let gone = bill_order(&mut c, BillOrderInput { order_id: id4, mode: "Cash".into(), discount: 0, customer: "Gita".into(), phone: "".into(), split: vec![], whatsapp: Some(false) }).unwrap();
+        let gone = bill_order(&mut c, BillOrderInput { redeem: 0, order_id: id4, mode: "Cash".into(), discount: 0, customer: "Gita".into(), phone: "".into(), split: vec![], whatsapp: Some(false) }).unwrap();
         db::cancel_bill(&mut c, &gone.no, "guest left").unwrap();
         let d = db::today();
         let nos = |mode: &str| crate::reports::bill_register(&c, &d, &d, "", mode, "", 100, 0).unwrap().into_iter().map(|r| (r.no, r.mode)).collect::<Vec<_>>();
@@ -1109,7 +1149,7 @@ mod tests {
         // sent line cannot be edited, only voided
         assert!(set_line_qty(&mut c, v.lines[0].id, 3).is_err());
         let it_c01 = item(&c, "C01"); add_item(&mut c, o, it_c01, 2, "less sugar", &[]).unwrap();
-        let bill = bill_order(&mut c, BillOrderInput { order_id: o, mode: "UPI".into(), discount: 0, customer: "".into(), phone: "98765 43210".into(), split: vec![], whatsapp: None }).unwrap();
+        let bill = bill_order(&mut c, BillOrderInput { redeem: 0, order_id: o, mode: "UPI".into(), discount: 0, customer: "".into(), phone: "98765 43210".into(), split: vec![], whatsapp: None }).unwrap();
         // 240 + 4×40 + 2×20 = 440, GST 5% = 22 → 462
         assert_eq!(bill.total, 46200);
         let kots: i64 = c.query_row("SELECT COUNT(*) FROM hrc_kots", [], |r| r.get(0)).unwrap();
@@ -1166,28 +1206,138 @@ mod tests {
 
 /// KOT for a counter / takeaway order (no table): numbered with the other KOTs, sent to the kitchen
 /// WhatsApp; the caller prints it. Returns the KOT and its print data.
-pub fn counter_kot(conn: &mut Connection, lines: &[db::NewLine], customer: &str) -> Res<(Kot, Vec<u8>, String, usize)> {
+pub fn counter_kot(conn: &mut Connection, lines: &[db::NewLine], customer: &str) -> Res<(Kot, Vec<(String, Vec<u8>, usize)>)> {
     let lines: Vec<&db::NewLine> = lines.iter().filter(|l| l.qty > 0).collect();
     if lines.is_empty() {
         return Err("Nothing new to send to the kitchen".into());
     }
     let tx = conn.transaction().map_err(e)?;
+    let sts = stations(&db::get_settings(&tx)?);
     let mut rows = vec![];
+    let mut at = vec![];
     for l in &lines {
         let item = get_item(&tx, l.item_id)?;
         let (name, ..) = crate::options::priced(&tx, &item, &l.opts)?;
         rows.push((name, l.qty, kitchen_note(&tx, l.item_id, "")));
+        at.push(station_of(&tx, &sts, l.item_id));
     }
     let no = next_seq(&tx, "kot_seq")?;
     let customer = customer.trim();
     let place = if customer.is_empty() || customer == "Walk-in Customer" { "Counter".to_string() } else { format!("Counter - {customer}") };
-    let k = Kot { no, table: place.clone(), created_at: now_iso(), lines: rows.clone() };
+    let k = Kot { no, table: place.clone(), created_at: now_iso(), lines: rows.clone(), stations: at };
     queue_kitchen_whatsapp(&tx, &k)?;
     log_kot(&tx, &k)?;
     db::audit(&tx, "counter_kot", &format!("#{no}"))?;
-    let s = db::get_settings(&tx)?;
     tx.commit().map_err(e)?;
-    let bytes = crate::print::kot_lines_doc(&s, no, &place, &k.created_at, &rows, false).escpos();
-    let (printer, copies) = crate::print::kot_printer(&s);
-    Ok((k, bytes, printer, copies))
+    let jobs = crate::print::kot_jobs(conn, no)?;
+    Ok((k, jobs))
+}
+
+// ---------------------------------------------------------------- kitchen display
+
+#[derive(Serialize, Debug)]
+pub struct KdsLine {
+    pub name: String,
+    pub qty: i64,
+    pub note: String,
+    pub station: String,
+}
+
+#[derive(Serialize, Debug)]
+pub struct KdsKot {
+    pub no: i64,
+    pub place: String,
+    pub at: String,
+    pub user: String,
+    pub lines: Vec<KdsLine>,
+    /// station → ready | served (a station not listed is still cooking)
+    pub status: std::collections::BTreeMap<String, String>,
+}
+
+/// Lines of a logged KOT with their station (older KOTs, logged before stations, are all "Kitchen").
+pub fn kot_log_lines(items: &str, lines: &str) -> Vec<KdsLine> {
+    if let Ok(v) = serde_json::from_str::<Vec<(String, i64, String, String)>>(lines) {
+        return v.into_iter().map(|(name, qty, note, station)| KdsLine { name, qty, note, station }).collect();
+    }
+    items
+        .split(", ")
+        .filter_map(|p| p.split_once(" x ").map(|(q, n)| KdsLine { name: n.to_string(), qty: q.trim().parse().unwrap_or(1), note: String::new(), station: MAIN_STATION.into() }))
+        .collect()
+}
+
+/// KOTs of a period for the kitchen display, newest first, with what each station has done.
+pub fn kds(conn: &Connection, from: &str, to: &str) -> Res<Vec<KdsKot>> {
+    let mut st = conn
+        .prepare("SELECT no, place, created_at, items, user, lines FROM kot_log WHERE substr(created_at,1,10) BETWEEN ?1 AND ?2 ORDER BY id DESC LIMIT 500")
+        .map_err(e)?;
+    let raw: Vec<(i64, String, String, String, String, String)> =
+        st.query_map(params![from, to], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?))).map_err(e)?.collect::<Result<_, _>>().map_err(e)?;
+    drop(st);
+    let mut out = vec![];
+    let mut ss = conn.prepare("SELECT station, status FROM kot_status WHERE no=?1").map_err(e)?;
+    for (no, place, at, items, user, lines) in raw {
+        let status = ss.query_map(params![no], |r| Ok((r.get(0)?, r.get(1)?))).map_err(e)?.collect::<Result<_, _>>().map_err(e)?;
+        out.push(KdsKot { no, place, at, user, lines: kot_log_lines(&items, &lines), status });
+    }
+    Ok(out)
+}
+
+/// Kitchen display: a station marks its part of a KOT ready, served, or back to cooking ("").
+pub fn set_kot_status(conn: &Connection, no: i64, station: &str, status: &str) -> Res<()> {
+    let station = station.trim();
+    if station.is_empty() || station.len() > 40 {
+        return Err("Choose the station".into());
+    }
+    match status {
+        "" => {
+            conn.execute("DELETE FROM kot_status WHERE no=?1 AND station=?2", params![no, station]).map_err(e)?;
+        }
+        "ready" | "served" => {
+            conn.execute(
+                "INSERT INTO kot_status(no, station, status, at) VALUES (?1,?2,?3,?4) ON CONFLICT(no, station) DO UPDATE SET status=excluded.status, at=excluded.at",
+                params![no, station, status, now_iso()],
+            )
+            .map_err(e)?;
+        }
+        _ => return Err("Unknown KOT status".into()),
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod station_tests {
+    use super::*;
+
+
+    /// Kitchen stations: a KOT prints one slip per station on its printer; the kitchen display marks ready / served.
+    #[test]
+    fn stations_split_kot() {
+        let mut c = Connection::open_in_memory().unwrap();
+        db::migrate_for_tests(&c);
+        seed(&mut c, false).unwrap();
+        let bev: i64 = c.query_row("SELECT id FROM items WHERE cat='Beverages' AND kind='menu' LIMIT 1", [], |r| r.get(0)).unwrap();
+        let food: i64 = c.query_row("SELECT id FROM items WHERE cat!='Beverages' AND kind='menu' LIMIT 1", [], |r| r.get(0)).unwrap();
+        let t: i64 = c.query_row("SELECT id FROM hrc_tables LIMIT 1", [], |r| r.get(0)).unwrap();
+        let o = open_table(&mut c, t, 2).unwrap();
+        add_item(&mut c, o, bev, 1, "", &[]).unwrap();
+        add_item(&mut c, o, food, 2, "", &[]).unwrap();
+        let k = send_kot(&mut c, o).unwrap().unwrap();
+        assert_eq!(crate::print::kot_jobs(&c, k.no).unwrap().len(), 1, "no stations: one slip");
+        db::save_settings(&mut c, [("kot_stations".to_string(), r#"[{"name":"Bar","printer":"IP:10.0.0.9","cats":["beverages"]}]"#.to_string())].into()).unwrap();
+        let jobs = crate::print::kot_jobs(&c, k.no).unwrap();
+        assert_eq!(jobs.len(), 2);
+        assert!(jobs.iter().any(|j| j.0 == "IP:10.0.0.9"));
+        let (k2, jobs2) = counter_kot(&mut c, &[db::NewLine { item_id: bev, qty: 1, opts: vec![] }, db::NewLine { item_id: food, qty: 1, opts: vec![] }], "").unwrap();
+        assert_eq!(jobs2.len(), 2);
+        assert_eq!(k2.stations, vec!["Bar".to_string(), MAIN_STATION.to_string()]);
+        let day = db::today();
+        let list = kds(&c, &day, &day).unwrap();
+        assert_eq!(list[0].no, k2.no);
+        assert_eq!(list[0].lines[0].station, "Bar");
+        set_kot_status(&c, k2.no, "Bar", "ready").unwrap();
+        assert!(set_kot_status(&c, k2.no, "Bar", "eaten").is_err());
+        assert_eq!(kds(&c, &day, &day).unwrap()[0].status.get("Bar").map(String::as_str), Some("ready"));
+        set_kot_status(&c, k2.no, "Bar", "").unwrap();
+        assert!(kds(&c, &day, &day).unwrap()[0].status.is_empty());
+    }
 }

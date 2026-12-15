@@ -295,7 +295,7 @@ async fn send_kot(State(db): State<Db>, h: HeaderMap, Path(table): Path<i64>, Js
             horeca::send_kot(&mut c, id)
         });
         match res {
-            Ok(Some(k)) => (k.no, print::kot_job(&c, k.no).ok()),
+            Ok(Some(k)) => (k.no, print::kot_jobs(&c, k.no).ok()),
             Ok(None) => return err(StatusCode::BAD_REQUEST, "Nothing new to send"),
             Err(m) => return err(StatusCode::BAD_REQUEST, m),
         }
@@ -303,7 +303,7 @@ async fn send_kot(State(db): State<Db>, h: HeaderMap, Path(table): Path<i64>, Js
     let (no, job) = job;
     let mut printed = false;
     let mut print_error = String::new();
-    if let Some(job) = job {
+    for job in job.unwrap_or_default() {
         let d = Arc::clone(&db);
         match tokio::task::spawn_blocking(move || crate::printed_on(&d, "kot", &format!("KOT #{no} (app)"), job)).await {
             Ok(Ok(())) => printed = true,
@@ -508,7 +508,7 @@ async fn settle(State(db): State<Db>, h: HeaderMap, Path(table): Path<i64>, Json
             return err(StatusCode::BAD_REQUEST, format!("The split must add up to the bill total of ₹{}", t.total / 100));
         }
         let res = auth::as_user(&w.name, &w.role, || {
-            horeca::bill_order(&mut c, horeca::BillOrderInput { order_id, mode: b.mode.clone(), discount: b.discount.max(0), customer, phone, split, whatsapp: Some(b.whatsapp) })
+            horeca::bill_order(&mut c, horeca::BillOrderInput { redeem: 0, order_id, mode: b.mode.clone(), discount: b.discount.max(0), customer, phone, split, whatsapp: Some(b.whatsapp) })
         });
         match res {
             Ok(bill) => {

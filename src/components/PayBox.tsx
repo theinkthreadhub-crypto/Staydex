@@ -121,6 +121,26 @@ export function CustomerHint({ c }: { c: Customer | null }) {
     <p className="text-xs font-medium text-muted-foreground">
       {c.visits > 0 ? `Regular · ${c.visits} visit${c.visits === 1 ? '' : 's'} · ${inr(c.spent)} spent` : 'Saved customer'}
       {c.due > 0 && <span className="font-semibold text-warning"> · Due {inr(c.due)}</span>}
+      {(c.points ?? 0) > 0 && <span className="font-semibold text-success"> · {c.points} points</span>}
     </p>
+  )
+}
+
+/** Loyalty: points the customer can use on this bill (1 point = ₹1), when loyalty is on and they have enough. */
+export function usablePoints(settings: Record<string, string | undefined>, c: Customer | null, billPaise: number) {
+  if (settings.loyalty_on !== '1' || !c?.points) return 0
+  const min = Number(settings.loyalty_min ?? '100') || 0
+  if (c.points < min) return 0
+  return Math.max(0, Math.min(c.points, Math.floor(billPaise / 100)))
+}
+
+/** "Use 120 points (−₹120)" switch under the discount. */
+export function PointsToggle({ points, on, onChange }: { points: number; on: boolean; onChange: (v: boolean) => void }) {
+  if (!points) return null
+  return (
+    <button onClick={() => onChange(!on)} className={cn('flex w-full cursor-pointer items-center gap-2 rounded-xl px-3 py-2 text-left text-[13px] font-semibold', on ? 'bg-success-soft text-success' : 'bg-card text-muted-foreground')}>
+      <span className={cn('flex size-5 items-center justify-center rounded-full border-2 text-[10px]', on ? 'border-success bg-success text-white' : 'border-muted-foreground/40')}>{on ? '✓' : ''}</span>
+      Use {points} loyalty points (− {inr(points * 100)})
+    </button>
   )
 }

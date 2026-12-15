@@ -102,7 +102,7 @@ function CustomerList({ notify, settings, go }: { notify: (m: string) => void; s
         {sel && (
           <Card className="flex w-full flex-col gap-3 p-6">
             <h2 className="text-xl font-extrabold">{selInfo ? selInfo.name || selInfo.phone : 'New customer'}</h2>
-            {selInfo && <p className="text-sm text-muted-foreground">{selInfo.visits} visits · {inr(selInfo.spent)} spent{selInfo.due > 0 ? ` · due ${inr(selInfo.due)}` : ''}</p>}
+            {selInfo && <p className="text-sm text-muted-foreground">{selInfo.visits} visits · {inr(selInfo.spent)} spent{selInfo.due > 0 ? ` · due ${inr(selInfo.due)}` : ''}{selInfo.points ? ` · ${selInfo.points} loyalty points` : ''}</p>}
             <div className="grid grid-cols-2 gap-3">
               <Field label="Mobile"><Input value={sel.phone} disabled={!!selInfo} placeholder={selInfo ? 'Not given' : '10-digit'} inputMode="numeric" onChange={(e) => setSel({ ...sel, phone: e.target.value.replace(/\D/g, '').slice(0, 10) })} /></Field>
               <Field label="Name"><Input value={sel.name} onChange={set('name')} /></Field>

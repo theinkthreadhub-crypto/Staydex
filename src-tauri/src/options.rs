@@ -269,7 +269,7 @@ mod tests {
         let k = crate::horeca::send_kot(&mut c, ord).unwrap().unwrap();
         let bname = db::get_item(&c, b).unwrap().name;
         assert_eq!(k.lines[2].2, bname, "combo parts on the KOT");
-        let bill = crate::horeca::bill_order(&mut c, crate::horeca::BillOrderInput { order_id: ord, mode: "Cash".into(), discount: 0, split: vec![], customer: String::new(), phone: String::new(), whatsapp: None }).unwrap();
+        let bill = crate::horeca::bill_order(&mut c, crate::horeca::BillOrderInput { redeem: 0, order_id: ord, mode: "Cash".into(), discount: 0, split: vec![], customer: String::new(), phone: String::new(), whatsapp: None }).unwrap();
         let (n, key): (i64, String) = c.query_row("SELECT COUNT(*), MAX(opts) FROM bill_lines l JOIN bills b ON b.id=l.bill_id WHERE b.no=?1", params![bill.no], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
         assert_eq!(n, 3);
         assert!(!key.is_empty());

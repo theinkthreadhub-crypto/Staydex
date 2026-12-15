@@ -30,6 +30,8 @@ pub struct Customer {
     pub spent: i64,
     pub last_visit: Option<String>,
     pub due: i64,
+    /// loyalty points (1 point = ₹1)
+    pub points: i64,
 }
 
 const CUSTOMER_SQL: &str = "SELECT c.id, CASE WHEN c.phone LIKE '~%' THEN '' ELSE c.phone END, c.name, c.address, c.gstin, c.birthday, c.anniversary, c.notes,
@@ -42,7 +44,8 @@ const CUSTOMER_SQL: &str = "SELECT c.id, CASE WHEN c.phone LIKE '~%' THEN '' ELS
         CASE WHEN c.phone LIKE '~%'
              THEN (SELECT MAX(day) FROM bills b WHERE b.phone='' AND b.customer=c.name AND b.deleted_at IS NULL)
              ELSE (SELECT MAX(day) FROM bills b WHERE b.phone=c.phone AND b.deleted_at IS NULL) END,
-        COALESCE((SELECT amount FROM credit_balances cb WHERE cb.customer=c.name AND c.name != ''),0)
+        COALESCE((SELECT amount FROM credit_balances cb WHERE cb.customer=c.name AND c.name != ''),0),
+        COALESCE((SELECT SUM(points) FROM loyalty_points lp WHERE lp.phone=c.phone),0)
      FROM customers c";
 
 fn customer_row(r: &rusqlite::Row) -> rusqlite::Result<Customer> {
@@ -59,6 +62,7 @@ fn customer_row(r: &rusqlite::Row) -> rusqlite::Result<Customer> {
         spent: r.get(9)?,
         last_visit: r.get(10)?,
         due: r.get(11)?,
+        points: r.get(12)?,
     })
 }
 
@@ -742,16 +746,16 @@ mod tests {
         crate::horeca::seed(&mut c, false).unwrap();
         let id: i64 = c.query_row("SELECT id FROM items WHERE kind='menu' ORDER BY id LIMIT 1", [], |r| r.get(0)).unwrap();
         for _ in 0..2 {
-            db::save_bill(&mut c, db::NewBill { customer: "Ramesh Ji".into(), phone: None, mode: "Cash".into(), discount: 0, lines: vec![db::NewLine { item_id: id, qty: 1, opts: vec![] }], whatsapp: None, split: vec![], channel: None, day: None }).unwrap();
+            db::save_bill(&mut c, db::NewBill { redeem: 0, customer: "Ramesh Ji".into(), phone: None, mode: "Cash".into(), discount: 0, lines: vec![db::NewLine { item_id: id, qty: 1, opts: vec![] }], whatsapp: None, split: vec![], channel: None, day: None }).unwrap();
         }
         let list = list_customers(&c, "ramesh", 10, 0).unwrap();
         assert_eq!(list.len(), 1);
         assert_eq!((list[0].name.as_str(), list[0].phone.as_str(), list[0].visits), ("Ramesh Ji", "", 2));
         save_customer(&c, CustomerInput { phone: "".into(), name: "Ramesh Ji".into(), address: "Orai".into(), gstin: "".into(), birthday: "".into(), anniversary: "".into(), notes: "".into() }).unwrap();
         assert_eq!(list_customers(&c, "ramesh", 10, 0).unwrap()[0].address, "Orai");
-        let (k, bytes, _, _) = crate::horeca::counter_kot(&mut c, &[db::NewLine { item_id: id, qty: 2, opts: vec![] }], "Ramesh Ji").unwrap();
+        let (k, jobs) = crate::horeca::counter_kot(&mut c, &[db::NewLine { item_id: id, qty: 2, opts: vec![] }], "Ramesh Ji").unwrap();
         assert_eq!(k.table, "Counter - Ramesh Ji");
-        assert!(bytes.len() > 20);
+        assert!(jobs.len() == 1 && jobs[0].1.len() > 20);
         let (k2, ..) = crate::horeca::counter_kot(&mut c, &[db::NewLine { item_id: id, qty: 1, opts: vec![] }], "").unwrap();
         assert_eq!(k2.no, k.no + 1);
     }
@@ -776,6 +780,7 @@ mod tests {
         let b = db::save_bill(
             &mut c,
             db::NewBill {
+                redeem: 0,
                 customer: "Asha".into(),
                 phone: Some("+91 90000 00001".into()),
                 mode: "Cash".into(),
@@ -797,7 +802,7 @@ mod tests {
         // split total must match
         let bad = db::save_bill(
             &mut c,
-            db::NewBill { customer: "".into(), phone: None, mode: "Cash".into(), discount: 0, lines: vec![db::NewLine { item_id: id, qty: 1, opts: vec![] }], whatsapp: None, split: vec![db::Pay { mode: "Cash".into(), amount: 99_999_999 }, db::Pay { mode: "UPI".into(), amount: 0 }], channel: None, day: None },
+            db::NewBill { redeem: 0, customer: "".into(), phone: None, mode: "Cash".into(), discount: 0, lines: vec![db::NewLine { item_id: id, qty: 1, opts: vec![] }], whatsapp: None, split: vec![db::Pay { mode: "Cash".into(), amount: 99_999_999 }, db::Pay { mode: "UPI".into(), amount: 0 }], channel: None, day: None },
         );
         assert!(bad.is_err());
     }

@@ -8,7 +8,9 @@ pub mod importer;
 pub mod licence;
 pub mod ops;
 pub mod options;
+pub mod tally;
 pub mod lan;
+pub mod loyalty;
 pub mod print;
 pub mod relay;
 pub mod mobile;
@@ -471,6 +473,40 @@ fn export_csv(app: tauri::AppHandle, name: String, content: String) -> Res<Strin
     Ok(path.to_string_lossy().to_string())
 }
 
+/// Tally Prime import file (sales vouchers + ledgers) for a period, saved to Downloads\HoReCa One.
+#[tauri::command]
+fn tally_export(app: tauri::AppHandle, db: State<Db>, from: String, to: String) -> Res<(String, usize)> {
+    let (xml, n) = {
+        let c = lock(&db)?;
+        auth::can(&c, "reports")?;
+        let r = tally::tally_xml(&c, &from, &to)?;
+        db::audit(&c, "tally_export", &format!("{from} to {to} · {} bills", r.1))?;
+        r
+    };
+    let dir = downloads(&app)?.join("HoReCa One");
+    std::fs::create_dir_all(&dir).map_err(db::e)?;
+    let path = dir.join(format!("Tally sales {from} to {to}.xml"));
+    std::fs::write(&path, xml).map_err(db::e)?;
+    Ok((path.to_string_lossy().to_string(), n))
+}
+
+/// GST e-invoice JSON (B2B bills of a period) for the e-invoice portal's bulk upload.
+#[tauri::command]
+fn einvoice_export(app: tauri::AppHandle, db: State<Db>, from: String, to: String) -> Res<(String, usize, Vec<String>)> {
+    let (json, n, skipped) = {
+        let c = lock(&db)?;
+        auth::can(&c, "reports")?;
+        let r = tally::einvoice_json(&c, &from, &to)?;
+        db::audit(&c, "einvoice_export", &format!("{from} to {to} · {} invoices", r.1))?;
+        r
+    };
+    let dir = downloads(&app)?.join("HoReCa One");
+    std::fs::create_dir_all(&dir).map_err(db::e)?;
+    let path = dir.join(format!("e-invoice {from} to {to}.json"));
+    std::fs::write(&path, json).map_err(db::e)?;
+    Ok((path.to_string_lossy().to_string(), n, skipped))
+}
+
 /// Saves a file (bill PDF …) to Downloads\Setu, opens it when asked, and returns the full path.
 #[tauri::command]
 fn save_download(app: tauri::AppHandle, name: String, bytes: Vec<u8>, open: bool) -> Res<String> {
@@ -813,7 +849,10 @@ async fn printer_health(db: State<'_, Db>) -> Res<Vec<print::PrinterHealth>> {
     let ips: Vec<String> = {
         let c = lock(&db)?;
         let s = db::get_settings(&c)?;
-        let mut v: Vec<String> = ["print_bill_printer", "print_kot_printer"].iter().filter_map(|k| s.get(*k).cloned()).filter(|p| p.to_lowercase().starts_with("ip:")).collect();
+        let mut v: Vec<String> = ["print_bill_printer", "print_kot_printer"].iter().filter_map(|k| s.get(*k).cloned()).collect();
+        v.extend(horeca::stations(&s).into_iter().map(|x| x.printer));
+        v.retain(|p| p.to_lowercase().starts_with("ip:"));
+        v.sort();
         v.dedup();
         v
     };
@@ -1160,19 +1199,43 @@ async fn print_bill(db: State<'_, Db>, no: String) -> Res<()> {
 
 #[tauri::command]
 async fn print_kot(db: State<'_, Db>, kot_no: i64) -> Res<()> {
-    let job = { let c = lock(&db)?; print::kot_job(&c, kot_no)? };
-    printed(&db, "kot", &format!("KOT #{kot_no}"), job)
+    let jobs = { let c = lock(&db)?; print::kot_jobs(&c, kot_no)? };
+    print_all(&db, &format!("KOT #{kot_no}"), jobs)
+}
+
+/// Prints every station slip of a KOT; reports the first failure after trying them all.
+fn print_all(db: &State<'_, Db>, reference: &str, jobs: Vec<(String, Vec<u8>, usize)>) -> Res<()> {
+    let mut first_err = None;
+    for job in jobs {
+        if let Err(err) = printed(db, "kot", reference, job) {
+            first_err.get_or_insert(err);
+        }
+    }
+    first_err.map_or(Ok(()), Err)
+}
+
+#[tauri::command]
+fn kitchen_display(db: State<Db>, from: String, to: String) -> Res<Vec<horeca::KdsKot>> {
+    let c = lock(&db)?;
+    horeca::kds(&c, &from, &to)
+}
+
+#[tauri::command]
+fn set_kot_status(db: State<Db>, no: i64, station: String, status: String) -> Res<()> {
+    let c = lock(&db)?;
+    horeca::set_kot_status(&c, no, &station, &status)
 }
 
 /// KOT for the counter / takeaway bill: kitchen WhatsApp, then the KOT printer.
 #[tauri::command]
 async fn counter_kot(db: State<'_, Db>, lines: Vec<db::NewLine>, customer: String, print: bool) -> Res<i64> {
-    let (k, bytes, printer, copies) = {
+    let (k, jobs) = {
         let mut c = lock(&db)?;
         horeca::counter_kot(&mut c, &lines, &customer)?
     };
-    if print && !printer.is_empty() {
-        printed(&db, "kot", &format!("KOT #{}", k.no), (printer, bytes, copies)).map_err(|err| format!("KOT #{} sent, but printing failed: {err}", k.no))?;
+    let jobs: Vec<_> = jobs.into_iter().filter(|j| !j.0.is_empty()).collect();
+    if print && !jobs.is_empty() {
+        print_all(&db, &format!("KOT #{}", k.no), jobs).map_err(|err| format!("KOT #{} sent, but printing failed: {err}", k.no))?;
     }
     Ok(k.no)
 }
@@ -1676,7 +1739,7 @@ pub fn run() {
             list_tables, add_table, open_table, get_order, add_order_item, set_line_qty, set_order_customer, send_kot,
             bill_order, cancel_order, list_qr_requests, accept_qr_request, reject_qr_request, lan_info,
             list_rooms, check_in, room_service_order, check_out, set_room_status,
-            run_report, day_book, send_day_book, bill_register, register_summary, set_item_off, list_item_extras, save_item_extras, mobile_info, mobile_sign_out, send_report_whatsapp, export_csv, save_download, fy_sessions, licence_info, apply_feature_key, set_edition, list_materials, save_material, delete_material, adjust_stock, list_moves, get_recipe, recipe_items, save_recipe, list_suppliers, save_supplier, pay_supplier, save_purchase, list_purchases, cancel_purchase, list_tokens, set_token, open_token_tv, outlet_links, set_outlet_links, outlets, check_update, install_update, install_update_file, open_link, list_calls, done_call, attendance_link, set_att_pin, att_punches, crm_audience, send_offer, qr_links, printer_health, clear_print_queue, set_printing_paused, print_history, audit_log, error_log, log_error, clear_error_log, list_documents, add_document, open_document, remove_document, cancel_bill, delete_bill, open_counter_order, list_running, kots_after, edit_bill, bill_history, cloud_status, cloud_link, cloud_save, cloud_test, cloud_sync_now, list_kots, report_bills, permissions, set_role_perms,
+            run_report, day_book, send_day_book, bill_register, register_summary, set_item_off, list_item_extras, save_item_extras, tally_export, einvoice_export, kitchen_display, set_kot_status, mobile_info, mobile_sign_out, send_report_whatsapp, export_csv, save_download, fy_sessions, licence_info, apply_feature_key, set_edition, list_materials, save_material, delete_material, adjust_stock, list_moves, get_recipe, recipe_items, save_recipe, list_suppliers, save_supplier, pay_supplier, save_purchase, list_purchases, cancel_purchase, list_tokens, set_token, open_token_tv, outlet_links, set_outlet_links, outlets, check_update, install_update, install_update_file, open_link, list_calls, done_call, attendance_link, set_att_pin, att_punches, crm_audience, send_offer, qr_links, printer_health, clear_print_queue, set_printing_paused, print_history, audit_log, error_log, log_error, clear_error_log, list_documents, add_document, open_document, remove_document, cancel_bill, delete_bill, open_counter_order, list_running, kots_after, edit_bill, bill_history, cloud_status, cloud_link, cloud_save, cloud_test, cloud_sync_now, list_kots, report_bills, permissions, set_role_perms,
             wa_status, wa_start, wa_stop, wa_logout, wa_recent, wa_retry, wa_test, wa_send_text,
             list_printers, print_bill, print_kot, print_order, latest_kot_no, counter_kot, print_test, print_preview, bill_detail,
             list_customers, find_customer, save_customer, customer_bills, list_dues, receive_due,

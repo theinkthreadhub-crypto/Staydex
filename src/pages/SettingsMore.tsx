@@ -1,7 +1,7 @@
 import { Download, FileSpreadsheet, FolderOpen, HardDrive, History, Printer, RefreshCw, ScanSearch, Upload } from 'lucide-react'
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { Badge, Button, Card, Input, Segmented } from '../components/ui'
-import { api, pickFile, v2, v3, type BackupInfo, type Edition, type ImportResult, type Printer as PrinterT, type CloudStatus, type CloudCopy, type LicenceInfo, type Settings as S, type UpdateInfo } from '../lib/api'
+import { api, pickFile, v2, v3, type BackupInfo, type Edition, type ImportResult, type Printer as PrinterT, type CloudStatus, type CloudCopy, type LicenceInfo, type Settings as S, type Station, type UpdateInfo } from '../lib/api'
 import { cn } from '../lib/utils'
 import { Field } from './Setup'
 import { loadFeatures } from '../lib/perms'
@@ -31,7 +31,7 @@ export function Toggle({ checked, onChange, label, hint }: { checked: boolean; o
 
 const NETWORK = '__network'
 
-function PrinterPick({ label, printers, value, onChange, allowSame }: { label: string; printers: PrinterT[]; value: string; onChange: (v: string) => void; allowSame?: boolean }) {
+function PrinterPick({ label, printers, value, onChange, allowSame, emptyLabel }: { label: string; printers: PrinterT[]; value: string; onChange: (v: string) => void; allowSame?: boolean; emptyLabel?: string }) {
   const isNet = value.startsWith('IP:')
   const known = printers.some((p) => p.name === value)
   return (
@@ -41,7 +41,7 @@ function PrinterPick({ label, printers, value, onChange, allowSame }: { label: s
         onChange={(e) => onChange(e.target.value === NETWORK ? 'IP:' : e.target.value)}
         className="h-11 cursor-pointer rounded-xl bg-muted px-3 text-sm"
       >
-        <option value="">{allowSame ? 'Same as bill printer' : 'Choose a printer…'}</option>
+        <option value="">{emptyLabel ?? (allowSame ? 'Same as bill printer' : 'Choose a printer…')}</option>
         {printers.map((p) => (
           <option key={p.name} value={p.name}>{p.name}{p.kind === 'thermal' ? ` · thermal ${p.width} mm` : p.kind === 'page' ? ' · A4 / page' : ''}{p.is_default ? ' · default' : ''}</option>
         ))}
@@ -54,11 +54,11 @@ function PrinterPick({ label, printers, value, onChange, allowSame }: { label: s
 }
 
 export function Printing({ settings, role, notify, onSaved }: { settings: S; role: string; notify: (m: string) => void; onSaved: () => void }) {
-  const keys = ['print_bill_printer', 'print_bill_width', 'print_bill_copies', 'print_bill_format', 'print_kot_printer', 'print_kot_width', 'print_kot_copies', 'print_kot_big', 'print_auto_bill', 'print_auto_kot', 'print_cut', 'print_drawer', 'print_gst_breakup', 'print_show_cashier', 'print_upi_qr', 'upi_id', 'print_header', 'print_footer', 'token_on', 'popup_kot', 'popup_qr', 'sound_off'] as const
+  const keys = ['print_bill_printer', 'print_bill_width', 'print_bill_copies', 'print_bill_format', 'print_kot_printer', 'print_kot_width', 'print_kot_copies', 'print_kot_big', 'print_auto_bill', 'print_auto_kot', 'print_cut', 'print_drawer', 'print_gst_breakup', 'print_show_cashier', 'print_upi_qr', 'upi_id', 'print_header', 'print_footer', 'token_on', 'popup_kot', 'popup_qr', 'sound_off', 'kot_stations'] as const
   type K = (typeof keys)[number]
   const defaults: Record<K, string> = {
     print_bill_printer: '', print_bill_width: '80', print_bill_copies: '1', print_bill_format: 'thermal', print_kot_printer: '', print_kot_width: '80', print_kot_copies: '1', print_kot_big: '1',
-    print_auto_bill: '0', print_auto_kot: '0', print_cut: '1', print_drawer: '0', print_gst_breakup: '1', print_show_cashier: '1', print_upi_qr: '0', upi_id: '', print_header: '', print_footer: 'Thank you! Please visit again.', token_on: '0', popup_kot: '1', popup_qr: '1', sound_off: '0',
+    print_auto_bill: '0', print_auto_kot: '0', print_cut: '1', print_drawer: '0', print_gst_breakup: '1', print_show_cashier: '1', print_upi_qr: '0', upi_id: '', print_header: '', print_footer: 'Thank you! Please visit again.', token_on: '0', popup_kot: '1', popup_qr: '1', sound_off: '0', kot_stations: '',
   }
   const [f, setF] = useState<Record<K, string>>(() => Object.fromEntries(keys.map((k) => [k, settings[k] ?? defaults[k]])) as Record<K, string>)
   const [printers, setPrinters] = useState<PrinterT[]>([])
@@ -66,6 +66,11 @@ export function Printing({ settings, role, notify, onSaved }: { settings: S; rol
   const [scanning, setScanning] = useState(false)
   const can = role !== 'cashier'
   const set = (k: K, v: string) => setF((x) => ({ ...x, [k]: v }))
+  // kitchen stations (Bar, Tandoor…): each prints its own part of a KOT on its own printer
+  const [cats, setCats] = useState<string[]>([])
+  useEffect(() => { api.listItems().then((it) => setCats(Array.from(new Set(it.filter((i) => i.kind === 'menu').map((i) => i.cat))))).catch(() => {}) }, [])
+  const stationList: Station[] = (() => { try { return f.kot_stations ? JSON.parse(f.kot_stations) : [] } catch { return [] } })()
+  const setStations = (v: Station[]) => set('kot_stations', v.length ? JSON.stringify(v) : '')
   const on = (k: K) => f[k] === '1'
 
   const loadPreview = useCallback(() => {
@@ -149,6 +154,30 @@ export function Printing({ settings, role, notify, onSaved }: { settings: S; rol
               <Field label="Copies"><Segmented options={['1', '2', '3'] as const} value={(['1', '2', '3'].includes(f.print_kot_copies) ? f.print_kot_copies : '1') as '1'} onChange={(v) => set('print_kot_copies', v)} /></Field>
               <Button variant="secondary" size="sm" disabled={!(f.print_kot_printer || f.print_bill_printer)} onClick={() => test(f.print_kot_printer, f.print_kot_printer ? f.print_kot_width : f.print_bill_width)}>Test print</Button>
             </div>
+          </div>
+
+          <div className="flex flex-col gap-3 rounded-2xl bg-muted/50 p-4">
+            <div>
+              <p className="text-sm font-extrabold">Kitchen stations</p>
+              <p className="text-xs text-muted-foreground">Bar, Tandoor, Chinese… Each station gets only its items on its own KOT printer and its own view on the KOT screen. Categories not chosen go to the main kitchen (KOT printer).</p>
+            </div>
+            {stationList.map((st, n) => (
+              <div key={n} className="flex flex-col gap-2 rounded-xl bg-card p-3">
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <Field label="Station name"><Input value={st.name} placeholder="Bar" onChange={(e) => setStations(stationList.map((x, i) => (i === n ? { ...x, name: e.target.value } : x)))} /></Field>
+                  <PrinterPick label="Printer" printers={printers} value={st.printer} emptyLabel="Same as KOT printer" onChange={(v) => setStations(stationList.map((x, i) => (i === n ? { ...x, printer: v } : x)))} />
+                </div>
+                <span className="text-[13px] font-semibold text-muted-foreground">Menu categories it makes</span>
+                <div className="flex flex-wrap gap-1.5">
+                  {cats.map((c) => {
+                    const onC = st.cats.includes(c)
+                    return <button key={c} onClick={() => setStations(stationList.map((x, i) => (i === n ? { ...x, cats: onC ? x.cats.filter((y) => y !== c) : [...x.cats, c] } : x)))} className={cn('h-8 cursor-pointer rounded-full px-3 text-xs font-semibold', onC ? 'bg-foreground text-background' : 'bg-muted text-muted-foreground')}>{c}</button>
+                  })}
+                </div>
+                <Button variant="ghost" size="sm" className="self-start" onClick={() => setStations(stationList.filter((_, i) => i !== n))}>Remove station</Button>
+              </div>
+            ))}
+            <Button variant="secondary" size="sm" className="self-start" disabled={!can} onClick={() => setStations([...stationList, { name: '', printer: '', cats: [] }])}>Add station</Button>
           </div>
 
           <div className="grid gap-x-6 sm:grid-cols-2">

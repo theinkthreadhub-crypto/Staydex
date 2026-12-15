@@ -1,6 +1,6 @@
 # Database — the store room
 
-Last updated: 16 Dec 2026 (migrations up to v19)
+Last updated: 16 Dec 2026 (migrations up to v20)
 
 SQLite, one file: `%APPDATA%\in.setu.business\` (Windows). Bundled inside the app; no server.
 
@@ -50,6 +50,7 @@ SQLite, one file: `%APPDATA%\in.setu.business\` (Windows). Bundled inside the ap
 | v17 | `mobile_sessions.remote_hash` (owner "from anywhere" link) |
 | v18 | `app_bills_in` (bills made in the app while the PC was off, added once) |
 | v19 | `item_options` (sizes and add-ons, price before GST, removed ones kept), `combo_parts` (items inside a combo); `opts` on `bill_lines` and `hrc_order_lines` |
+| v20 | `kot_log.lines` (each KOT line with its kitchen station), `kot_status` (ready / served per KOT and station), `loyalty_points` (+ earned / − used per bill, by mobile) |
 
 ## Backups
 

@@ -513,6 +513,26 @@ const MIGRATIONS: &[&str] = &[
      );
      ALTER TABLE bill_lines ADD COLUMN opts TEXT NOT NULL DEFAULT '';
      ALTER TABLE hrc_order_lines ADD COLUMN opts TEXT NOT NULL DEFAULT '';",
+    // v20: kitchen stations on every KOT line, and the kitchen display status (ready / served) per KOT and station
+    "ALTER TABLE kot_log ADD COLUMN lines TEXT NOT NULL DEFAULT '';   -- JSON [[name, qty, note, station]]
+     CREATE TABLE kot_status (
+        no      INTEGER NOT NULL,
+        station TEXT NOT NULL,
+        status  TEXT NOT NULL CHECK (status IN ('ready','served')),
+        at      TEXT NOT NULL,
+        PRIMARY KEY (no, station)
+     );
+     -- loyalty points by mobile number: + earned by a bill, - used on a bill (see loyalty.rs)
+     CREATE TABLE loyalty_points (
+        id      INTEGER PRIMARY KEY,
+        phone   TEXT NOT NULL,
+        bill_id INTEGER NOT NULL REFERENCES bills(id),
+        points  INTEGER NOT NULL,
+        kind    TEXT NOT NULL CHECK (kind IN ('earn','redeem')),
+        at      TEXT NOT NULL
+     );
+     CREATE INDEX idx_loyalty_phone ON loyalty_points(phone);
+     CREATE INDEX idx_loyalty_bill ON loyalty_points(bill_id);",
 ];
 
 #[cfg(test)]
@@ -791,6 +811,9 @@ pub struct NewBill {
     /// bill date YYYY-MM-DD when it is not today (needs the bill_date permission)
     #[serde(default)]
     pub day: Option<String>,
+    /// loyalty points the customer uses on this bill (1 point = ₹1)
+    #[serde(default)]
+    pub redeem: i64,
 }
 
 thread_local! {
@@ -1002,7 +1025,7 @@ pub fn insert_bill(
         return Err("The bill has no items".into());
     }
     crate::auth::can(tx, "billing")?;
-    if discount > 0 {
+    if discount > crate::loyalty::REDEEMED.with(|r| r.get()) {
         crate::auth::can(tx, "discount")?;
     }
     let t = compute_totals(&lines.iter().map(|l| (l.price, l.qty, l.gst)).collect::<Vec<_>>(), discount);
@@ -1036,6 +1059,22 @@ pub fn insert_bill(
 }
 
 
+/// `insert_bill`, with loyalty points used as part of the discount (they need no discount permission).
+#[allow(clippy::too_many_arguments)]
+pub fn insert_bill_points(tx: &Transaction, customer: &str, phone: &str, mode: &str, source: &str, lines: &[PricedLine], discount: i64, split: &[Pay], redeem: i64) -> Res<(i64, BillSummary)> {
+    let subtotal: i64 = lines.iter().map(|l| l.price * l.qty).sum();
+    let value = crate::loyalty::check_redeem(tx, phone, redeem, subtotal - discount.max(0))?;
+    crate::loyalty::REDEEMED.with(|r| r.set(value));
+    let saved = insert_bill(tx, customer, phone, mode, source, lines, discount.max(0) + value, split);
+    crate::loyalty::REDEEMED.with(|r| r.set(0));
+    let (id, bill) = saved?;
+    if value > 0 {
+        crate::loyalty::record_redeem(tx, id, phone, redeem)?;
+        audit(tx, "points_used", &format!("{} · {redeem} points", bill.no))?;
+    }
+    Ok((id, bill))
+}
+
 /// Lines, payments, stock, customer and due of a bill whose header row already exists.
 #[allow(clippy::too_many_arguments)]
 fn write_bill_body(tx: &Connection, bill_id: i64, customer: &str, phone: &str, mode: &str, parts: &[Pay], lines: &[PricedLine], total: i64, now: &str) -> Res<()> {
@@ -1047,6 +1086,7 @@ fn write_bill_body(tx: &Connection, bill_id: i64, customer: &str, phone: &str, m
     } else if customer != "Walk-in Customer" {
         upsert_customer(tx, &name_key(customer), customer)?;
     }
+    crate::loyalty::record_earn(tx, bill_id, phone, total)?;
     for l in lines {
         tx.execute(
             "INSERT INTO bill_lines(bill_id, item_id, name, qty, price, gst, amount, opts) VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
@@ -1091,6 +1131,8 @@ fn undo_bill_body(tx: &Connection, bill_id: i64, delete_lines: bool) -> Res<()> 
     )
     .map_err(e)?;
     crate::ops::consume(tx, bill_id, 1.0)?;
+    // edit: earned points are written again on the new total; cancel / delete: used points come back too
+    if delete_lines { crate::loyalty::undo_earn(tx, bill_id)? } else { crate::loyalty::undo_all(tx, bill_id)? }
     if delete_lines {
         tx.execute("DELETE FROM bill_payments WHERE bill_id=?1", params![bill_id]).map_err(e)?;
         tx.execute("DELETE FROM bill_lines WHERE bill_id=?1", params![bill_id]).map_err(e)?;
@@ -1294,7 +1336,7 @@ pub fn save_bill(conn: &mut Connection, input: NewBill) -> Res<BillSummary> {
     let split = if channel.is_some() { vec![] } else { input.split.clone() };
     let day = check_bill_day(&tx, input.day.as_deref().unwrap_or(""))?;
     BILL_DAY.with(|d| *d.borrow_mut() = day.clone());
-    let saved = insert_bill(&tx, &customer, input.phone.as_deref().unwrap_or(""), &mode, "counter", &lines, input.discount, &split);
+    let saved = insert_bill_points(&tx, &customer, input.phone.as_deref().unwrap_or(""), &mode, "counter", &lines, input.discount, &split, if channel.is_some() { 0 } else { input.redeem });
     BILL_DAY.with(|d| *d.borrow_mut() = None);
     let (bill_id, mut bill) = saved?;
     if let Some(d) = &day {
@@ -1736,12 +1778,12 @@ mod tests {
         let mut conn = open(&dir.join("live.db")).unwrap();
         seed_items(&mut conn).unwrap();
         let id: i64 = conn.query_row("SELECT id FROM items WHERE code='R101'", [], |r| r.get(0)).unwrap();
-        save_bill(&mut conn, NewBill { customer: "".into(), phone: None, mode: "Cash".into(), discount: 0, lines: vec![NewLine { item_id: id, qty: 1, opts: vec![] }], whatsapp: None, split: vec![], channel: None, day: None }).unwrap();
+        save_bill(&mut conn, NewBill { redeem: 0, customer: "".into(), phone: None, mode: "Cash".into(), discount: 0, lines: vec![NewLine { item_id: id, qty: 1, opts: vec![] }], whatsapp: None, split: vec![], channel: None, day: None }).unwrap();
         let file = dir.join("copy").join("setu-test.db");
         backup_to(&conn, &file).unwrap();
         assert_eq!(list_backups(&dir.join("copy")).len(), 1);
         // more bills after the backup, then restore: back to one bill
-        save_bill(&mut conn, NewBill { customer: "".into(), phone: None, mode: "Cash".into(), discount: 0, lines: vec![NewLine { item_id: id, qty: 1, opts: vec![] }], whatsapp: None, split: vec![], channel: None, day: None }).unwrap();
+        save_bill(&mut conn, NewBill { redeem: 0, customer: "".into(), phone: None, mode: "Cash".into(), discount: 0, lines: vec![NewLine { item_id: id, qty: 1, opts: vec![] }], whatsapp: None, split: vec![], channel: None, day: None }).unwrap();
         let safety = restore_from(&mut conn, &file, &dir.join("safety")).unwrap();
         let n: i64 = conn.query_row("SELECT COUNT(*) FROM bills", [], |r| r.get(0)).unwrap();
         assert_eq!(n, 1);
@@ -1759,7 +1801,7 @@ mod tests {
         seed_items(&mut conn).unwrap();
         let id: i64 = conn.query_row("SELECT id FROM items WHERE code='R101'", [], |r| r.get(0)).unwrap();
         let y = (chrono::Local::now() - chrono::Duration::days(1)).format("%Y-%m-%d").to_string();
-        let mk = |day: &str| NewBill { customer: "".into(), phone: None, mode: "Cash".into(), discount: 0, lines: vec![NewLine { item_id: id, qty: 1, opts: vec![] }], whatsapp: None, split: vec![], channel: None, day: Some(day.to_string()) };
+        let mk = |day: &str| NewBill { redeem: 0, customer: "".into(), phone: None, mode: "Cash".into(), discount: 0, lines: vec![NewLine { item_id: id, qty: 1, opts: vec![] }], whatsapp: None, split: vec![], channel: None, day: Some(day.to_string()) };
         let b = save_bill(&mut conn, mk(&y)).unwrap();
         let (day, created): (String, String) = conn.query_row("SELECT day, created_at FROM bills WHERE no=?1", params![b.no], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
         assert_eq!(day, y);
@@ -1791,7 +1833,7 @@ mod tests {
         let stock = |c: &Connection, i: i64| -> i64 { c.query_row("SELECT stock FROM items WHERE id=?1", [i], |r| r.get(0)).unwrap() };
         let due = |c: &Connection| -> i64 { c.query_row("SELECT COALESCE(SUM(amount),0) FROM credit_balances WHERE customer='Ravi'", [], |r| r.get(0)).unwrap() };
         let s0 = stock(&conn, id);
-        let b = save_bill(&mut conn, NewBill { customer: "Ravi".into(), phone: None, mode: "Credit".into(), discount: 0, lines: vec![NewLine { item_id: id, qty: 2, opts: vec![] }], whatsapp: None, split: vec![], channel: None, day: None }).unwrap();
+        let b = save_bill(&mut conn, NewBill { redeem: 0, customer: "Ravi".into(), phone: None, mode: "Credit".into(), discount: 0, lines: vec![NewLine { item_id: id, qty: 2, opts: vec![] }], whatsapp: None, split: vec![], channel: None, day: None }).unwrap();
         assert_eq!(stock(&conn, id), s0 - 2);
         assert_eq!(due(&conn), b.total);
         // edit: 1 rice + 1 ghee, paid cash → due gone, stock back by 1
@@ -1818,7 +1860,7 @@ mod tests {
         let id: i64 = conn.query_row("SELECT id FROM items WHERE code='R101'", [], |r| r.get(0)).unwrap();
         let b = save_bill(
             &mut conn,
-            NewBill { customer: "".into(), phone: None, mode: "UPI".into(), discount: 0, lines: vec![NewLine { item_id: id, qty: 2, opts: vec![] }], whatsapp: None, split: vec![], channel: None, day: None },
+            NewBill { redeem: 0, customer: "".into(), phone: None, mode: "UPI".into(), discount: 0, lines: vec![NewLine { item_id: id, qty: 2, opts: vec![] }], whatsapp: None, split: vec![], channel: None, day: None },
         )
         .unwrap();
         // default: a new series every financial year
@@ -1829,7 +1871,7 @@ mod tests {
         // unknown item → nothing is saved
         let err = save_bill(
             &mut conn,
-            NewBill { customer: "X".into(), phone: None, mode: "UPI".into(), discount: 0, lines: vec![NewLine { item_id: 99999, qty: 1, opts: vec![] }], whatsapp: None, split: vec![], channel: None, day: None },
+            NewBill { redeem: 0, customer: "X".into(), phone: None, mode: "UPI".into(), discount: 0, lines: vec![NewLine { item_id: 99999, qty: 1, opts: vec![] }], whatsapp: None, split: vec![], channel: None, day: None },
         );
         assert!(err.is_err());
         let bills: i64 = conn.query_row("SELECT COUNT(*) FROM bills", [], |r| r.get(0)).unwrap();
@@ -1839,7 +1881,7 @@ mod tests {
         assert_eq!(fy_of("2027-04-01").1, "27-28");
         assert_eq!(ex_gst(10000, 5), 9524);
         // credit bill → added to credit_balances
-        save_bill(&mut conn, NewBill { customer: "Sharma Traders".into(), phone: None, mode: "Credit".into(), discount: 0, lines: vec![NewLine { item_id: id, qty: 1, opts: vec![] }], whatsapp: None, split: vec![], channel: None, day: None }).unwrap();
+        save_bill(&mut conn, NewBill { redeem: 0, customer: "Sharma Traders".into(), phone: None, mode: "Credit".into(), discount: 0, lines: vec![NewLine { item_id: id, qty: 1, opts: vec![] }], whatsapp: None, split: vec![], channel: None, day: None }).unwrap();
         let st = stats(&conn).unwrap();
         assert_eq!(st.credit_total, 56700); // 540 + 5% GST = 567
         assert_eq!(st.credit_customers, 1);

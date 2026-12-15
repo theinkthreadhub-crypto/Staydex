@@ -7,7 +7,7 @@ import { computeTotals, invokeRaw, v2, v3, type OrderView, type Settings } from 
 import { printBill } from '../lib/print'
 import { cn, inr } from '../lib/utils'
 import { FinishDialog } from './FinishDialog'
-import { CustomerHint, DiscountInput, discountPaise, newPay, noDiscount, payPayload, PayBox, useCustomerLookup, type Discount, type PayState } from './PayBox'
+import { CustomerHint, DiscountInput, discountPaise, newPay, noDiscount, payPayload, PayBox, PointsToggle, usablePoints, useCustomerLookup, type Discount, type PayState } from './PayBox'
 import { Badge, Button, Card, Input, Kbd } from './ui'
 import { usePerms } from '../lib/perms'
 
@@ -50,7 +50,14 @@ export function OrderPanel({ order, items, title, canBill, settings, onChange, o
   }, [menu, query, cat])
 
   const priced = order.lines.map((l) => ({ price: l.price, qty: l.qty, gst: l.gst }))
-  const totals = computeTotals(priced, discountPaise(discount, priced.reduce((s, l) => s + l.price * l.qty, 0)))
+  const sub = priced.reduce((s, l) => s + l.price * l.qty, 0)
+  const manualOff = discountPaise(discount, sub)
+  // loyalty points used on this bill (1 point = ₹1); the PC checks the balance again
+  const [usePts, setUsePts] = useState(false)
+  const points = usablePoints(settings, known, sub - manualOff)
+  const redeem = usePts ? points : 0
+  useEffect(() => { setUsePts(false) }, [phone])
+  const totals = computeTotals(priced, manualOff + redeem * 100)
   const autoKot = settings.print_auto_kot === '1'
   const printKot = (no: number) => v3.printKot(no).catch((err) => notify(`KOT saved, but printing failed: ${String(err).replace(/^Error: /, '')}`))
   const unsent = order.lines.filter((l) => l.kot_no === null).length
@@ -118,7 +125,7 @@ export function OrderPanel({ order, items, title, canBill, settings, onChange, o
       const p = payPayload(pay, totals.total)
       const unsentBefore = order.lines.some((l) => l.kot_no === null)
       const lastKot = Math.max(0, ...order.lines.map((l) => l.kot_no ?? 0))
-      const b = await v3.billOrder({ order_id: order.id, mode: p.mode, split: p.split, discount: totals.discount, customer, phone, whatsapp: choice.wa })
+      const b = await v3.billOrder({ order_id: order.id, mode: p.mode, split: p.split, discount: Math.max(0, totals.discount - redeem * 100), redeem, customer, phone, whatsapp: choice.wa })
       notify(`${b.no} saved · ${inr(b.total)}${choice.wa && phone.length === 10 ? ' · bill sent on WhatsApp' : ''}`)
       if (unsentBefore && autoKot) {
         // items not yet sent went to the kitchen with the bill: print that KOT too
@@ -273,7 +280,8 @@ export function OrderPanel({ order, items, title, canBill, settings, onChange, o
                   <label htmlFor="odisc">Discount</label>
                   <DiscountInput id="odisc" value={discount} onChange={setDiscount} />
                 </div>
-                {totals.discount > 0 && <Row label={discount.kind === '%' ? `${discount.value}% off` : 'Discount'} value={`− ${inr(totals.discount, 2)}`} />}
+                {points > 0 && <PointsToggle points={points} on={usePts} onChange={setUsePts} />}
+                {totals.discount > 0 && <Row label={redeem && !manualOff ? `${redeem} points` : `${discount.kind === '%' ? `${discount.value}% off` : 'Discount'}${redeem ? ` + ${redeem} points` : ''}`} value={`− ${inr(totals.discount, 2)}`} />}
                 <Row label="GST" value={inr(totals.gst, 2)} />
               </div>
               <div className="mt-4 flex items-baseline">

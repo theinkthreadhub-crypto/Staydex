@@ -132,6 +132,10 @@ export type TableView = { id: number; name: string; area: string; seats: number;
 export type OrderLine = { id: number; item_id: number; name: string; qty: number; price: number; gst: number; note: string; source: 'pos' | 'qr'; kot_no: number | null; opts?: string }
 /** A size (its price replaces the item price) or an add-on (price added); paise before GST. */
 export type ItemOption = { id: number; item_id: number; kind: 'size' | 'addon'; name: string; price: number }
+/** A KOT on the kitchen display: lines with their station, and ready / served per station. */
+export type KdsKot = { no: number; place: string; at: string; user: string; lines: { name: string; qty: number; note: string; station: string }[]; status: Record<string, 'ready' | 'served'> }
+/** Kitchen station (Settings → Printing): own KOT printer and the menu categories it makes. */
+export type Station = { name: string; printer: string; cats: string[] }
 export type ComboPart = { combo_id: number; item_id: number; qty: number; name: string }
 export type Extras = { options: ItemOption[]; parts: ComboPart[] }
 /** A line sent to the PC: item, quantity and the chosen option ids. */
@@ -224,7 +228,7 @@ export type BillDetail = {
   gst_rows: { rate: number; taxable: number; tax: number }[]; payments: [string, number][]; shop: Settings
   mode: string; source: string; cancelled: boolean; deleted?: boolean; cancel_reason: string
 }
-export type Customer = { id: number; phone: string; name: string; address: string; gstin: string; birthday: string; anniversary: string; notes: string; visits: number; spent: number; last_visit: string | null; due: number }
+export type Customer = { id: number; phone: string; name: string; address: string; gstin: string; birthday: string; anniversary: string; notes: string; visits: number; spent: number; last_visit: string | null; due: number; points?: number }
 export type CustomerInput = { phone: string; name: string; address: string; gstin: string; birthday: string; anniversary: string; notes: string }
 export type Reservation = { id: number; kind: 'table' | 'room'; guest: string; phone: string; party: number; table_id: number | null; room_id: number | null; place: string; start_at: string; nights: number; advance: number; note: string; status: 'booked' | 'arrived' | 'cancelled' | 'no_show' }
 export type ResvInput = { id?: number; kind: 'table' | 'room'; guest: string; phone: string; party: number; table_id: number | null; room_id: number | null; start_at: string; nights: number; advance: number; note: string }
@@ -238,13 +242,16 @@ export type BackupInfo = { default_dir: string; extra_dir: string; drives: strin
 export type DayBook3 = DayBook & { income: number; expense: number; income_by: [string, number, number][]; expense_by: [string, number, number][]; cash_in_hand: number; net: number; reservations: number; cancelled_bills: [number, number]; deleted_bills: [number, number] }
 
 export const v3 = {
-  saveBill: (bill: NewBill & { split: Pay[]; whatsapp?: boolean; channel?: string; day?: string }): Promise<BillSummary> => (isDesktop ? invoke('save_bill', { bill }) : api.saveBill(bill)),
-  billOrder: (input: { order_id: number; mode: PaymentMode; discount: number; customer: string; phone: string; split: Pay[]; whatsapp?: boolean }): Promise<BillSummary> => call('bill_order', { input }),
+  saveBill: (bill: NewBill & { split: Pay[]; whatsapp?: boolean; channel?: string; day?: string; redeem?: number }): Promise<BillSummary> => (isDesktop ? invoke('save_bill', { bill }) : api.saveBill(bill)),
+  billOrder: (input: { order_id: number; mode: PaymentMode; discount: number; customer: string; phone: string; split: Pay[]; whatsapp?: boolean; redeem?: number }): Promise<BillSummary> => call('bill_order', { input }),
   checkOut: (input: { stay_id: number; nights: number; mode: PaymentMode; discount: number; split: Pay[] }): Promise<BillSummary> => call('check_out', { input }),
 
   listPrinters: (): Promise<Printer[]> => call('list_printers'),
   printBill: (no: string): Promise<void> => call('print_bill', { no }),
   printKot: (kotNo: number): Promise<void> => call('print_kot', { kotNo }),
+  kitchenDisplay: (from: string, to: string): Promise<KdsKot[]> => call('kitchen_display', { from, to }),
+  /** status: 'ready' | 'served' | '' (back to cooking) */
+  setKotStatus: (no: number, station: string, status: string): Promise<void> => call('set_kot_status', { no, station, status }),
   printTest: (printer: string, width: number): Promise<void> => call('print_test', { printer, width }),
   printOrder: (orderId: number, discount: number): Promise<void> => call('print_order', { orderId, discount }),
   counterKot: (lines: LineIn[], customer: string, print: boolean): Promise<number> => call('counter_kot', { lines, customer, print }),
@@ -305,6 +312,10 @@ export const v3 = {
   crmAudience: (kind: string): Promise<Customer[]> => call('crm_audience', { kind }),
   setItemOff: (id: number, off: boolean): Promise<Item> => call('set_item_off', { id, off }),
   listItemExtras: (): Promise<Extras> => call('list_item_extras'),
+  /** Tally Prime import XML for a period → [saved path, bills] */
+  tallyExport: (from: string, to: string): Promise<[string, number]> => call('tally_export', { from, to }),
+  /** GST e-invoice JSON (B2B bills) for a period → [saved path, invoices, skipped bills with reason] */
+  einvoiceExport: (from: string, to: string): Promise<[string, number, string[]]> => call('einvoice_export', { from, to }),
   saveItemExtras: (itemId: number, options: Omit<ItemOption, 'item_id'>[], parts: { item_id: number; qty: number }[], gstIncl: boolean): Promise<Extras> => call('save_item_extras', { itemId, options, parts, gstIncl }),
   mobileInfo: (): Promise<MobileInfo> => call('mobile_info'),
   mobileSignOut: (id: number): Promise<void> => call('mobile_sign_out', { id }),
