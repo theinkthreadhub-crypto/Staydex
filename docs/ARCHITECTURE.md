@@ -1,6 +1,6 @@
 # Architecture — the building's plan
 
-Last updated: 16 Dec 2026 (HoReCa One 0.9.0, phone app 1.2)
+Last updated: 16 Dec 2026 (HoReCa One 0.9.0, phone app 2.0 native)
 
 ## 1. The parts
 
@@ -31,7 +31,7 @@ Last updated: 16 Dec 2026 (HoReCa One 0.9.0, phone app 1.2)
 | Desktop app | `src/` (React) + `src-tauri/` (Rust) | The register. Billing, tables, KOT, rooms, stock, staff, reports, settings. Works fully offline |
 | Database | SQLite file in `%APPDATA%\in.setu.business\` | All data. Money in paise. Daily backups |
 | LAN server | `src-tauri/src/lan.rs` + `mobile.rs` (axum, port 8787) | Phone app, guest QR ordering and staff attendance on the shop Wi-Fi |
-| Phone app | `src-tauri/src/mobile.html` (page) + `android/` (Android frame) | One app for owner and staff; role decides what shows |
+| Phone app | `android/` (native Android, Kotlin + Compose) and `src-tauri/src/mobile.html` (browser page, same API) | One app for owner and staff; role decides what shows. Both call `/m/api/*` on the Wi-Fi or `/api/relay/m/*` through the cloud |
 | WhatsApp bridge | `whatsapp-bridge/` (built to a single exe) | Sends bills, Day Book and reports from the shop's own WhatsApp number |
 | Cloud | repo `hotel-erp`, `cloud/src/worker.js` | Sync, backups, and every "over the internet" feature |
 | Printers | Windows printer queue (RAW) or network IP:9100 | Bills, KOTs, A4 invoices |

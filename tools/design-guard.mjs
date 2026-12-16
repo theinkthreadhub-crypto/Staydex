@@ -7,7 +7,7 @@
 //                                               whose message contains [design-approved])
 //
 // Locked = the design tokens, the shared UI components, the design-system kit, DESIGN.md, and the <style> blocks
-// of the phone / guest / attendance pages and the Android start screen. Features may change everything else,
+// of the phone / guest / attendance pages, and the native Android kit (Theme.kt, Ui.kt, themes.xml). Features may change everything else,
 // including the scripts inside those pages.
 import { createHash } from 'node:crypto'
 import { execSync } from 'node:child_process'
@@ -25,7 +25,10 @@ const WHOLE = [
   'src/components/Clickable.tsx',
   'src/components/Toast.tsx',
   'src/components/TopNav.tsx',
-  'android/res/values/strings.xml',
+  'android/app/src/main/java/com/aghanya/horecaone/Theme.kt',
+  'android/app/src/main/java/com/aghanya/horecaone/Ui.kt',
+  'android/app/src/main/res/values/themes.xml',
+  'android/app/src/main/res/values-night/themes.xml',
 ]
 /** Folders whose every file is locked. */
 const FOLDERS = ['design-system']
@@ -34,7 +37,6 @@ const STYLES = [
   'src-tauri/src/mobile.html',
   'src-tauri/src/guest.html',
   'src-tauri/src/attendance.html',
-  'android/assets/start.html',
 ]
 
 const sha = (s) => createHash('sha256').update(s).digest('hex')

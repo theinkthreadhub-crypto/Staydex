@@ -11,7 +11,7 @@ The owner's rule: **the UI, the UX and the design of HoReCa One stay exactly as 
    screen, phone page and behaviour. Understand it first, then work.
 2. **Do not touch the look or the flow** of anything that exists: colours, fonts, sizes, radius, shadows, spacing,
    icons, the top bar, tabs, bottom nav, button words, the order of things, page layouts, dialogs, the phone app,
-   the guest QR pages, the Android start screen, print layouts. Not even "small clean-ups".
+   the guest QR pages, the native Android app, print layouts. Not even "small clean-ups".
 3. **New features are built only from what exists:** the components in `src/components/`, the layouts in
    `DESIGN.md` §4–§5 and the patterns in §9, and the tokens in `src/index.css`. A new screen must look like it was
    always part of the app.
@@ -43,7 +43,8 @@ Security (locks and CCTV), Testing (strength checks), Deployment (ready to use),
 
 - Tauri 2 (Rust, SQLite) + React/TypeScript/Tailwind v4. Backend in `src-tauri/src/`, frontend in `src/`.
 - Phone app: `src-tauri/src/mobile.rs` (API at `/m/api/*`) + `mobile.html` (page). Guest QR: `guest.html`, `lan.rs`.
-  Cloud relay: `relay.rs` (the cloud worker lives in repo `hotel-erp`, folder `cloud/`). Android shell: `android/`.
+  Cloud relay: `relay.rs` (the cloud worker lives in repo `hotel-erp`, folder `cloud/`). Android app: `android/`
+  (native Kotlin + Jetpack Compose, Gradle; it calls the same `/m/api/*`).
 - Money is stored in paise (integers). Bills are never deleted: cancel / delete keep the record with a reason.
 - Permissions: `src-tauri/src/auth.rs` (`PERMS`, `can`). Every new sensitive action checks a permission in the
   backend and hides its button with `usePerms()` in the frontend.

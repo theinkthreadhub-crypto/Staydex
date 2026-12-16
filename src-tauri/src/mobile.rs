@@ -289,13 +289,24 @@ async fn send_kot(State(db): State<Db>, h: HeaderMap, Path(table): Path<i64>, Js
     let job = {
         let mut c = conn!(db);
         let w = signed_in!(c, h);
+        let was_open = open_order(&c, table).is_some();
         let res = auth::as_user(&w.name, &w.role, || -> Result<Option<horeca::Kot>, String> {
             let id = horeca::open_table(&mut c, table, b.guests.max(1))?;
-            for l in &b.lines {
-                let note: String = l.note.chars().take(80).collect();
-                horeca::add_item(&mut c, id, l.item_id, l.qty, &note, &l.opts)?;
+            let added = (|| -> Result<Option<horeca::Kot>, String> {
+                for l in &b.lines {
+                    let note: String = l.note.chars().take(80).collect();
+                    horeca::add_item(&mut c, id, l.item_id, l.qty, &note, &l.opts)?;
+                }
+                horeca::send_kot(&mut c, id)
+            })();
+            // a refused line must not leave a new, empty order holding the table
+            if added.is_err() && !was_open {
+                let _ = c.execute(
+                    "UPDATE hrc_orders SET status='cancelled', closed_at=?1, updated_at=?1 WHERE id=?2 AND status='open' AND NOT EXISTS (SELECT 1 FROM hrc_order_lines WHERE order_id=?2 AND void=0)",
+                    params![db::now_iso(), id],
+                );
             }
-            horeca::send_kot(&mut c, id)
+            added
         });
         match res {
             Ok(Some(k)) => (k.no, print::kot_jobs(&c, k.no).ok()),

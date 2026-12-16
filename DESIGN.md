@@ -208,9 +208,23 @@ with dot (green veg, red non-veg) · status colours as in §6.
 | Guest QR menu | `src-tauri/src/guest.html` (Wi-Fi) and the cloud copy | Menu list, cart bar, "Your order so far" with status badges, Call waiter / Water / Bill please |
 | Staff attendance | `src-tauri/src/attendance.html` | One card: name, PIN, big green IN / red OUT |
 | Owner read-only page | cloud `owner-page.html` (repo hotel-erp) | Same cards as the phone Home: Sale today, Yesterday / This month pair, Running now, Bills today, orange note when the PC is quiet for 5 min |
-| Android start screen | `android/assets/start.html` | Logo 68 px radius 18, 30 px title, cards "Shop PC" (found shops as soft-blue rows), "Over the internet" (shop code), "Or type the PC address" |
+| Android app (native, 2.0) | `android/app/src/main/java/com/aghanya/horecaone/` (Kotlin + Jetpack Compose) | See the native kit below |
 
-The Android app is only a frame around these pages: light status bar `#F5F5F7`, no action bar, no native widgets.
+**Native Android app (2.0, owner-approved 16 Dec 2026).** The phone app is a real Android app, not a web page: same tokens
+and the same look as the desktop, drawn with Compose. Kit (`Theme.kt`, `Ui.kt`): page `#F5F5F7` / black, cards white /
+`#1C1C1E` radius 24 dp with the soft shadow (none in dark), Plus Jakarta Sans (`res/font/jakarta.ttf`), accent `#0071E3` /
+`#0A84FF`, status green / orange / red, iOS icon tiles 40 dp radius 12. Components: `SCard` (press = 98.5 % scale),
+`PillButton` (52 dp pill; Primary, Secondary grey, Ghost, Success, Danger; haptic tick), `Chip` (38 dp pill, on = blue),
+`Segmented` (grey track, white thumb), `Field` (grey 50 / 58 dp, radius 16, leading icon), `Badge`, `IconTile`, `Header`
+(grey context line + 30 sp / 800 title + right action), `RoundIcon` back button, `Empty`, `KV`, `VegDot`, `Stepper` (− n +
+pill; sent KOT lines show only a red "cancel one" button). Layout: edge-to-edge, floating white tab bar 64 dp pill with
+**Home · Tables · Bills · More** (Bills only with Reports), slide transitions, one black toast pill at the top after
+every action, bottom sheets for size / add-ons. Screens: Connect (mobile number card + shop Wi-Fi card that finds the PC
+by itself), Sign-in (mobile field, PIN dots, 3 × 4 round keypad 76 dp; PC off = cloud password), Home (greeting, today's
+sales hero 52 sp, payment modes, Running tables / Guest calls tiles, Rooms and Banquet cards for hotels), Tables (3-column
+tiles, area chips, badges), Order (Menu / Order segmented, search, category chips, item rows, blue floating "Send KOT"
+bar), Settle (hero amount, Paid by segmented, discount, customer, WhatsApp / print switches, green Confirm), Bills (range
+segmented, search, totals card, rows → bill detail), More (profile, Menu sold-out switches, connection, help, sign out).
 
 ---
 
@@ -234,8 +248,9 @@ Locked (any change fails the GitHub check **Design guard**):
 
 - `DESIGN.md`, `src/index.css` (all tokens), `src/components/ui.tsx`, `Clickable.tsx`, `Toast.tsx`, `TopNav.tsx`
 - everything in `design-system/`
-- the `<style>` blocks of `src-tauri/src/mobile.html`, `guest.html`, `attendance.html`, `android/assets/start.html`
-- `android/res/values/strings.xml` (app theme colours)
+- the `<style>` blocks of `src-tauri/src/mobile.html`, `guest.html`, `attendance.html`
+- the native Android kit: `android/app/src/main/java/com/aghanya/horecaone/Theme.kt`, `Ui.kt` and
+  `android/app/src/main/res/values*/themes.xml`
 - in any screen (`src/pages`, `src/components`, `src/App.tsx`): new hard-coded colours (`#hex`, `rgb()`, `bg-[#…]`)
   or fonts
 
