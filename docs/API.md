@@ -15,7 +15,7 @@ Called only through `src/lib/api.ts` (`call(cmd, args)`); defined in `src-tauri/
 | Menu and items | `list_items`, `save_item`, `delete_item`, `set_item_off`, `import_items`, `list_item_extras`, `save_item_extras` (sizes, add-ons, combo parts) |
 | Counter billing and bills | `list_bills`, `next_bill_no`, `save_bill`, `stats`, `mark_all_synced`, `cancel_bill`, `delete_bill`, `edit_bill`, `bill_history`, `bill_detail`, `open_counter_order`, `list_running`, `counter_kot`, `fy_sessions`, `import_bills` |
 | Tables, orders, KOT and QR | `list_tables`, `add_table`, `open_table`, `get_order`, `add_order_item`, `set_line_qty`, `set_order_customer`, `send_kot`, `bill_order`, `cancel_order`, `list_qr_requests`, `accept_qr_request`, `reject_qr_request`, `lan_info`, `list_kots`, `kots_after`, `latest_kot_no`, `kitchen_display`, `set_kot_status` (ready / served per station), `list_calls`, `done_call`, `qr_links` |
-| Rooms and bookings | `list_rooms`, `check_in`, `room_service_order`, `check_out`, `set_room_status`, `save_reservation`, `list_reservations`, `set_reservation_status` |
+| Rooms and bookings | `list_rooms`, `check_in`, `room_service_order`, `check_out`, `set_room_status`, `save_reservation`, `list_reservations`, `set_reservation_status`, `save_room`, `delete_room`, `room_calendar`, `move_booking`, `save_group_booking`, `extend_stay`, `transfer_room` (hotel PMS) |
 | Reports and exports | `run_report`, `day_book`, `send_day_book`, `bill_register`, `register_summary`, `report_bills`, `send_report_whatsapp`, `export_csv`, `save_download`, `tally_export` (Tally Prime XML), `einvoice_export` (GST e-invoice JSON, B2B bills) |
 | Customers, dues, cash and CRM | `list_customers`, `find_customer`, `save_customer`, `customer_bills`, `list_dues`, `receive_due`, `add_cash`, `list_cash`, `delete_cash`, `crm_audience`, `send_offer` |
 | Staff, attendance and salary | `list_employees`, `save_employee`, `get_attendance`, `mark_attendance`, `add_advance`, `salary_sheet`, `pay_salary`, `attendance_link`, `set_att_pin`, `att_punches` |
@@ -97,3 +97,14 @@ Every line sent to the PC (counter bill, table order, KOT, phone, guest QR, PC-o
 - **Loyalty** (`loyalty_on`, `loyalty_pct`, `loyalty_min`, Settings → Business): `save_bill` and `bill_order` take `redeem` (points; 1 point = ₹1, added to the discount without the discount permission). Points earned are written with the bill body; an edit earns again on the new total, a cancel or delete takes back earned points and returns used ones.
 - **Tally** (`tally_export`): one Sales voucher per bill of the period (bill no. = voucher no.), with the ledgers created first: Cash / UPI Collections / Card Collections / customer (Sundry Debtors) on the debit side; Sales @ n% GST, Output CGST / SGST and Round Off on the credit side. Every voucher balances. Intra-state (CGST + SGST) only.
 - **e-invoice** (`einvoice_export`): NIC schema 1.1 JSON array for bills whose customer (by mobile) has a GSTIN, for the e-invoice portal's bulk upload; the IRN comes from the portal. Needs the business GSTIN and a 6-digit PIN code in the business and customer addresses; bills that cannot be made are listed with the reason.
+
+## Hotel PMS (phase 1)
+
+- **Rooms** (`save_room`, `delete_room`, Rooms → Manage rooms): number, type, floor (from the number when empty: 101 → 1), rate before GST, GST, guests. A room with a guest or a booking ahead cannot be removed.
+- **Room board** (`list_rooms`): Available, Occupied, Reserved (free room with a booking today), Cleaning, Maintenance (`blocked`), plus check-out today / past check-out day.
+- **No double booking** (`pms::check_free`): a room is busy on a night when a booked reservation or an in-house stay covers it; a guest still inside keeps the room until at least tomorrow. Used by new and edited bookings, group bookings, moves, check-in, stay extension and room transfer.
+- **Calendar** (`room_calendar`, `move_booking`): rooms × 14 days; bookings can be dragged to another room or day.
+- **Group booking** (`save_group_booking`): several rooms for one party, all or none; one WhatsApp confirmation.
+- **Check-in** (`check_in`): ID type, ID number, address, agreed rate; a booking being checked in is marked arrived and passes on its group and rate; another guest's booking blocks the room.
+- **Stay** (`extend_stay`, `transfer_room`): change nights; move a guest to a ready room, keeping the old rate or taking the new room's rate; the old room goes to cleaning; moves are kept in `room_moves`. Check-out bills the stay's agreed rate when set.
+- **Cloud sign-in by mobile**: `cloud_link` takes a Hotel ID or the owner's 10-digit mobile; when the number owns several hotels the error `CHOOSE_HOTEL:[...]` lists them and the screen connects the chosen Hotel ID.

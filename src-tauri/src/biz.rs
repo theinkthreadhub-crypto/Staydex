@@ -203,6 +203,15 @@ pub struct ResvInput {
     pub advance: i64,
     #[serde(default)]
     pub note: String,
+    /// group booking name (several rooms for one party)
+    #[serde(default)]
+    pub group: String,
+    /// walk-in, phone, website, OTA, agent
+    #[serde(default)]
+    pub source: String,
+    /// agreed rate per night (0 = the room's rate)
+    #[serde(default)]
+    pub rate: i64,
 }
 
 #[derive(Serialize, Debug)]
@@ -220,6 +229,9 @@ pub struct Reservation {
     pub advance: i64,
     pub note: String,
     pub status: String,
+    pub group: String,
+    pub source: String,
+    pub rate: i64,
 }
 
 fn day_of(start: &str) -> Res<NaiveDate> {
@@ -246,41 +258,30 @@ pub fn save_reservation(conn: &Connection, r: ResvInput) -> Res<i64> {
     }
     let nights = if r.kind == "room" { r.nights.clamp(1, 60) } else { 1 };
     let phone = phone10(&r.phone);
-    // a room cannot be booked twice for the same night
+    // a room cannot be booked twice for the same night (bookings and guests in house)
     if let Some(room) = room_id {
-        let start = day_of(&r.start_at)?;
-        let end = start + chrono::Duration::days(nights);
-        let mut st = conn
-            .prepare("SELECT id, start_at, nights FROM reservations WHERE room_id=?1 AND status='booked' AND id != ?2")
-            .map_err(e)?;
-        let others: Vec<(i64, String, i64)> = st
-            .query_map(params![room, r.id.unwrap_or(0)], |x| Ok((x.get(0)?, x.get(1)?, x.get(2)?)))
-            .map_err(e)?
-            .collect::<Result<_, _>>()
-            .map_err(e)?;
-        for (_, s, n) in others {
-            let os = day_of(&s)?;
-            let oe = os + chrono::Duration::days(n);
-            if start < oe && os < end {
-                return Err(format!("This room is already booked from {} for {} night(s)", os.format("%d %b"), n));
-            }
-        }
+        crate::pms::check_free(conn, room, day_of(&r.start_at)?, nights, r.id.unwrap_or(0), 0)?;
     }
+    if r.rate < 0 {
+        return Err("Rate cannot be negative".into());
+    }
+    let group: String = r.group.trim().chars().take(60).collect();
+    let source: String = r.source.trim().chars().take(30).collect();
     let now = now_iso();
     let id = match r.id {
         Some(id) => {
             conn.execute(
-                "UPDATE reservations SET kind=?1, guest=?2, phone=?3, party=?4, table_id=?5, room_id=?6, start_at=?7, nights=?8, advance=?9, note=?10, updated_at=?11 WHERE id=?12",
-                params![r.kind, guest, phone, r.party.max(1), table_id, room_id, r.start_at, nights, r.advance, r.note.trim(), now, id],
+                "UPDATE reservations SET kind=?1, guest=?2, phone=?3, party=?4, table_id=?5, room_id=?6, start_at=?7, nights=?8, advance=?9, note=?10, updated_at=?11, group_name=?13, source=?14, rate=?15 WHERE id=?12",
+                params![r.kind, guest, phone, r.party.max(1), table_id, room_id, r.start_at, nights, r.advance, r.note.trim(), now, id, group, source, r.rate],
             )
             .map_err(e)?;
             id
         }
         None => {
             conn.execute(
-                "INSERT INTO reservations(uid, kind, guest, phone, party, table_id, room_id, start_at, nights, advance, note, created_at, updated_at)
-                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?12)",
-                params![uid(), r.kind, guest, phone, r.party.max(1), table_id, room_id, r.start_at, nights, r.advance, r.note.trim(), now],
+                "INSERT INTO reservations(uid, kind, guest, phone, party, table_id, room_id, start_at, nights, advance, note, created_at, updated_at, group_name, source, rate)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?12,?13,?14,?15)",
+                params![uid(), r.kind, guest, phone, r.party.max(1), table_id, room_id, r.start_at, nights, r.advance, r.note.trim(), now, group, source, r.rate],
             )
             .map_err(e)?;
             let id = conn.last_insert_rowid();
@@ -314,7 +315,7 @@ pub fn list_reservations(conn: &Connection, from: &str, to: &str) -> Res<Vec<Res
     let mut st = conn
         .prepare(
             "SELECT r.id, r.kind, r.guest, r.phone, r.party, r.table_id, r.room_id,
-                    COALESCE('Table ' || t.name, 'Room ' || m.no, 'Any table'), r.start_at, r.nights, r.advance, r.note, r.status
+                    COALESCE('Table ' || t.name, 'Room ' || m.no, 'Any table'), r.start_at, r.nights, r.advance, r.note, r.status, r.group_name, r.source, r.rate
              FROM reservations r LEFT JOIN hrc_tables t ON t.id=r.table_id LEFT JOIN hrc_rooms m ON m.id=r.room_id
              WHERE substr(r.start_at,1,10) BETWEEN ?1 AND ?2 ORDER BY r.start_at",
         )
@@ -335,6 +336,9 @@ pub fn list_reservations(conn: &Connection, from: &str, to: &str) -> Res<Vec<Res
                 advance: r.get(10)?,
                 note: r.get(11)?,
                 status: r.get(12)?,
+                group: r.get(13)?,
+                source: r.get(14)?,
+                rate: r.get(15)?,
             })
         })
         .map_err(e)?
@@ -765,7 +769,7 @@ mod tests {
         let mut c = conn();
         crate::horeca::seed(&mut c, true).unwrap();
         let room: i64 = c.query_row("SELECT id FROM hrc_rooms WHERE no='101'", [], |r| r.get(0)).unwrap();
-        let mk = |start: &str, nights: i64| ResvInput { id: None, kind: "room".into(), guest: "A".into(), phone: "".into(), party: 2, table_id: None, room_id: Some(room), start_at: start.into(), nights, advance: 0, note: "".into() };
+        let mk = |start: &str, nights: i64| ResvInput { id: None, kind: "room".into(), guest: "A".into(), phone: "".into(), party: 2, table_id: None, room_id: Some(room), start_at: start.into(), nights, advance: 0, note: "".into(), group: String::new(), source: String::new(), rate: 0 };
         save_reservation(&c, mk("2026-12-20T12:00", 3)).unwrap();
         assert!(save_reservation(&c, mk("2026-12-22T12:00", 1)).is_err());
         save_reservation(&c, mk("2026-12-23T12:00", 2)).unwrap();

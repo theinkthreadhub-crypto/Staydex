@@ -342,9 +342,9 @@ fn apply_cloud_features(conn: &Connection, f: &Value) -> Res<Vec<String>> {
 /// The cloud answers with the sync key and the plan; sync starts by itself. The password is not stored.
 /// `new_password`: the owner's own password when the cloud asks to replace the temporary one from support.
 pub fn link(conn: &Connection, url: &str, hotel: &str, password: &str, new_password: &str) -> Res<LinkInfo> {
-    let hotel = hotel.trim().to_uppercase();
+    let hotel = login_id(hotel);
     if hotel.is_empty() || password.trim().is_empty() {
-        return Err("Enter the Hotel ID and the password".into());
+        return Err("Enter the Hotel ID or owner mobile number, and the password".into());
     }
     let url = if url.trim().is_empty() { DEFAULT_URL.to_string() } else { url.trim().trim_end_matches('/').to_string() };
     let r = ureq::post(&format!("{url}/api/hotel/login"))
@@ -361,6 +361,9 @@ pub fn link(conn: &Connection, url: &str, hotel: &str, password: &str, new_passw
         let c = body["code"].as_str().unwrap_or("");
         // the UI shows "choose your own password" when the error starts with this code
         match c {
+            // one mobile number, several hotels: the screen lists them and connects the chosen Hotel ID
+            "CHOOSE_HOTEL" => return Err(format!("CHOOSE_HOTEL:{}", body["hotels"])),
+            "PHONE_NOT_FOUND" => return Err("No hotel is registered on this mobile number. Use your Hotel ID, or call HoReCa One support: 92772 08955.".into()),
             "MUST_CHANGE_PASSWORD" => return Err("MUST_CHANGE_PASSWORD: This is the temporary password from support. Choose your own password to finish connecting.".into()),
             "WEAK_NEW_PASSWORD" | "SAME_PASSWORD" | "WEAK_PASSWORD" => return Err(body["error"].as_str().unwrap_or("Choose a stronger password").to_string()),
             "PENDING_ACTIVATION" => return Err("This hotel is waiting for activation. Contact HoReCa One support: 92772 08955.".into()),
@@ -397,6 +400,17 @@ pub fn link(conn: &Connection, url: &str, hotel: &str, password: &str, new_passw
     })
 }
 
+/// What the owner typed to sign in: a Hotel ID (upper case) or a 10-digit mobile number (+91, spaces and dashes dropped).
+pub fn login_id(s: &str) -> String {
+    let t = s.trim();
+    let digits: String = t.chars().filter(|c| c.is_ascii_digit()).collect();
+    let phone_like = !t.is_empty() && t.chars().all(|c| c.is_ascii_digit() || " +-".contains(c));
+    if phone_like && (digits.len() == 10 || (digits.len() == 12 && digits.starts_with("91"))) {
+        return digits[digits.len() - 10..].to_string();
+    }
+    t.to_uppercase()
+}
+
 /// Scheduler step: push when sync is on and the interval has passed (keeps sending while a backlog remains).
 pub fn tick(conn: &Connection, last: &mut std::time::Instant, first: &mut bool) {
     let cfg = config(conn);
@@ -424,6 +438,14 @@ pub fn tick(conn: &Connection, last: &mut std::time::Instant, first: &mut bool) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn login_by_mobile_or_hotel_id() {
+        assert_eq!(login_id(" shubh057 "), "SHUBH057");
+        assert_eq!(login_id("+91 98765-43210"), "9876543210");
+        assert_eq!(login_id("9876543210"), "9876543210");
+        assert_eq!(login_id("12345"), "12345");
+    }
 
     #[test]
     fn canonical_matches_cloud_rules() {

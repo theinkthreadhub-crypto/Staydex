@@ -8,6 +8,7 @@ pub mod importer;
 pub mod licence;
 pub mod ops;
 pub mod options;
+pub mod pms;
 pub mod tally;
 pub mod lan;
 pub mod loyalty;
@@ -374,6 +375,52 @@ fn room_service_order(db: State<Db>, stay_id: i64) -> Res<horeca::OrderView> {
 fn check_out(db: State<Db>, input: horeca::CheckOut) -> Res<db::BillSummary> {
     let mut c = lock(&db)?;
     horeca::check_out(&mut c, input)
+}
+
+#[tauri::command]
+fn save_room(db: State<Db>, input: pms::RoomInput) -> Res<i64> {
+    let c = lock(&db)?;
+    auth::can(&c, "settings")?;
+    pms::save_room(&c, input)
+}
+
+#[tauri::command]
+fn delete_room(db: State<Db>, id: i64) -> Res<()> {
+    let c = lock(&db)?;
+    auth::can(&c, "settings")?;
+    pms::delete_room(&c, id)
+}
+
+#[tauri::command]
+fn room_calendar(db: State<Db>, from: String, days: i64) -> Res<pms::Calendar> {
+    let c = lock(&db)?;
+    pms::calendar(&c, &from, days)
+}
+
+#[tauri::command]
+fn move_booking(db: State<Db>, id: i64, room_id: i64, start: String) -> Res<()> {
+    let c = lock(&db)?;
+    auth::can(&c, "bookings")?;
+    pms::move_booking(&c, id, room_id, &start)
+}
+
+#[tauri::command]
+fn save_group_booking(db: State<Db>, input: pms::GroupInput) -> Res<Vec<i64>> {
+    let mut c = lock(&db)?;
+    auth::can(&c, "bookings")?;
+    pms::save_group(&mut c, input)
+}
+
+#[tauri::command]
+fn extend_stay(db: State<Db>, stay_id: i64, nights: i64) -> Res<()> {
+    let c = lock(&db)?;
+    pms::extend_stay(&c, stay_id, nights)
+}
+
+#[tauri::command]
+fn transfer_room(db: State<Db>, stay_id: i64, to_room: i64, reason: String, keep_rate: bool) -> Res<()> {
+    let mut c = lock(&db)?;
+    pms::transfer_room(&mut c, stay_id, to_room, &reason, keep_rate)
 }
 
 #[tauri::command]
@@ -1738,7 +1785,7 @@ pub fn run() {
             list_items, save_item, delete_item, list_bills, next_bill_no, save_bill, stats, mark_all_synced,
             list_tables, add_table, open_table, get_order, add_order_item, set_line_qty, set_order_customer, send_kot,
             bill_order, cancel_order, list_qr_requests, accept_qr_request, reject_qr_request, lan_info,
-            list_rooms, check_in, room_service_order, check_out, set_room_status,
+            list_rooms, check_in, room_service_order, check_out, set_room_status, save_room, delete_room, room_calendar, move_booking, save_group_booking, extend_stay, transfer_room,
             run_report, day_book, send_day_book, bill_register, register_summary, set_item_off, list_item_extras, save_item_extras, tally_export, einvoice_export, kitchen_display, set_kot_status, mobile_info, mobile_sign_out, send_report_whatsapp, export_csv, save_download, fy_sessions, licence_info, apply_feature_key, set_edition, list_materials, save_material, delete_material, adjust_stock, list_moves, get_recipe, recipe_items, save_recipe, list_suppliers, save_supplier, pay_supplier, save_purchase, list_purchases, cancel_purchase, list_tokens, set_token, open_token_tv, outlet_links, set_outlet_links, outlets, check_update, install_update, install_update_file, open_link, list_calls, done_call, attendance_link, set_att_pin, att_punches, crm_audience, send_offer, qr_links, printer_health, clear_print_queue, set_printing_paused, print_history, audit_log, error_log, log_error, clear_error_log, list_documents, add_document, open_document, remove_document, cancel_bill, delete_bill, open_counter_order, list_running, kots_after, edit_bill, bill_history, cloud_status, cloud_link, cloud_save, cloud_test, cloud_sync_now, list_kots, report_bills, permissions, set_role_perms,
             wa_status, wa_start, wa_stop, wa_logout, wa_recent, wa_retry, wa_test, wa_send_text,
             list_printers, print_bill, print_kot, print_order, latest_kot_no, counter_kot, print_test, print_preview, bill_detail,

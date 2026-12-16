@@ -1,8 +1,8 @@
-import { BedDouble, CalendarPlus, Check, Phone, UtensilsCrossed, X } from 'lucide-react'
+import { BedDouble, CalendarPlus, Check, ChevronLeft, ChevronRight, Phone, UtensilsCrossed, X } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import { shift, today } from '../components/DateRange'
 import { Badge, Button, Card, Input, Segmented } from '../components/ui'
-import { v2, v3, type Edition, type Reservation, type ResvInput, type RoomView, type TableView } from '../lib/api'
+import { v2, v3, type Bar, type Edition, type Reservation, type ResvInput, type RoomCalendar, type RoomView, type TableView } from '../lib/api'
 import { cn, inr } from '../lib/utils'
 import type { CheckInPrefill } from './Rooms'
 import { Field } from './Setup'
@@ -23,10 +23,13 @@ export function Bookings({ edition, notify, onCheckIn, onOpenTable }: { edition:
   const [days, setDays] = useState(7)
   const [tables, setTables] = useState<TableView[]>([])
   const [rooms, setRooms] = useState<RoomView[]>([])
-  const blank = (): ResvInput & { date: string; time: string; advanceRs: string } => ({
+  const blank = (): ResvInput & { date: string; time: string; advanceRs: string; rooms: number[]; rateRs: string } => ({
     kind: hotel ? 'room' : 'table', guest: '', phone: '', party: 2, table_id: null, room_id: null, start_at: '', nights: 1, advance: 0, note: '', date: today(), time: hotel ? '12:00' : '20:00', advanceRs: '',
+    rooms: [], rateRs: '', source: 'Phone', group: '',
   })
   const [f, setF] = useState(blank)
+  const [view, setView] = useState<'List' | 'Calendar'>(hotel ? 'Calendar' : 'List')
+  const [calKey, setCalKey] = useState(0)
 
   const load = useCallback(() => v3.listReservations(shift(-1), shift(days)).then(setList).catch((e) => notify(String(e))), [days, notify])
   useEffect(() => { load() }, [load])
@@ -37,9 +40,17 @@ export function Bookings({ edition, notify, onCheckIn, onOpenTable }: { edition:
 
   const save = async () => {
     try {
-      await v3.saveReservation({ ...f, start_at: `${f.date}T${f.time}`, advance: Math.round((parseFloat(f.advanceRs) || 0) * 100) })
-      notify(`Booking saved for ${f.guest}${f.phone.length === 10 ? ' · confirmation queued on WhatsApp' : ''}`)
+      const advance = Math.round((parseFloat(f.advanceRs) || 0) * 100)
+      const rate = Math.round((parseFloat(f.rateRs) || 0) * 100)
+      const rooms = f.kind === 'room' ? (f.rooms.length ? f.rooms : f.room_id ? [f.room_id] : []) : []
+      if (rooms.length > 1) {
+        await v2.saveGroupBooking({ guest: f.guest, phone: f.phone, start_at: `${f.date}T${f.time}`, nights: f.nights, rooms, advance, note: f.note, group: f.group, source: f.source, rate })
+      } else {
+        await v3.saveReservation({ ...f, room_id: f.kind === 'room' ? rooms[0] ?? null : null, start_at: `${f.date}T${f.time}`, advance, rate })
+      }
+      notify(`Booking saved for ${f.guest}${rooms.length > 1 ? ` · ${rooms.length} rooms` : ''}${f.phone.length === 10 ? ' · confirmation queued on WhatsApp' : ''}`)
       setF(blank())
+      setCalKey((k) => k + 1)
       load()
     } catch (err) {
       notify(String(err))
@@ -69,10 +80,12 @@ export function Bookings({ edition, notify, onCheckIn, onOpenTable }: { edition:
           <p className="text-sm font-semibold text-muted-foreground">{upcoming} upcoming booking{upcoming === 1 ? '' : 's'}</p>
           <h1 className="mt-1 text-[34px] leading-tight font-extrabold tracking-[-0.035em]">Bookings</h1>
         </div>
-        <Segmented options={['Next 7 days', 'Next 30 days'] as const} value={days === 7 ? 'Next 7 days' : 'Next 30 days'} onChange={(v) => setDays(v === 'Next 7 days' ? 7 : 30)} className="ml-auto min-w-[280px]" />
+        {hotel && <Segmented options={['Calendar', 'List'] as const} value={view} onChange={setView} className="ml-auto min-w-[200px]" />}
+        {view === 'List' && <Segmented options={['Next 7 days', 'Next 30 days'] as const} value={days === 7 ? 'Next 7 days' : 'Next 30 days'} onChange={(v) => setDays(v === 'Next 7 days' ? 7 : 30)} className={cn('min-w-[280px]', !hotel && 'ml-auto')} />}
       </header>
       <div className="flex flex-wrap items-start gap-5">
-        <div className="flex min-w-0 flex-[999_1_520px] flex-col gap-4">
+        {view === 'Calendar' && <RoomCal key={calKey} notify={notify} onPick={(room, d) => setF((x) => ({ ...x, kind: 'room', room_id: room, rooms: [room], date: d, time: '12:00' }))} onChanged={load} />}
+        <div className={cn('flex min-w-0 flex-[999_1_520px] flex-col gap-4', view === 'Calendar' && 'hidden')}>
           {Object.keys(groups).sort().map((d) => (
             <Card key={d} className="p-4">
               <p className="mb-2 px-2 text-sm font-extrabold">{dayTitle(d)}</p>
@@ -84,7 +97,7 @@ export function Bookings({ edition, notify, onCheckIn, onOpenTable }: { edition:
                   <div className="min-w-0 flex-1">
                     <p className="font-semibold">{r.guest} <span className="font-normal text-muted-foreground">· {r.kind === 'room' ? `${r.nights} night${r.nights === 1 ? '' : 's'}` : `${r.party} people`}</span></p>
                     <p className="text-xs text-muted-foreground">
-                      {r.start_at.slice(11)} · {r.place}{r.phone && <> · <Phone className="inline size-3" aria-hidden /> {r.phone}</>}{r.advance > 0 && ` · advance ${inr(r.advance)}`}{r.note && ` · ${r.note}`}
+                      {r.start_at.slice(11)} · {r.place}{r.group && r.group !== r.guest ? ` · group ${r.group}` : r.group ? ' · group' : ''}{r.phone && <> · <Phone className="inline size-3" aria-hidden /> {r.phone}</>}{r.advance > 0 && ` · advance ${inr(r.advance)}`}{(r.rate ?? 0) > 0 && ` · ${inr(r.rate!)}/night`}{r.source && ` · ${r.source}`}{r.note && ` · ${r.note}`}
                     </p>
                   </div>
                   <Badge tone={tone[r.status]}>{label[r.status]}</Badge>
@@ -112,15 +125,27 @@ export function Bookings({ edition, notify, onCheckIn, onOpenTable }: { edition:
             <Field label="Time"><Input type="time" value={f.time} onChange={(e) => setF({ ...f, time: e.target.value })} /></Field>
           </div>
           {f.kind === 'room' ? (
-            <div className="grid grid-cols-2 gap-3">
-              <Field label="Room *">
-                <select value={f.room_id ?? ''} onChange={(e) => setF({ ...f, room_id: e.target.value ? Number(e.target.value) : null })} className="h-11 cursor-pointer rounded-xl bg-muted px-3 text-sm">
-                  <option value="">Choose…</option>
-                  {rooms.map((r) => <option key={r.id} value={r.id}>{r.no} · {r.type}</option>)}
-                </select>
-              </Field>
-              <Field label="Nights"><Input value={String(f.nights)} inputMode="numeric" onChange={(e) => setF({ ...f, nights: Number(e.target.value.replace(/\D/g, '')) || 1 })} /></Field>
-            </div>
+            <>
+              <div className="flex flex-col gap-1.5">
+                <span className="text-[13px] font-semibold text-muted-foreground">Rooms * (choose more than one for a group)</span>
+                <div className="flex flex-wrap gap-1.5">
+                  {rooms.map((r) => {
+                    const on = f.rooms.includes(r.id)
+                    return <button key={r.id} onClick={() => { const rs = on ? f.rooms.filter((x) => x !== r.id) : [...f.rooms, r.id]; setF({ ...f, rooms: rs, room_id: rs[0] ?? null }) }} title={`${r.type} · ${inr(r.rate)}/night`} className={cn('h-9 cursor-pointer rounded-full px-3 text-xs font-semibold', on ? 'bg-foreground text-background' : 'bg-muted text-muted-foreground')}>{r.no} · {r.type}</button>
+                  })}
+                </div>
+              </div>
+              <div className="grid grid-cols-3 gap-3">
+                <Field label="Nights"><Input value={String(f.nights)} inputMode="numeric" onChange={(e) => setF({ ...f, nights: Number(e.target.value.replace(/\D/g, '')) || 1 })} /></Field>
+                <Field label="Rate/night (₹)"><Input value={f.rateRs} inputMode="decimal" placeholder="Room" onChange={(e) => setF({ ...f, rateRs: e.target.value.replace(/[^\d.]/g, '') })} /></Field>
+                <Field label="Source">
+                  <select value={f.source} onChange={(e) => setF({ ...f, source: e.target.value })} className="h-11 cursor-pointer rounded-xl bg-muted px-3 text-sm">
+                    {['Phone', 'Walk-in', 'Website', 'OTA', 'Travel agent', 'Corporate'].map((s) => <option key={s}>{s}</option>)}
+                  </select>
+                </Field>
+              </div>
+              {f.rooms.length > 1 && <Field label="Group name"><Input value={f.group} placeholder={f.guest || 'Sharma wedding'} onChange={(e) => setF({ ...f, group: e.target.value })} /></Field>}
+            </>
           ) : (
             <div className="grid grid-cols-2 gap-3">
               <Field label="People"><Input value={String(f.party)} inputMode="numeric" onChange={(e) => setF({ ...f, party: Number(e.target.value.replace(/\D/g, '')) || 1 })} /></Field>
@@ -138,5 +163,88 @@ export function Bookings({ edition, notify, onCheckIn, onOpenTable }: { edition:
         </Card>
       </div>
     </div>
+  )
+}
+
+/** Room calendar: rooms down, days across. A booking can be dragged to another room or day; an empty
+ *  day opens a new booking for that room. Green = guest in house, blue = booked. */
+function RoomCal({ notify, onPick, onChanged }: { notify: (m: string) => void; onPick: (room: number, day: string) => void; onChanged: () => void }) {
+  const [from, setFrom] = useState(today())
+  const [cal, setCal] = useState<RoomCalendar | null>(null)
+  const [drag, setDrag] = useState<Bar | null>(null)
+  const N = 14
+  const load = useCallback(() => v2.roomCalendar(from, N).then(setCal).catch((e) => notify(String(e))), [from, notify])
+  useEffect(() => { load() }, [load])
+  const move = (d: number) => setFrom((f) => { const x = new Date(`${f}T00:00`); x.setDate(x.getDate() + d); return x.toLocaleDateString('en-CA') })
+  const drop = async (room: number, day: string) => {
+    const b = drag
+    setDrag(null)
+    if (!b || (b.room_id === room && b.start === day)) return
+    try {
+      await v2.moveBooking(b.id, room, day)
+      notify(`${b.guest} moved`)
+      load()
+      onChanged()
+    } catch (err) {
+      notify(String(err))
+    }
+  }
+  if (!cal) return null
+  const idx = (d: string) => Math.round((new Date(`${d}T00:00`).getTime() - new Date(`${cal.days[0]}T00:00`).getTime()) / 864e5)
+  const cols = `92px repeat(${N}, minmax(52px, 1fr))`
+  return (
+    <Card className="min-w-0 flex-[999_1_620px] overflow-x-auto p-4">
+      <div className="mb-3 flex items-center gap-2">
+        <Button variant="secondary" size="icon" aria-label="Earlier" onClick={() => move(-7)}><ChevronLeft className="size-4" /></Button>
+        <Button variant="secondary" size="sm" onClick={() => setFrom(today())}>Today</Button>
+        <Button variant="secondary" size="icon" aria-label="Later" onClick={() => move(7)}><ChevronRight className="size-4" /></Button>
+        <span className="ml-2 text-sm font-semibold text-muted-foreground">Drag a blue booking to move it · click an empty day to book</span>
+      </div>
+      <div className="min-w-[820px]">
+        <div className="grid border-b pb-2 text-center text-[11px] font-semibold text-muted-foreground" style={{ gridTemplateColumns: cols }}>
+          <span />
+          {cal.days.map((d) => {
+            const x = new Date(`${d}T00:00`)
+            return <span key={d} className={cn(d === today() && 'text-primary')}>{x.toLocaleDateString('en-IN', { weekday: 'short' })}<b className="block text-sm text-foreground">{x.getDate()}</b></span>
+          })}
+        </div>
+        {cal.rooms.map((r) => (
+          <div key={r.id} className="grid border-b" style={{ gridTemplateColumns: cols }}>
+            <span className="row-start-1 flex flex-col justify-center py-2 pr-2" style={{ gridColumn: 1 }}>
+              <b className="text-sm">{r.no}</b>
+              <span className="truncate text-[11px] text-muted-foreground">{r.type}</span>
+            </span>
+            {cal.days.map((d, i) => (
+              <button
+                key={d}
+                aria-label={`Book room ${r.no} on ${d}`}
+                onClick={() => d >= today() && onPick(r.id, d)}
+                onDragOver={(e) => { if (drag && d >= today()) e.preventDefault() }}
+                onDrop={() => drop(r.id, d)}
+                className={cn('row-start-1 h-12 cursor-pointer border-l', d < today() ? 'bg-muted/40' : 'hover:bg-primary-soft/50', d === today() && 'bg-primary-soft/30')}
+                style={{ gridColumn: i + 2 }}
+              />
+            ))}
+            {cal.bars.filter((b) => b.room_id === r.id).map((b) => {
+              const s = Math.max(0, idx(b.start))
+              const e = Math.min(N, idx(b.start) + b.nights)
+              if (e <= s) return null
+              return (
+                <span
+                  key={`${b.kind}${b.id}`}
+                  draggable={b.kind === 'resv'}
+                  onDragStart={() => setDrag(b)}
+                  onDragEnd={() => setDrag(null)}
+                  title={`${b.guest}${b.group && b.group !== b.guest ? ` · ${b.group}` : ''} · ${b.nights} night${b.nights === 1 ? '' : 's'} from ${b.start}${b.phone ? ` · ${b.phone}` : ''}${b.advance ? ` · advance ${inr(b.advance)}` : ''}`}
+                  className={cn('row-start-1 z-10 mx-0.5 my-1.5 flex items-center truncate rounded-lg px-2 text-xs font-bold', b.kind === 'stay' ? 'bg-success-soft text-success' : 'cursor-grab bg-primary-soft text-primary-soft-foreground', b.overdue && 'bg-danger/10 text-danger')}
+                  style={{ gridColumn: `${s + 2} / ${e + 2}` }}
+                >{b.guest}</span>
+              )
+            })}
+          </div>
+        ))}
+        {!cal.rooms.length && <p className="p-8 text-center text-sm text-muted-foreground">No rooms yet. Add them in Rooms → Manage rooms.</p>}
+      </div>
+    </Card>
   )
 }

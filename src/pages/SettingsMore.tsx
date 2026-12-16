@@ -1,7 +1,7 @@
 import { Download, FileSpreadsheet, FolderOpen, HardDrive, History, Printer, RefreshCw, ScanSearch, Upload } from 'lucide-react'
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { Badge, Button, Card, Input, Segmented } from '../components/ui'
-import { api, pickFile, v2, v3, type BackupInfo, type Edition, type ImportResult, type Printer as PrinterT, type CloudStatus, type CloudCopy, type LicenceInfo, type Settings as S, type Station, type UpdateInfo } from '../lib/api'
+import { api, chooseHotels, pickFile, v2, v3, type BackupInfo, type Edition, type ImportResult, type Printer as PrinterT, type CloudStatus, type CloudCopy, type LicenceInfo, type Settings as S, type Station, type UpdateInfo } from '../lib/api'
 import { cn } from '../lib/utils'
 import { Field } from './Setup'
 import { loadFeatures } from '../lib/perms'
@@ -549,12 +549,14 @@ export function CloudSync({ role, notify }: { role: string; notify: (m: string) 
   const owner = role === 'owner'
   const [pw, setPw] = useState('')
   const [npw, setNpw] = useState<{ a: string; b: string } | null>(null)
-  const connect = async () => {
+  const [choose, setChoose] = useState<{ code: string; name: string }[]>([])
+  const connect = async (pick?: string) => {
+    setChoose([])
     if (!f.hotel || !pw) return
     if (npw && (npw.a.length < 6 || npw.a !== npw.b)) return notify(npw.a.length < 6 ? 'The new password needs at least 6 characters' : 'The two new passwords do not match')
     setBusy(true)
     try {
-      const r = await v3.cloudLink(f.url, f.hotel, pw, npw?.a ?? '')
+      const r = await v3.cloudLink(f.url, pick ?? f.hotel, pw, npw?.a ?? '')
       setPw('')
       setNpw(null)
       setF({ ...f, hotel: r.hotel, on: true })
@@ -562,7 +564,8 @@ export function CloudSync({ role, notify }: { role: string; notify: (m: string) 
       v3.cloudSyncNow().catch(() => {})
     } catch (err) {
       const m = String(err).replace(/^Error: /, '')
-      if (m.startsWith('MUST_CHANGE_PASSWORD')) { setNpw({ a: '', b: '' }); notify('Choose your own password to finish connecting') }
+      if (chooseHotels(m).length) setChoose(chooseHotels(m))
+      else if (m.startsWith('MUST_CHANGE_PASSWORD')) { setNpw({ a: '', b: '' }); notify('Choose your own password to finish connecting') }
       else notify(m)
     } finally {
       setBusy(false)
@@ -610,9 +613,15 @@ export function CloudSync({ role, notify }: { role: string; notify: (m: string) 
       </Card>
       <Card className="flex min-w-0 flex-[1_1_360px] flex-col gap-3 p-6">
         <h2 className="text-lg font-extrabold">{st.configured ? 'Cloud account' : 'Connect to cloud'}</h2>
-        <p className="text-xs text-muted-foreground">Enter the Hotel ID and the owner password of the HoReCa One cloud. The sync key and your plan come by themselves; sync starts at once.</p>
-        <Field label="Hotel ID"><Input disabled={!owner} value={f.hotel} onChange={(e) => setF({ ...f, hotel: e.target.value.toUpperCase().replace(/[^A-Z0-9-]/g, '') })} placeholder="e.g. SHUBH123" /></Field>
+        <p className="text-xs text-muted-foreground">Enter the Hotel ID (or the owner's mobile number) and the owner password of the HoReCa One cloud. The sync key and your plan come by themselves; sync starts at once.</p>
+        <Field label="Hotel ID or owner mobile"><Input disabled={!owner} value={f.hotel} onChange={(e) => setF({ ...f, hotel: e.target.value.toUpperCase().replace(/[^A-Z0-9+ -]/g, '') })} placeholder="e.g. SHUBH123 or 98765 43210" /></Field>
         <Field label="Owner password (cloud)"><Input disabled={!owner} type="password" value={pw} onChange={(e) => setPw(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') connect() }} placeholder="Not saved on this PC" /></Field>
+        {choose.length > 0 && (
+          <div className="flex flex-col gap-2 rounded-2xl bg-muted p-3">
+            <p className="text-sm font-semibold">This mobile number has more than one business. Choose one:</p>
+            <div className="flex flex-wrap gap-2">{choose.map((h) => <Button key={h.code} variant="secondary" size="sm" onClick={() => { setF({ ...f, hotel: h.code }); connect(h.code) }}>{h.name || h.code} · {h.code}</Button>)}</div>
+          </div>
+        )}
         {npw && (
           <div className="flex flex-col gap-2 rounded-2xl bg-warning-soft p-3">
             <p className="text-sm font-semibold text-warning">The password from support is temporary. Choose your own (at least 6 characters):</p>
@@ -620,7 +629,7 @@ export function CloudSync({ role, notify }: { role: string; notify: (m: string) 
             <Input type="password" placeholder="New password again" value={npw.b} onChange={(e) => setNpw({ ...npw, b: e.target.value })} onKeyDown={(e) => { if (e.key === 'Enter') connect() }} />
           </div>
         )}
-        <Button size="lg" disabled={!owner || busy || !f.hotel || !pw} onClick={connect}>{busy ? 'Connecting…' : st.configured ? 'Reconnect' : 'Connect'}</Button>
+        <Button size="lg" disabled={!owner || busy || !f.hotel || !pw} onClick={() => connect()}>{busy ? 'Connecting…' : st.configured ? 'Reconnect' : 'Connect'}</Button>
         {st.configured && <Toggle checked={f.on} onChange={(v) => { const n = { ...f, on: v }; setF(n); save(n) }} label="Sync to cloud" hint="Turn off to keep everything only on this PC" />}
         <details className="text-sm">
           <summary className="cursor-pointer text-muted-foreground">Advanced</summary>

@@ -136,6 +136,12 @@ export type ItemOption = { id: number; item_id: number; kind: 'size' | 'addon'; 
 export type KdsKot = { no: number; place: string; at: string; user: string; lines: { name: string; qty: number; note: string; station: string }[]; status: Record<string, 'ready' | 'served'> }
 /** Kitchen station (Settings → Printing): own KOT printer and the menu categories it makes. */
 export type Station = { name: string; printer: string; cats: string[] }
+/** Signing in with a mobile number that owns several hotels: the error lists them to choose from. */
+export function chooseHotels(err: string): { code: string; name: string }[] {
+  const i = err.indexOf('CHOOSE_HOTEL:')
+  if (i < 0) return []
+  try { return JSON.parse(err.slice(i + 13)) } catch { return [] }
+}
 export type ComboPart = { combo_id: number; item_id: number; qty: number; name: string }
 export type Extras = { options: ItemOption[]; parts: ComboPart[] }
 /** A line sent to the PC: item, quantity and the chosen option ids. */
@@ -143,7 +149,14 @@ export type LineIn = { item_id: number; qty: number; opts?: number[] }
 export type OrderView = { id: number; table: string | null; room: string | null; guests: number; customer: string; phone: string; opened_at: string; lines: OrderLine[] }
 export type Kot = { no: number; table: string; created_at: string; lines: [string, number, string][] }
 export type QrRequest = { id: number; table: string; name: string; phone: string; created_at: string; lines: [string, number, string, number][] }
-export type RoomView = { id: number; no: string; type: string; rate: number; gst: number; status: 'ready' | 'cleaning' | 'blocked' | 'occupied'; stay_id: number | null; guest: string | null; phone: string | null; check_in: string | null; nights: number | null; advance: number | null; service_total: number }
+export type RoomView = { id: number; no: string; type: string; rate: number; gst: number; status: 'ready' | 'cleaning' | 'blocked' | 'occupied'; stay_id: number | null; guest: string | null; phone: string | null; check_in: string | null; nights: number | null; advance: number | null; service_total: number
+  floor: string; capacity: number; stay_rate: number; id_proof: string | null; group: string | null; arrival: Bar | null; due_out: boolean; overdue: boolean }
+/** A booking (`resv`) or an in-house guest (`stay`) on the room calendar. */
+export type Bar = { kind: 'resv' | 'stay'; id: number; room_id: number; start: string; nights: number; guest: string; phone: string; group: string; advance: number; overdue: boolean }
+export type RoomCalendar = { days: string[]; rooms: { id: number; no: string; type: string; floor: string; rate: number; status: string }[]; bars: Bar[] }
+export type RoomInput = { id?: number; no: string; type: string; floor: string; rate: number; gst: number; capacity: number }
+export type CheckInInput = { room_id: number; guest: string; phone: string; id_proof: string; guests: number; nights: number; advance: number; id_type?: string; address?: string; resv_id?: number | null; rate?: number }
+export type GroupInput = { guest: string; phone: string; start_at: string; nights: number; rooms: number[]; advance: number; note: string; group?: string; source?: string; rate?: number }
 export type ReportQuery = { level: 'bill' | 'line'; dim: string; from: string; to: string; mode?: string; source?: string }
 export type ReportRow = { key: string; bills: number; qty: number; sales: number; avg: number; discount: number; gst: number }
 export type DayBook = { from: string; to: string; bills: number; sales: number; taxable: number; gst: number; discount: number; by_mode: [string, number, number][]; by_source: [string, number, number][]; top_items: [string, number, number][]; first_bill: string | null; last_bill: string | null; kots: number; cancelled_items: number; cancelled_orders: number; qr_accepted: number; qr_rejected: number; check_ins: number; check_outs: number; open_tables: number; credit_outstanding: number }
@@ -193,7 +206,16 @@ export const v2 = {
   lanInfo: (): Promise<{ ip: string | null; port: number; running: boolean }> => call('lan_info'),
 
   listRooms: (): Promise<RoomView[]> => call('list_rooms'),
-  checkIn: (input: { room_id: number; guest: string; phone: string; id_proof: string; guests: number; nights: number; advance: number }): Promise<number> => call('check_in', { input }),
+  checkIn: (input: CheckInInput): Promise<number> => call('check_in', { input }),
+  saveRoom: (input: RoomInput): Promise<number> => call('save_room', { input }),
+  deleteRoom: (id: number): Promise<void> => call('delete_room', { id }),
+  roomCalendar: (from: string, days: number): Promise<RoomCalendar> => call('room_calendar', { from, days }),
+  /** drag-and-drop on the calendar: booking to another room / day */
+  moveBooking: (id: number, roomId: number, start: string): Promise<void> => call('move_booking', { id, roomId, start }),
+  saveGroupBooking: (input: GroupInput): Promise<number[]> => call('save_group_booking', { input }),
+  extendStay: (stayId: number, nights: number): Promise<void> => call('extend_stay', { stayId, nights }),
+  /** keepRate: the guest keeps paying the old room's rate */
+  transferRoom: (stayId: number, toRoom: number, reason: string, keepRate: boolean): Promise<void> => call('transfer_room', { stayId, toRoom, reason, keepRate }),
   roomServiceOrder: (stayId: number): Promise<OrderView> => call('room_service_order', { stayId }),
   checkOut: (input: { stay_id: number; nights: number; mode: PaymentMode; discount: number }): Promise<BillSummary> => call('check_out', { input }),
   setRoomStatus: (roomId: number, status: 'ready' | 'cleaning' | 'blocked'): Promise<void> => call('set_room_status', { roomId, status }),
@@ -230,8 +252,8 @@ export type BillDetail = {
 }
 export type Customer = { id: number; phone: string; name: string; address: string; gstin: string; birthday: string; anniversary: string; notes: string; visits: number; spent: number; last_visit: string | null; due: number; points?: number }
 export type CustomerInput = { phone: string; name: string; address: string; gstin: string; birthday: string; anniversary: string; notes: string }
-export type Reservation = { id: number; kind: 'table' | 'room'; guest: string; phone: string; party: number; table_id: number | null; room_id: number | null; place: string; start_at: string; nights: number; advance: number; note: string; status: 'booked' | 'arrived' | 'cancelled' | 'no_show' }
-export type ResvInput = { id?: number; kind: 'table' | 'room'; guest: string; phone: string; party: number; table_id: number | null; room_id: number | null; start_at: string; nights: number; advance: number; note: string }
+export type Reservation = { id: number; kind: 'table' | 'room'; guest: string; phone: string; party: number; table_id: number | null; room_id: number | null; place: string; start_at: string; nights: number; advance: number; note: string; status: 'booked' | 'arrived' | 'cancelled' | 'no_show'; group?: string; source?: string; rate?: number }
+export type ResvInput = { id?: number; kind: 'table' | 'room'; guest: string; phone: string; party: number; table_id: number | null; room_id: number | null; start_at: string; nights: number; advance: number; note: string; group?: string; source?: string; rate?: number }
 export type CashMode = 'Cash' | 'UPI' | 'Card' | 'Bank'
 export type CashEntry = { id: number; day: string; kind: 'income' | 'expense'; category: string; amount: number; mode: CashMode; note: string; user: string; created_at: string; auto: boolean }
 export type Employee = { id?: number; name: string; phone: string; job: string; pay_type: 'monthly' | 'daily'; salary: number; joined: string; active: boolean }

@@ -533,6 +533,27 @@ const MIGRATIONS: &[&str] = &[
      );
      CREATE INDEX idx_loyalty_phone ON loyalty_points(phone);
      CREATE INDEX idx_loyalty_bill ON loyalty_points(bill_id);",
+    // v21: hotel PMS phase 1 — room floor and capacity, guest ID details, agreed rate, group bookings, room moves
+    "ALTER TABLE hrc_rooms ADD COLUMN floor TEXT NOT NULL DEFAULT '';
+     ALTER TABLE hrc_rooms ADD COLUMN capacity INTEGER NOT NULL DEFAULT 2;
+     ALTER TABLE hrc_stays ADD COLUMN id_type TEXT NOT NULL DEFAULT '';
+     ALTER TABLE hrc_stays ADD COLUMN address TEXT NOT NULL DEFAULT '';
+     ALTER TABLE hrc_stays ADD COLUMN rate INTEGER NOT NULL DEFAULT 0;          -- agreed rate per night, 0 = room rate
+     ALTER TABLE hrc_stays ADD COLUMN resv_id INTEGER REFERENCES reservations(id);
+     ALTER TABLE hrc_stays ADD COLUMN group_name TEXT NOT NULL DEFAULT '';
+     ALTER TABLE reservations ADD COLUMN group_name TEXT NOT NULL DEFAULT '';
+     ALTER TABLE reservations ADD COLUMN source TEXT NOT NULL DEFAULT '';        -- walk-in, phone, website, OTA, agent
+     ALTER TABLE reservations ADD COLUMN rate INTEGER NOT NULL DEFAULT 0;        -- agreed rate per night, 0 = room rate
+     CREATE TABLE room_moves (
+        id        INTEGER PRIMARY KEY,
+        stay_id   INTEGER NOT NULL REFERENCES hrc_stays(id),
+        from_room INTEGER NOT NULL REFERENCES hrc_rooms(id),
+        to_room   INTEGER NOT NULL REFERENCES hrc_rooms(id),
+        reason    TEXT NOT NULL DEFAULT '',
+        keep_rate INTEGER NOT NULL DEFAULT 0,
+        at        TEXT NOT NULL,
+        user      TEXT NOT NULL DEFAULT ''
+     );",
 ];
 
 #[cfg(test)]

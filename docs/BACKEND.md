@@ -11,6 +11,7 @@ modules below. One SQLite connection behind a mutex for commands; background thr
 | `db.rs` | Schema and migrations, settings, items, bills (`insert_bill`, `save_bill`, `compute_totals`, bill numbers, cancel / delete / edit), backups, audit log, error log, WhatsApp outbox, app-bill import |
 | `horeca.rs` | Tables, orders, KOTs, QR requests, rooms and stays, counter running bills, `bill_order` |
 | `biz.rs` | Customers and dues, reservations, cash book, staff, attendance, advances, salary |
+| `pms.rs` | Hotel PMS: rooms, room calendar, double-booking check, group bookings, booking moves, stay extension, room transfer |
 | `tally.rs` | Tally Prime import XML (sales vouchers + ledgers) and GST e-invoice JSON (B2B bills) |
 | `loyalty.rs` | Loyalty points: earn on bills with a mobile number, use as money off, undone with the bill |
 | `options.rs` | Sizes (Half / Full), add-ons and combos: saved per item, priced on the PC for every line; combo contents on the KOT and in recipe stock |

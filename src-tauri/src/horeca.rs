@@ -916,6 +916,17 @@ pub struct RoomView {
     pub nights: Option<i64>,
     pub advance: Option<i64>,
     pub service_total: i64,
+    pub floor: String,
+    pub capacity: i64,
+    /// agreed rate of the guest inside (0 = room rate)
+    pub stay_rate: i64,
+    pub id_proof: Option<String>,
+    pub group: Option<String>,
+    /// booking that has this room today and has not arrived
+    pub arrival: Option<crate::pms::Bar>,
+    /// the guest inside should leave today (or is past the planned nights)
+    pub due_out: bool,
+    pub overdue: bool,
 }
 
 pub fn list_rooms(conn: &Connection) -> Res<Vec<RoomView>> {
@@ -923,7 +934,8 @@ pub fn list_rooms(conn: &Connection) -> Res<Vec<RoomView>> {
         .prepare(
             "SELECT r.id, r.no, r.type, r.rate, r.gst, r.status, s.id, s.guest, s.phone, s.check_in, s.nights, s.advance,
                     COALESCE((SELECT SUM(l.qty*l.price) FROM hrc_orders o JOIN hrc_order_lines l ON l.order_id=o.id
-                              WHERE o.stay_id=s.id AND o.status='open' AND l.void=0),0)
+                              WHERE o.stay_id=s.id AND o.status='open' AND l.void=0),0),
+                    r.floor, r.capacity, COALESCE(s.rate,0), s.id_proof, s.group_name
              FROM hrc_rooms r LEFT JOIN hrc_stays s ON s.room_id=r.id AND s.status='in'
              WHERE r.deleted_at IS NULL ORDER BY r.no",
         )
@@ -932,9 +944,19 @@ pub fn list_rooms(conn: &Connection) -> Res<Vec<RoomView>> {
         .query_map([], |r| {
             let stay: Option<i64> = r.get(6)?;
             let status: String = r.get(5)?;
+            let no: String = r.get(1)?;
+            let floor: String = r.get(13)?;
             Ok(RoomView {
+                floor: if floor.is_empty() { crate::pms::floor_of(&no) } else { floor },
+                capacity: r.get(14)?,
+                stay_rate: r.get(15)?,
+                id_proof: r.get(16)?,
+                group: r.get(17)?,
+                arrival: None,
+                due_out: false,
+                overdue: false,
                 id: r.get(0)?,
-                no: r.get(1)?,
+                no,
                 r#type: r.get(2)?,
                 rate: r.get(3)?,
                 gst: r.get(4)?,
@@ -951,6 +973,18 @@ pub fn list_rooms(conn: &Connection) -> Res<Vec<RoomView>> {
         .map_err(e)?
         .collect::<Result<Vec<_>, _>>()
         .map_err(e)?;
+    // today's arrivals and departures from the same picture the calendar uses
+    let mut rows = rows;
+    let t = chrono::Local::now().date_naive();
+    let bars = crate::pms::bars(conn, t, t + chrono::Duration::days(1))?;
+    for room in rows.iter_mut() {
+        room.arrival = bars.iter().find(|b| b.kind == "resv" && b.room_id == room.id).cloned();
+        if let Some(b) = bars.iter().find(|b| b.kind == "stay" && b.room_id == room.id) {
+            room.overdue = b.overdue;
+            let planned_end = room.check_in.as_deref().and_then(|c| chrono::NaiveDate::parse_from_str(c.get(..10).unwrap_or(""), "%Y-%m-%d").ok()).map(|d| d + chrono::Duration::days(room.nights.unwrap_or(1).max(1)));
+            room.due_out = planned_end.is_some_and(|d| d <= t);
+        }
+    }
     Ok(rows)
 }
 
@@ -959,10 +993,22 @@ pub struct CheckIn {
     pub room_id: i64,
     pub guest: String,
     pub phone: String,
+    /// ID number (or its last digits)
     pub id_proof: String,
     pub guests: i64,
     pub nights: i64,
     pub advance: i64,
+    /// Aadhaar, Passport, Driving licence, Voter ID, PAN…
+    #[serde(default)]
+    pub id_type: String,
+    #[serde(default)]
+    pub address: String,
+    /// the booking being checked in (marked arrived; its group and rate carry over)
+    #[serde(default)]
+    pub resv_id: Option<i64>,
+    /// agreed rate per night (0 = room rate)
+    #[serde(default)]
+    pub rate: i64,
 }
 
 pub fn check_in(conn: &mut Connection, c: CheckIn) -> Res<i64> {
@@ -977,15 +1023,43 @@ pub fn check_in(conn: &mut Connection, c: CheckIn) -> Res<i64> {
         .query_row("SELECT status FROM hrc_rooms WHERE id=?1 AND deleted_at IS NULL", params![c.room_id], |r| r.get(0))
         .map_err(|_| "Room not found".to_string())?;
     if status != "ready" {
-        return Err(format!("Room is {status}"));
+        return Err(format!("Room is {}", if status == "blocked" { "under maintenance" } else { &status }));
     }
+    // the booking being checked in: its group and rate carry over; another guest's booking blocks the room
+    let mut group = String::new();
+    let mut rate = c.rate.max(0);
+    if let Some(rid) = c.resv_id {
+        let (rroom, rstatus, rgroup, rrate): (Option<i64>, String, String, i64) = tx
+            .query_row("SELECT room_id, status, group_name, rate FROM reservations WHERE id=?1", params![rid], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+            .map_err(|_| "Booking not found".to_string())?;
+        if rstatus != "booked" {
+            return Err("This booking is no longer open".into());
+        }
+        if rroom.is_some_and(|r| r != c.room_id) {
+            tx.execute("UPDATE reservations SET room_id=?1 WHERE id=?2", params![c.room_id, rid]).map_err(e)?;
+        }
+        group = rgroup;
+        if rate == 0 {
+            rate = rrate;
+        }
+    }
+    let today = chrono::Local::now().date_naive();
+    crate::pms::check_free(&tx, c.room_id, today, c.nights, c.resv_id.unwrap_or(0), 0)?;
+    if let Some(rid) = c.resv_id {
+        tx.execute("UPDATE reservations SET status='arrived', updated_at=?1 WHERE id=?2", params![now_iso(), rid]).map_err(e)?;
+    }
+    let id_type: String = c.id_type.trim().chars().take(30).collect();
+    let address: String = c.address.trim().chars().take(200).collect();
     let now = now_iso();
     tx.execute(
-        "INSERT INTO hrc_stays(uid, room_id, guest, phone, id_proof, guests, nights, advance, check_in, updated_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?9)",
-        params![uid(), c.room_id, c.guest.trim(), clean_phone(&c.phone), c.id_proof.trim(), c.guests.clamp(1, 20), c.nights, c.advance.max(0), now],
+        "INSERT INTO hrc_stays(uid, room_id, guest, phone, id_proof, guests, nights, advance, check_in, updated_at, id_type, address, resv_id, rate, group_name) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?9,?10,?11,?12,?13,?14)",
+        params![uid(), c.room_id, c.guest.trim(), clean_phone(&c.phone), c.id_proof.trim(), c.guests.clamp(1, 20), c.nights, c.advance.max(0), now, id_type, address, c.resv_id, rate, group],
     )
     .map_err(|err| if err.to_string().contains("UNIQUE") { "Room is already occupied".to_string() } else { err.to_string() })?;
     let id = tx.last_insert_rowid();
+    if !c.phone.trim().is_empty() {
+        db::upsert_customer(&tx, &db::phone10(&c.phone), c.guest.trim())?;
+    }
     db::audit(&tx, "check_in", &format!("stay {id}"))?;
     tx.commit().map_err(e)?;
     Ok(id)
@@ -1029,7 +1103,7 @@ pub fn check_out(conn: &mut Connection, c: CheckOut) -> Res<BillSummary> {
     let tx = conn.transaction().map_err(e)?;
     let (room_id, guest, phone, status, no, ty, rate, gst): (i64, String, String, String, String, String, i64, i64) = tx
         .query_row(
-            "SELECT s.room_id, s.guest, s.phone, s.status, r.no, r.type, r.rate, r.gst FROM hrc_stays s JOIN hrc_rooms r ON r.id=s.room_id WHERE s.id=?1",
+            "SELECT s.room_id, s.guest, s.phone, s.status, r.no, r.type, COALESCE(NULLIF(s.rate,0), r.rate), r.gst FROM hrc_stays s JOIN hrc_rooms r ON r.id=s.room_id WHERE s.id=?1",
             params![c.stay_id],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?)),
         )
@@ -1185,8 +1259,8 @@ mod tests {
     fn hotel_stay_with_room_service() {
         let mut c = setup();
         let r101: i64 = c.query_row("SELECT id FROM hrc_rooms WHERE no='101'", [], |r| r.get(0)).unwrap();
-        let s = check_in(&mut c, CheckIn { room_id: r101, guest: "Dr. Saxena".into(), phone: "9415033671".into(), id_proof: "Aadhaar 4821".into(), guests: 2, nights: 2, advance: 300000 }).unwrap();
-        assert!(check_in(&mut c, CheckIn { room_id: r101, guest: "X".into(), phone: "".into(), id_proof: "".into(), guests: 1, nights: 1, advance: 0 }).is_err());
+        let s = check_in(&mut c, CheckIn { room_id: r101, guest: "Dr. Saxena".into(), phone: "9415033671".into(), id_proof: "Aadhaar 4821".into(), guests: 2, nights: 2, advance: 300000, id_type: String::new(), address: String::new(), resv_id: None, rate: 0 }).unwrap();
+        assert!(check_in(&mut c, CheckIn { room_id: r101, guest: "X".into(), phone: "".into(), id_proof: "".into(), guests: 1, nights: 1, advance: 0, id_type: String::new(), address: String::new(), resv_id: None, rate: 0 }).is_err());
         let o = room_service_order(&mut c, s).unwrap();
         let it_c02 = item(&c, "C02"); add_item(&mut c, o, it_c02, 2, "", &[]).unwrap();
         let bill = check_out(&mut c, CheckOut { stay_id: s, nights: 2, mode: "Card".into(), discount: 0, split: vec![] }).unwrap();

@@ -1,7 +1,7 @@
 import { ArrowRight, BedDouble, Coffee, ShoppingBag } from 'lucide-react'
 import { useState, type FormEvent, type ReactNode } from 'react'
 import { Button, Card, Input } from '../components/ui'
-import { v3, type CloudCopy, type Edition } from '../lib/api'
+import { chooseHotels, v3, type CloudCopy, type Edition } from '../lib/api'
 import { cn } from '../lib/utils'
 
 export type SetupValues = { edition: Edition; shop_name: string; owner_name: string; phone: string; pin: string; gstin: string; daily_goal: string }
@@ -24,12 +24,14 @@ export function Setup({ onDone }: { onDone: (v: SetupValues) => Promise<void> })
   const [restoring, setRestoring] = useState(false)
 
   // Existing HoReCa One cloud account: Hotel ID + password fills the details and connects sync.
-  const linkCloud = async () => {
+  const [choose, setChoose] = useState<{ code: string; name: string }[]>([])
+  const linkCloud = async (pick?: string) => {
     setError('')
+    setChoose([])
     if (cloud.npw && (cloud.npw.a.length < 6 || cloud.npw.a !== cloud.npw.b)) return setError(cloud.npw.a.length < 6 ? 'The new password needs at least 6 characters' : 'The two new passwords do not match')
     setCloud((c) => ({ ...c, busy: true }))
     try {
-      const r = await v3.cloudLink('', cloud.hotel, cloud.pw, cloud.npw?.a ?? '')
+      const r = await v3.cloudLink('', pick ?? cloud.hotel, cloud.pw, cloud.npw?.a ?? '')
       const ed: Edition = /hotel|resort|lodge/.test(r.business_type) ? 'hotel' : /retail|shop|store|bakery|sweet/.test(r.business_type) ? 'retail' : 'restaurant'
       const phone = r.phone.replace(/\D/g, '').slice(-10)
       setV((s) => ({ ...s, edition: ed, shop_name: r.name || s.shop_name, owner_name: r.owner || s.owner_name, phone: /^[6-9]\d{9}$/.test(phone) ? phone : s.phone }))
@@ -37,7 +39,8 @@ export function Setup({ onDone }: { onDone: (v: SetupValues) => Promise<void> })
       v3.cloudFullInfo().then((x) => setCopy(x.at ? x : null)).catch(() => {})
     } catch (err) {
       const m = String(err).replace(/^Error: /, '')
-      if (m.startsWith('MUST_CHANGE_PASSWORD')) { setCloud((c) => ({ ...c, busy: false, npw: { a: '', b: '' } })); setError('The password from support is temporary. Choose your own below.') }
+      if (chooseHotels(m).length) { setChoose(chooseHotels(m)); setCloud((c) => ({ ...c, busy: false })) }
+      else if (m.startsWith('MUST_CHANGE_PASSWORD')) { setCloud((c) => ({ ...c, busy: false, npw: { a: '', b: '' } })); setError('The password from support is temporary. Choose your own below.') }
       else { setError(m); setCloud((c) => ({ ...c, busy: false })) }
     }
   }
@@ -97,7 +100,7 @@ export function Setup({ onDone }: { onDone: (v: SetupValues) => Promise<void> })
             <div className="flex flex-col gap-3">
               <p className="text-sm font-semibold">Connect your HoReCa One cloud account</p>
               <div className="grid grid-cols-2 gap-3">
-                <Field label="Hotel ID"><Input value={cloud.hotel} onChange={(e) => setCloud((c) => ({ ...c, hotel: e.target.value.toUpperCase().replace(/[^A-Z0-9-]/g, '') }))} placeholder="SHUBH123" /></Field>
+                <Field label="Hotel ID or owner mobile"><Input value={cloud.hotel} onChange={(e) => setCloud((c) => ({ ...c, hotel: e.target.value.toUpperCase().replace(/[^A-Z0-9+ -]/g, '') }))} placeholder="SHUBH123 or 98765 43210" /></Field>
                 <Field label="Owner password"><Input type="password" value={cloud.pw} onChange={(e) => setCloud((c) => ({ ...c, pw: e.target.value }))} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); linkCloud() } }} /></Field>
               </div>
               {cloud.npw && (
@@ -106,7 +109,13 @@ export function Setup({ onDone }: { onDone: (v: SetupValues) => Promise<void> })
                   <Field label="New password again"><Input type="password" value={cloud.npw.b} onChange={(e) => setCloud((c) => ({ ...c, npw: { a: c.npw?.a ?? '', b: e.target.value } }))} /></Field>
                 </div>
               )}
-              <Button type="button" variant="secondary" disabled={cloud.busy || !cloud.hotel || !cloud.pw} onClick={linkCloud}>{cloud.busy ? 'Connecting…' : 'Connect and fill details'}</Button>
+              {choose.length > 0 && (
+                <div className="flex flex-col gap-2">
+                  <p className="text-sm font-semibold">This mobile number has more than one business. Choose one:</p>
+                  <div className="flex flex-wrap gap-2">{choose.map((h) => <Button key={h.code} type="button" variant="secondary" size="sm" onClick={() => { setCloud((c) => ({ ...c, hotel: h.code })); linkCloud(h.code) }}>{h.name || h.code} · {h.code}</Button>)}</div>
+                </div>
+              )}
+              <Button type="button" variant="secondary" disabled={cloud.busy || !cloud.hotel || !cloud.pw} onClick={() => linkCloud()}>{cloud.busy ? 'Connecting…' : 'Connect and fill details'}</Button>
             </div>
           )}
         </div>
