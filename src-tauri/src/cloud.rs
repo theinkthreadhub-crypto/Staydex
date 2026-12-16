@@ -334,7 +334,8 @@ fn apply_cloud_features(conn: &Connection, f: &Value) -> Res<Vec<String>> {
             on.push(key.to_string());
         }
     }
-    put(conn, "feature_mask", &mask.to_string())?;
+    // features come only from the vendor's key (Super Admin → Features); the cloud plan no longer switches them
+    let _ = mask;
     Ok(on)
 }
 

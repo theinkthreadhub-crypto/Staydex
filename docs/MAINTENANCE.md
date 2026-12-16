@@ -25,6 +25,7 @@ Last updated: 11 Dec 2026
 
 - Each release: version bump in three files, tests, installer + update; tell clients the version.
 - Monthly: check the Error log of active clients, old installs (Settings → Updates), licence / feature keys due.
+- **Selling a plan:** Super Admin → hotel → **Features & type**: choose Shop / Restaurant / Hotel, tick the features the client paid for, check the Business ID (owner's mobile, shown on the PC in Settings → Plan & features) → **Make key & send**. With Cloud sync on the PC switches it on within 10 minutes; offline clients: copy the key and enter it in Settings → Plan & features (or `tools/feature_key.py --type …`). Without a key only basic runs. Before giving 0.9.2 to an existing client, send their key first (else their extra modules stop until it arrives).
 - Phone: when a staff member leaves, remove the user (all their phones are signed out).
 - Keep these docs and `../DESIGN.md` §9 up to date in the same commit as the change.
 

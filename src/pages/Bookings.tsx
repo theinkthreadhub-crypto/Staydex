@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { shift, today } from '../components/DateRange'
 import { Badge, Button, Card, Input, Segmented } from '../components/ui'
 import { Banquet } from './Banquet'
+import { useFeatures } from '../lib/perms'
 import { v2, v3, v5, type Agent, type Bar, type Edition, type Reservation, type ResvInput, type RoomCalendar, type RoomView, type TableView } from '../lib/api'
 import { cn, inr } from '../lib/utils'
 import type { CheckInPrefill } from './Rooms'
@@ -30,8 +31,9 @@ export function Bookings({ edition, notify, onCheckIn, onOpenTable }: { edition:
   })
   const [f, setF] = useState(blank)
   const [view, setView] = useState<'List' | 'Calendar' | 'Banquet'>(hotel ? 'Calendar' : 'List')
+  const has = useFeatures()
   const [agents, setAgents] = useState<Agent[]>([])
-  useEffect(() => { if (hotel) v5.agents().then(setAgents).catch(() => {}) }, [hotel])
+  useEffect(() => { if (hotel && has('agents')) v5.agents().then(setAgents).catch(() => {}) }, [hotel, has])
   // suggested rate for the first room and these nights (rate rules)
   const [suggest, setSuggest] = useState(0)
   const firstRoom = f.rooms[0] ?? f.room_id
@@ -92,7 +94,7 @@ export function Bookings({ edition, notify, onCheckIn, onOpenTable }: { edition:
           <p className="text-sm font-semibold text-muted-foreground">{upcoming} upcoming booking{upcoming === 1 ? '' : 's'}</p>
           <h1 className="mt-1 text-[34px] leading-tight font-extrabold tracking-[-0.035em]">Bookings</h1>
         </div>
-        {hotel && <Segmented options={['Calendar', 'List', 'Banquet'] as const} value={view} onChange={setView} className="ml-auto min-w-[300px]" />}
+        {hotel && <Segmented options={(has('banquet') ? ['Calendar', 'List', 'Banquet'] : ['Calendar', 'List']) as ('Calendar' | 'List' | 'Banquet')[]} value={view} onChange={setView} className="ml-auto min-w-[300px]" />}
         {view === 'List' && <Segmented options={['Next 7 days', 'Next 30 days'] as const} value={days === 7 ? 'Next 7 days' : 'Next 30 days'} onChange={(v) => setDays(v === 'Next 7 days' ? 7 : 30)} className={cn('min-w-[280px]', !hotel && 'ml-auto')} />}
       </header>
       <div className="flex flex-wrap items-start gap-5">

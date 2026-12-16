@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { FolioPanel } from '../components/FolioPanel'
 import { OrderPanel } from '../components/OrderPanel'
 import { Agents, Commissions } from './Banquet'
+import { useFeatures } from '../lib/perms'
 import { Housekeeping, LostFound, Maintenance, NightAudit, OnlineAndRates } from './HotelOps'
 import { Badge, Button, Card, Input, Segmented } from '../components/ui'
 import type { Item } from '../data/sample'
@@ -27,6 +28,7 @@ const chip = (on: boolean, text: string, f: () => void) => (
 /** Hotel front desk: live room board by floor, check-in (walk-in or booking), room service,
  *  stay extension, room transfer / upgrade, check-out, and room setup. */
 export function Rooms({ items, settings, prefill, notify, onChanged }: { items: Item[]; settings: Settings; prefill: CheckInPrefill | null; notify: (m: string) => void; onChanged: () => void }) {
+  const has = useFeatures()
   const [rooms, setRooms] = useState<RoomView[]>([])
   const [sel, setSel] = useState<RoomView | null>(null)
   const [service, setService] = useState<OrderView | null>(null)
@@ -97,7 +99,7 @@ export function Rooms({ items, settings, prefill, notify, onChanged }: { items: 
       {view === 'Maintenance' && <Maintenance rooms={rooms} notify={notify} />}
       {view === 'Lost & found' && <LostFound rooms={rooms} notify={notify} />}
       {view === 'Night audit' && <NightAudit notify={notify} />}
-      {view === 'Night audit' && <Commissions notify={notify} />}
+      {view === 'Night audit' && has('agents') && <Commissions notify={notify} />}
       {view === 'Front desk' && <>
       <div className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-3">
         {kpis.map(([k, v]) => (
@@ -140,7 +142,7 @@ export function Rooms({ items, settings, prefill, notify, onChanged }: { items: 
         <aside className="flex min-w-0 flex-[1_1_360px] max-w-[440px] flex-col gap-4">
           {admin && <RoomAdmin rooms={rooms} notify={notify} onDone={done} onClose={() => setAdmin(false)} />}
           {admin && <OnlineAndRates notify={notify} />}
-          {admin && <Agents notify={notify} />}
+          {admin && has('agents') && <Agents notify={notify} />}
           {!admin && !sel && <Card className="w-full p-6 text-sm text-muted-foreground">Select a room to check in, add room service, extend, move or check out a guest.</Card>}
           {!admin && sel && boardOf(sel) === 'ready' && (
             <>

@@ -463,12 +463,13 @@ export function PlanFeatures({ role, notify }: { role: string; notify: (m: strin
             <Badge tone={on ? 'success' : 'neutral'} className="ml-auto">{on ? 'On' : 'Off'}</Badge>
           </div>
         ))}
-        {!info.key_applied && <p className="mt-1 text-xs text-muted-foreground">All features are on until a feature key is applied.</p>}
+        {info.edition && <p className="text-sm">Business type: <b className="capitalize">{info.edition === 'retail' ? 'Shop' : info.edition}</b> <span className="text-muted-foreground">(set by your plan)</span></p>}
+        {!info.key_applied && <p className="mt-1 text-xs text-muted-foreground">No key yet: only the basic software runs (billing, tables and KOT, menu, customers, reports, printing, backups). HoReCa One support switches on the rest with a key.</p>}
       </Card>
       <Card className="flex min-w-0 flex-[1_1_340px] flex-col gap-3 p-6">
         <h2 className="text-lg font-extrabold">Feature key</h2>
         <p className="text-sm">Business ID: <b className="num select-all">{info.business_id || '—'}</b> <span className="text-muted-foreground">(owner's mobile)</span></p>
-        <p className="text-xs text-muted-foreground">HoReCa One support makes the key for this Business ID. It works on any PC of this business. On a new PC, restore your backup: the features come back with it, or enter the same key again.</p>
+        <p className="text-xs text-muted-foreground">HoReCa One support makes the key for this Business ID; with Cloud sync on it arrives by itself within 10 minutes. It works on any PC of this business. On a new PC, restore your backup: the features come back with it, or enter the same key again.</p>
         <Field label="Feature key"><Input value={key} onChange={(e) => setKey(e.target.value)} placeholder="SETU-…" /></Field>
         <Button disabled={role !== 'owner' || key.trim().length < 20} onClick={apply}>Apply key</Button>
         {role !== 'owner' && <p className="text-xs text-muted-foreground">Only the owner can apply a key.</p>}

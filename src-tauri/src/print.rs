@@ -915,7 +915,8 @@ pub fn kot_doc(conn: &Connection, kot_no: i64) -> Res<Doc> {
 pub fn kot_jobs(conn: &Connection, kot_no: i64) -> Res<Vec<(String, Vec<u8>, usize)>> {
     let s = db::get_settings(conn)?;
     let (main_printer, copies) = kot_printer(&s);
-    let sts = crate::horeca::stations(&s);
+    // kitchen stations (a KOT per counter) are part of the "kitchen" plan feature; otherwise one KOT
+    let sts = if crate::licence::on(conn, "kitchen") { crate::horeca::stations(&s) } else { vec![] };
     let (place, at, rows, qr) = kot_rows(conn, kot_no)?;
     if sts.is_empty() {
         let rows: Vec<(String, i64, String)> = rows.into_iter().map(|r| (r.0, r.1, r.2)).collect();

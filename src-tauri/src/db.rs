@@ -710,6 +710,8 @@ pub fn migrate_for_tests(conn: &Connection) {
     migrate(conn).unwrap();
     // tests use the plain INV-00001 numbering
     conn.execute("INSERT OR REPLACE INTO settings(key, value) VALUES ('bill_fy', '0')", []).unwrap();
+    // tests run with every plan feature (licence tests remove this to check the basic plan)
+    conn.execute("INSERT OR REPLACE INTO settings(key, value) VALUES ('feature_key', 'TEST'), ('feature_mask', '65535')", []).unwrap();
 }
 
 fn migrate(conn: &Connection) -> Res<()> {

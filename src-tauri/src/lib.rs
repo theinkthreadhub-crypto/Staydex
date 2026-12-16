@@ -326,18 +326,21 @@ fn cancel_order(db: State<Db>, order_id: i64, reason: String) -> Res<()> {
 #[tauri::command]
 fn list_qr_requests(db: State<Db>) -> Res<Vec<horeca::QrRequest>> {
     let c = lock(&db)?;
+    licence::need(&c, "qr")?;
     horeca::list_qr_requests(&c)
 }
 
 #[tauri::command]
 fn accept_qr_request(db: State<Db>, id: i64) -> Res<Option<horeca::Kot>> {
     let mut c = lock(&db)?;
+    licence::need(&c, "qr")?;
     horeca::accept_qr_request(&mut c, id)
 }
 
 #[tauri::command]
 fn reject_qr_request(db: State<Db>, id: i64) -> Res<()> {
     let c = lock(&db)?;
+    licence::need(&c, "qr")?;
     horeca::reject_qr_request(&c, id)
 }
 
@@ -624,12 +627,14 @@ fn save_web_booking(db: State<Db>, on: bool, note: String, checkin: String) -> R
 #[tauri::command]
 fn list_halls(db: State<Db>) -> Res<Vec<banquet::Hall>> {
     let c = lock(&db)?;
+    licence::need(&c, "banquet")?;
     banquet::halls(&c)
 }
 
 #[tauri::command]
 fn save_hall(db: State<Db>, hall: banquet::Hall) -> Res<i64> {
     let c = lock(&db)?;
+    licence::need(&c, "banquet")?;
     auth::can(&c, "settings")?;
     banquet::save_hall(&c, hall)
 }
@@ -637,6 +642,7 @@ fn save_hall(db: State<Db>, hall: banquet::Hall) -> Res<i64> {
 #[tauri::command]
 fn delete_hall(db: State<Db>, id: i64) -> Res<()> {
     let c = lock(&db)?;
+    licence::need(&c, "banquet")?;
     auth::can(&c, "settings")?;
     banquet::delete_hall(&c, id)
 }
@@ -644,12 +650,14 @@ fn delete_hall(db: State<Db>, id: i64) -> Res<()> {
 #[tauri::command]
 fn list_events(db: State<Db>, from: String, to: String) -> Res<Vec<banquet::EventView>> {
     let c = lock(&db)?;
+    licence::need(&c, "banquet")?;
     banquet::events(&c, &from, &to)
 }
 
 #[tauri::command]
 fn save_event(db: State<Db>, input: banquet::EventInput) -> Res<i64> {
     let c = lock(&db)?;
+    licence::need(&c, "banquet")?;
     auth::can(&c, "bookings")?;
     banquet::save_event(&c, input)
 }
@@ -657,6 +665,7 @@ fn save_event(db: State<Db>, input: banquet::EventInput) -> Res<i64> {
 #[tauri::command]
 fn set_event_status(db: State<Db>, id: i64, status: String) -> Res<()> {
     let c = lock(&db)?;
+    licence::need(&c, "banquet")?;
     auth::can(&c, "bookings")?;
     banquet::set_event_status(&c, id, &status)
 }
@@ -664,6 +673,7 @@ fn set_event_status(db: State<Db>, id: i64, status: String) -> Res<()> {
 #[tauri::command]
 fn event_payment(db: State<Db>, id: i64, kind: String, mode: String, amount: i64) -> Res<()> {
     let c = lock(&db)?;
+    licence::need(&c, "banquet")?;
     auth::can(&c, "billing")?;
     banquet::event_payment(&c, id, &kind, &mode, amount)
 }
@@ -671,18 +681,21 @@ fn event_payment(db: State<Db>, id: i64, kind: String, mode: String, amount: i64
 #[tauri::command]
 fn bill_event(db: State<Db>, id: i64, mode: String, discount: i64, split: Vec<db::Pay>) -> Res<db::BillSummary> {
     let mut c = lock(&db)?;
+    licence::need(&c, "banquet")?;
     banquet::bill_event(&mut c, id, &mode, discount, &split)
 }
 
 #[tauri::command]
 fn list_agents(db: State<Db>) -> Res<Vec<banquet::Agent>> {
     let c = lock(&db)?;
+    licence::need(&c, "agents")?;
     banquet::agents(&c)
 }
 
 #[tauri::command]
 fn save_agent(db: State<Db>, agent: banquet::Agent) -> Res<i64> {
     let c = lock(&db)?;
+    licence::need(&c, "agents")?;
     auth::can(&c, "bookings")?;
     banquet::save_agent(&c, agent)
 }
@@ -690,6 +703,7 @@ fn save_agent(db: State<Db>, agent: banquet::Agent) -> Res<i64> {
 #[tauri::command]
 fn delete_agent(db: State<Db>, id: i64) -> Res<()> {
     let c = lock(&db)?;
+    licence::need(&c, "agents")?;
     auth::can(&c, "settings")?;
     banquet::delete_agent(&c, id)
 }
@@ -697,6 +711,7 @@ fn delete_agent(db: State<Db>, id: i64) -> Res<()> {
 #[tauri::command]
 fn set_agent(db: State<Db>, kind: String, id: i64, agent: Option<i64>) -> Res<()> {
     let c = lock(&db)?;
+    licence::need(&c, "agents")?;
     auth::can(&c, "bookings")?;
     banquet::set_agent(&c, &kind, id, agent)
 }
@@ -704,6 +719,7 @@ fn set_agent(db: State<Db>, kind: String, id: i64, agent: Option<i64>) -> Res<()
 #[tauri::command]
 fn agent_commissions(db: State<Db>, only_due: bool) -> Res<Vec<banquet::Commission>> {
     let c = lock(&db)?;
+    licence::need(&c, "agents")?;
     auth::can(&c, "reports")?;
     banquet::commissions(&c, only_due)
 }
@@ -711,6 +727,7 @@ fn agent_commissions(db: State<Db>, only_due: bool) -> Res<Vec<banquet::Commissi
 #[tauri::command]
 fn pay_agent(db: State<Db>, agent_id: i64, mode: String) -> Res<i64> {
     let mut c = lock(&db)?;
+    licence::need(&c, "agents")?;
     auth::can(&c, "accounts")?;
     banquet::pay_agent(&mut c, agent_id, &mode)
 }
@@ -840,6 +857,7 @@ fn export_csv(app: tauri::AppHandle, name: String, content: String) -> Res<Strin
 fn tally_export(app: tauri::AppHandle, db: State<Db>, from: String, to: String) -> Res<(String, usize)> {
     let (xml, n) = {
         let c = lock(&db)?;
+    licence::need(&c, "tally")?;
         auth::can(&c, "reports")?;
         let r = tally::tally_xml(&c, &from, &to)?;
         db::audit(&c, "tally_export", &format!("{from} to {to} · {} bills", r.1))?;
@@ -857,6 +875,7 @@ fn tally_export(app: tauri::AppHandle, db: State<Db>, from: String, to: String) 
 fn einvoice_export(app: tauri::AppHandle, db: State<Db>, from: String, to: String) -> Res<(String, usize, Vec<String>)> {
     let (json, n, skipped) = {
         let c = lock(&db)?;
+    licence::need(&c, "tally")?;
         auth::can(&c, "reports")?;
         let r = tally::einvoice_json(&c, &from, &to)?;
         db::audit(&c, "einvoice_export", &format!("{from} to {to} · {} invoices", r.1))?;
@@ -980,8 +999,8 @@ fn licence_info(db: State<Db>) -> Res<licence::LicenceInfo> {
 #[tauri::command]
 fn apply_feature_key(db: State<Db>, key: String) -> Res<licence::LicenceInfo> {
     require_owner()?;
-    let c = lock(&db)?;
-    licence::apply(&c, &key)
+    let mut c = lock(&db)?;
+    licence::apply(&mut c, &key)
 }
 
 #[tauri::command]
@@ -1083,12 +1102,14 @@ fn cancel_purchase(db: State<Db>, id: i64) -> Res<()> {
 #[tauri::command]
 fn list_tokens(db: State<Db>) -> Res<Vec<ops::Token>> {
     let c = lock(&db)?;
+    licence::need(&c, "tokens")?;
     ops::list_tokens(&c)
 }
 
 #[tauri::command]
 fn set_token(db: State<Db>, no: i64, status: String) -> Res<()> {
     let c = lock(&db)?;
+    licence::need(&c, "tokens")?;
     ops::set_token(&c, no, &status)
 }
 
@@ -1162,6 +1183,7 @@ fn done_call(db: State<Db>, id: i64) -> Res<()> {
 #[tauri::command]
 fn qr_links(db: State<Db>) -> Res<std::collections::HashMap<i64, String>> {
     let c = lock(&db)?;
+    licence::need(&c, "qr")?;
     let mut st = c.prepare("SELECT id, qr_token FROM hrc_tables WHERE deleted_at IS NULL").map_err(db::e)?;
     let rows: Vec<(i64, String)> = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map_err(db::e)?.collect::<Result<_, _>>().map_err(db::e)?;
     Ok(rows.into_iter().filter_map(|(id, t)| relay::guest_url(&c, &t).map(|u| (id, u))).collect())
@@ -1171,6 +1193,7 @@ fn qr_links(db: State<Db>) -> Res<std::collections::HashMap<i64, String>> {
 #[tauri::command]
 fn attendance_link(db: State<Db>) -> Res<String> {
     let c = lock(&db)?;
+    licence::need(&c, "staff")?;
     auth::can(&c, "staff")?;
     let ip = lan::lan_ip().ok_or("This PC is not on a Wi-Fi / LAN network")?;
     Ok(format!("http://{ip}:{}/a/{}", lan::PORT, guestx::day_code(&c, &db::today())?))
@@ -1179,6 +1202,7 @@ fn attendance_link(db: State<Db>) -> Res<String> {
 #[tauri::command]
 fn set_att_pin(db: State<Db>, employee_id: i64, pin: String) -> Res<()> {
     let c = lock(&db)?;
+    licence::need(&c, "staff")?;
     auth::can(&c, "staff")?;
     guestx::set_att_pin(&c, employee_id, &pin)
 }
@@ -1186,6 +1210,7 @@ fn set_att_pin(db: State<Db>, employee_id: i64, pin: String) -> Res<()> {
 #[tauri::command]
 fn att_punches(db: State<Db>, day: String) -> Res<Vec<guestx::PunchRow>> {
     let c = lock(&db)?;
+    licence::need(&c, "staff")?;
     guestx::punches(&c, &day)
 }
 
@@ -1585,6 +1610,7 @@ fn kitchen_display(db: State<Db>, from: String, to: String) -> Res<Vec<horeca::K
 #[tauri::command]
 fn set_kot_status(db: State<Db>, no: i64, station: String, status: String) -> Res<()> {
     let c = lock(&db)?;
+    licence::need(&c, "kitchen")?;
     horeca::set_kot_status(&c, no, &station, &status)
 }
 
@@ -1692,18 +1718,21 @@ fn receive_due(db: State<Db>, customer: String, amount: i64, mode: String) -> Re
 #[tauri::command]
 fn save_reservation(db: State<Db>, input: biz::ResvInput) -> Res<i64> {
     let c = lock(&db)?;
+    licence::need(&c, "bookings")?;
     biz::save_reservation(&c, input)
 }
 
 #[tauri::command]
 fn list_reservations(db: State<Db>, from: String, to: String) -> Res<Vec<biz::Reservation>> {
     let c = lock(&db)?;
+    licence::need(&c, "bookings")?;
     biz::list_reservations(&c, &from, &to)
 }
 
 #[tauri::command]
 fn set_reservation_status(db: State<Db>, id: i64, status: String) -> Res<()> {
     let c = lock(&db)?;
+    licence::need(&c, "bookings")?;
     biz::set_reservation_status(&c, id, &status)
 }
 
@@ -1712,12 +1741,14 @@ fn set_reservation_status(db: State<Db>, id: i64, status: String) -> Res<()> {
 #[tauri::command]
 fn add_cash(db: State<Db>, input: biz::CashInput) -> Res<i64> {
     let c = lock(&db)?;
+    licence::need(&c, "accounts")?;
     biz::add_cash(&c, input)
 }
 
 #[tauri::command]
 fn list_cash(db: State<Db>, from: String, to: String) -> Res<Vec<biz::CashEntry>> {
     let c = lock(&db)?;
+    licence::need(&c, "accounts")?;
     biz::list_cash(&c, &from, &to)
 }
 
@@ -1725,6 +1756,7 @@ fn list_cash(db: State<Db>, from: String, to: String) -> Res<Vec<biz::CashEntry>
 fn delete_cash(db: State<Db>, id: i64) -> Res<()> {
     auth::can(&*lock(&db)?, "accounts")?;
     let c = lock(&db)?;
+    licence::need(&c, "accounts")?;
     biz::delete_cash(&c, id)
 }
 
@@ -1734,6 +1766,7 @@ fn delete_cash(db: State<Db>, id: i64) -> Res<()> {
 fn list_employees(db: State<Db>) -> Res<Vec<biz::Employee>> {
     auth::can(&*lock(&db)?, "staff")?;
     let c = lock(&db)?;
+    licence::need(&c, "staff")?;
     biz::list_employees(&c)
 }
 
@@ -1741,6 +1774,7 @@ fn list_employees(db: State<Db>) -> Res<Vec<biz::Employee>> {
 fn save_employee(db: State<Db>, input: biz::Employee) -> Res<i64> {
     auth::can(&*lock(&db)?, "staff")?;
     let c = lock(&db)?;
+    licence::need(&c, "staff")?;
     biz::save_employee(&c, input)
 }
 
@@ -1748,6 +1782,7 @@ fn save_employee(db: State<Db>, input: biz::Employee) -> Res<i64> {
 fn get_attendance(db: State<Db>, day: String) -> Res<Vec<(i64, String)>> {
     auth::can(&*lock(&db)?, "staff")?;
     let c = lock(&db)?;
+    licence::need(&c, "staff")?;
     biz::get_attendance(&c, &day)
 }
 
@@ -1755,6 +1790,7 @@ fn get_attendance(db: State<Db>, day: String) -> Res<Vec<(i64, String)>> {
 fn mark_attendance(db: State<Db>, day: String, marks: Vec<(i64, String)>) -> Res<()> {
     auth::can(&*lock(&db)?, "staff")?;
     let mut c = lock(&db)?;
+    licence::need(&c, "staff")?;
     biz::mark_attendance(&mut c, &day, marks)
 }
 
@@ -1762,6 +1798,7 @@ fn mark_attendance(db: State<Db>, day: String, marks: Vec<(i64, String)>) -> Res
 fn add_advance(db: State<Db>, employee_id: i64, amount: i64, mode: String, note: String) -> Res<()> {
     auth::can(&*lock(&db)?, "staff")?;
     let mut c = lock(&db)?;
+    licence::need(&c, "staff")?;
     biz::add_advance(&mut c, employee_id, amount, &mode, &note)
 }
 
@@ -1769,6 +1806,7 @@ fn add_advance(db: State<Db>, employee_id: i64, amount: i64, mode: String, note:
 fn salary_sheet(db: State<Db>, month: String) -> Res<Vec<biz::SalaryRow>> {
     auth::can(&*lock(&db)?, "staff")?;
     let c = lock(&db)?;
+    licence::need(&c, "staff")?;
     biz::salary_sheet(&c, &month)
 }
 
@@ -1776,6 +1814,7 @@ fn salary_sheet(db: State<Db>, month: String) -> Res<Vec<biz::SalaryRow>> {
 fn pay_salary(db: State<Db>, employee_id: i64, month: String, bonus: i64, deduction: i64, mode: String, days: Option<f64>) -> Res<i64> {
     auth::can(&*lock(&db)?, "staff")?;
     let mut c = lock(&db)?;
+    licence::need(&c, "staff")?;
     biz::pay_salary(&mut c, employee_id, &month, bonus, deduction, &mode, days)
 }
 

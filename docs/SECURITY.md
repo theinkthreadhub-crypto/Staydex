@@ -18,7 +18,7 @@ Last updated: 11 Dec 2026
 - **Cloud:** the PC uses a per-hotel sync key; new hotels get a temporary password that must be changed. Owner
   "from anywhere" links and PC-off sign-ins are checked against hashes the PC sends; signing the phone out closes
   them at the next update (≈ 24 s). Wrong keys and too many calls are limited per IP.
-- **Licence / features:** a vendor-signed feature key (ECDSA P-256, `licence.rs`); the private key never leaves the
+- **Licence / features:** a vendor-signed plan key (ECDSA P-256, `licence.rs`; features + business type, basic only without one); the private key never leaves the
   vendor and is never in git.
 
 ## Safe (what is protected)

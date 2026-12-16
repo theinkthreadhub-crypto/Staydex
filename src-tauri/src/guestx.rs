@@ -15,7 +15,8 @@ use sha2::{Digest, Sha256};
 // ---------------------------------------------------------------- QR on / off
 
 pub fn qr_on(conn: &Connection) -> bool {
-    conn.query_row("SELECT value FROM settings WHERE key='qr_on'", [], |r| r.get::<_, String>(0)).optional().ok().flatten().as_deref() != Some("0")
+    crate::licence::on(conn, "qr")
+        && conn.query_row("SELECT value FROM settings WHERE key='qr_on'", [], |r| r.get::<_, String>(0)).optional().ok().flatten().as_deref() != Some("0")
 }
 
 pub fn need_qr_on(conn: &Connection) -> Res<()> {

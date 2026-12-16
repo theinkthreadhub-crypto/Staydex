@@ -390,6 +390,9 @@ function Loyalty({ settings, canEdit, notify, onSaved }: { settings: S; canEdit:
 function Business({ settings, edition, role, notify, onSaved }: { settings: S; edition: Edition; role: string; notify: (m: string) => void; onSaved: () => void }) {
   const [type, setType] = useState<Edition>(edition)
   const can = role !== 'cashier'
+  const has = useFeatures()
+  const [locked, setLocked] = useState(false)
+  useEffect(() => { v3.licenceInfo().then((i) => setLocked(i.edition_locked)).catch(() => {}) }, [])
   return (
     <div className="flex flex-wrap items-start gap-5">
       <BusinessDetails settings={settings} canEdit={can} notify={notify} onSaved={onSaved} />
@@ -400,13 +403,14 @@ function Business({ settings, edition, role, notify, onSaved }: { settings: S; e
         <p className="text-xs text-muted-foreground">Changing type keeps all bills, menu and customers. Going to Hotel adds Rooms; Restaurant adds Tables and KOT.</p>
         <div className="grid grid-cols-3 gap-2">
           {(['retail', 'restaurant', 'hotel'] as Edition[]).map((t) => (
-            <button key={t} disabled={role !== 'owner'} onClick={() => setType(t)} className={cn('h-11 cursor-pointer rounded-xl text-sm font-semibold capitalize', type === t ? 'bg-foreground text-background' : 'bg-muted text-muted-foreground')}>{t === 'retail' ? 'Shop' : t}</button>
+            <button key={t} disabled={role !== 'owner' || locked} onClick={() => setType(t)} className={cn('h-11 cursor-pointer rounded-xl text-sm font-semibold capitalize', type === t ? 'bg-foreground text-background' : 'bg-muted text-muted-foreground')}>{t === 'retail' ? 'Shop' : t}</button>
           ))}
         </div>
-        <Button disabled={role !== 'owner' || type === edition} onClick={async () => { try { await v3.setEdition(type); notify(`Business type changed to ${type}. Reloading…`); setTimeout(() => location.reload(), 900) } catch (err) { notify(String(err)) } }}>Change business type</Button>
+        {locked && <p className="text-xs text-muted-foreground">The business type comes with your HoReCa One plan. To change it, contact HoReCa One support (92772 08955).</p>}
+        <Button disabled={role !== 'owner' || locked || type === edition} onClick={async () => { try { await v3.setEdition(type); notify(`Business type changed to ${type}. Reloading…`); setTimeout(() => location.reload(), 900) } catch (err) { notify(String(err)) } }}>Change business type</Button>
         {role !== 'owner' && <p className="text-xs text-muted-foreground">Only the owner can change this.</p>}
       </Card>
-      <Loyalty settings={settings} canEdit={can} notify={notify} onSaved={onSaved} />
+      {has('loyalty') && <Loyalty settings={settings} canEdit={can} notify={notify} onSaved={onSaved} />}
       </div>
       <DocumentsCard canEdit={can} owner={role === 'owner'} notify={notify} />
     </div>

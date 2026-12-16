@@ -140,6 +140,12 @@ pub fn owner_tick(conn: &mut Connection, last: &mut std::time::Instant) -> Res<(
     if !cfg.on || cfg.hotel.is_empty() || cfg.key.is_empty() {
         return Ok(());
     }
+    // the vendor's plan key sent from Super Admin (features + business type), checked every 10 minutes
+    if let Err(m) = plan_key(conn, &cfg) {
+        if m != "No internet" {
+            db::log_error(conn, "plan key", &m, "");
+        }
+    }
     // first: bills the owner made in the app while this PC was off
     pull_app_bills(conn, &cfg)?;
     // hotel: rooms and rates for the online booking page, and the bookings guests made there
@@ -149,13 +155,15 @@ pub fn owner_tick(conn: &mut Connection, last: &mut std::time::Instant) -> Res<(
         }
     }
     // staff mobile numbers, so the phone app finds this shop from the number alone (sent when they change)
-    let phones = staff_phones(conn);
+    let anywhere = crate::licence::on(conn, "phone");
+    let phones = if anywhere { staff_phones(conn) } else { vec![] };
     let ph = hex::encode(Sha256::digest(phones.join(",").as_bytes()));
     if ph != setting(conn, "staff_phones_hash") && call(&cfg, "/api/relay/phones", &json!({ "phones": phones })).is_ok() {
         put(conn, "staff_phones_hash", &ph)?;
     }
-    let keys = crate::mobile::remote_keys(conn);
-    let sessions = crate::mobile::cloud_sessions(conn);
+    // phone app and owner view from anywhere are part of the plan ("phone")
+    let keys = if anywhere { crate::mobile::remote_keys(conn) } else { vec![] };
+    let sessions = if anywhere { crate::mobile::cloud_sessions(conn) } else { vec![] };
     if keys.is_empty() && sessions.is_empty() {
         if setting(conn, "owner_snap_hash").is_empty() {
             return Ok(());
@@ -197,6 +205,22 @@ pub fn staff_phones(conn: &Connection) -> Vec<String> {
     out.sort();
     out.dedup();
     out
+}
+
+/// Applies the plan key the vendor made in Super Admin for this hotel (only when it is new and genuine).
+pub fn plan_key(conn: &mut Connection, cfg: &Config) -> Res<()> {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let last: u64 = setting(conn, "plan_key_checked").parse().unwrap_or(0);
+    if now.saturating_sub(last) < 600 {
+        return Ok(());
+    }
+    put(conn, "plan_key_checked", &now.to_string())?;
+    let r = call(cfg, "/api/relay/plan", &json!({}))?;
+    let key = r["key"].as_str().unwrap_or("");
+    if crate::licence::apply_from_cloud(conn, key)? {
+        db::audit(conn, "plan_key_from_cloud", "features and business type from HoReCa One support")?;
+    }
+    Ok(())
 }
 
 pub fn web_booking(conn: &mut Connection, cfg: &Config) -> Res<()> {
@@ -312,7 +336,7 @@ fn pull_app_bills(conn: &mut Connection, cfg: &Config) -> Res<()> {
 /// Off when the owner turns "Phone app over the internet" off (setting phone_cloud = 0).
 pub fn phone_on(conn: &Connection) -> bool {
     let c = cloud::config(conn);
-    c.on && !c.hotel.is_empty() && !c.key.is_empty() && setting(conn, "phone_cloud") != "0"
+    c.on && !c.hotel.is_empty() && !c.key.is_empty() && setting(conn, "phone_cloud") != "0" && crate::licence::on(conn, "phone")
 }
 
 fn forward(item: &Value) -> (u16, String, String) {
@@ -509,6 +533,35 @@ mod tests {
         web_booking(&mut c, &cfg).unwrap();
         let info = ureq::get(&format!("{url}/api/relay/b/info")).set("X-Setu-Hotel", &hotel).call().unwrap().into_string().unwrap();
         assert!(info.contains("\"on\":false"));
+    }
+
+    /// Against a local cloud (signing with a test key): the plan key made in Super Admin reaches the PC by itself and
+    /// sets the features and the business type; the owner can no longer change the type.
+    #[test]
+    #[ignore]
+    fn live_plan_key() {
+        let (url, hotel, pw, npw) = (std::env::var("CLOUD_TEST_URL").unwrap(), std::env::var("CLOUD_TEST_HOTEL").unwrap(), std::env::var("CLOUD_TEST_PW").unwrap(), std::env::var("CLOUD_TEST_NEWPW").unwrap_or_default());
+        let mut c = Connection::open_in_memory().unwrap();
+        db::migrate_for_tests(&c);
+        c.execute("DELETE FROM settings WHERE key IN ('feature_key', 'feature_mask')", []).unwrap();
+        crate::ops::set_edition(&mut c, "restaurant").unwrap();
+        crate::auth::create_user(&c, "9876543210", "Ravi", "owner", "1234").unwrap();
+        assert!(!crate::licence::on(&c, "whatsapp"));
+        cloud::link(&c, &url, &hotel, &pw, &npw).or_else(|_| cloud::link(&c, &url, &hotel, &npw, "")).unwrap();
+        let cfg = cloud::config(&c);
+        plan_key(&mut c, &cfg).unwrap();
+        let i = crate::licence::info(&c).unwrap();
+        assert_eq!(setting(&c, "edition"), "hotel");
+        assert!(i.edition_locked && i.edition == "hotel");
+        for f in ["whatsapp", "inventory", "phone", "agents", "bookings"] {
+            assert!(crate::licence::on(&c, f), "{f}");
+        }
+        for f in ["staff", "accounts", "banquet", "tally"] {
+            assert!(!crate::licence::on(&c, f), "{f}");
+        }
+        assert!(crate::ops::set_edition(&mut c, "retail").is_err());
+        // checked again only after 10 minutes; the same key is not applied twice
+        plan_key(&mut c, &cfg).unwrap();
     }
 
     /// Against a local cloud: staff numbers are published and the phone app finds the hotel from a number alone.

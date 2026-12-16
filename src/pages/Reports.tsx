@@ -1,3 +1,4 @@
+import { useFeatures as useFeaturesR } from '../lib/perms'
 import { ChevronRight, Download, FileDown, FileText, MessageCircle, Printer, Search, Send } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { Badge, Button, Card, Input, Segmented } from '../components/ui'
@@ -323,6 +324,7 @@ function BillRegister({ range, settings, notify, initial = {}, go }: { range: Ra
     const [path, n] = await v3.tallyExport(range.from, range.to)
     notify(`Tally file saved (${n} bills): ${path}`)
   })
+  const hasF = useFeaturesR()
   const einvoice = () => run('einv', async () => {
     const [path, n, skipped] = await v3.einvoiceExport(range.from, range.to)
     notify(`e-invoice file saved (${n} invoices): ${path}${skipped.length ? ` · Not included: ${skipped.join('; ')}` : ''}`)
@@ -352,8 +354,8 @@ function BillRegister({ range, settings, notify, initial = {}, go }: { range: Ra
         <div className="ml-auto flex gap-2">
           <Button variant="secondary" size="sm" disabled={!!busy || !sum} onClick={pdf}><FileDown className="size-4" aria-hidden /> {busy === 'pdf' ? 'Making…' : 'PDF'}</Button>
           <Button variant="secondary" size="sm" disabled={!!busy || !sum} onClick={excel}><Download className="size-4" aria-hidden /> {busy === 'excel' ? 'Saving…' : 'Excel'}</Button>
-          <Button variant="secondary" size="sm" disabled={!!busy || !sum} onClick={tally} title="Sales vouchers for Tally Prime (Gateway of Tally → Import → Transactions). All bills of the period."><Download className="size-4" aria-hidden /> {busy === 'tally' ? 'Saving…' : 'Tally'}</Button>
-          <Button variant="secondary" size="sm" disabled={!!busy || !sum} onClick={einvoice} title="e-invoice JSON for bills to customers with a GSTIN, for the e-invoice portal's bulk upload"><Download className="size-4" aria-hidden /> {busy === 'einv' ? 'Saving…' : 'e-invoice'}</Button>
+          {hasF('tally') && <Button variant="secondary" size="sm" disabled={!!busy || !sum} onClick={tally} title="Sales vouchers for Tally Prime (Gateway of Tally → Import → Transactions). All bills of the period."><Download className="size-4" aria-hidden /> {busy === 'tally' ? 'Saving…' : 'Tally'}</Button>}
+          {hasF('tally') && <Button variant="secondary" size="sm" disabled={!!busy || !sum} onClick={einvoice} title="e-invoice JSON for bills to customers with a GSTIN, for the e-invoice portal's bulk upload"><Download className="size-4" aria-hidden /> {busy === 'einv' ? 'Saving…' : 'e-invoice'}</Button>}
           <Button size="sm" disabled={!!busy || !sum} onClick={() => setWaOpen(true)}><MessageCircle className="size-4" aria-hidden /> WhatsApp</Button>
         </div>
       </div>

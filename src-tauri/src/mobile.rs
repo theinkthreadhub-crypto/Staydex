@@ -744,6 +744,9 @@ async fn events(State(db): State<Db>, h: HeaderMap) -> Response {
     let c = conn!(db);
     let w = signed_in!(c, h);
     need!(w, "bookings");
+    if !crate::licence::on(&c, "banquet") {
+        return ok(serde_json::json!({ "halls": [], "events": [] }));
+    }
     let from = db::today();
     let to = (chrono::Local::now().date_naive() + chrono::Duration::days(60)).to_string();
     let halls = crate::banquet::halls(&c).unwrap_or_default();
@@ -778,6 +781,9 @@ async fn add_event(State(db): State<Db>, h: HeaderMap, Json(b): Json<EventIn>) -
     let c = conn!(db);
     let w = signed_in!(c, h);
     need!(w, "bookings");
+    if let Err(m) = crate::licence::need(&c, "banquet") {
+        return err(StatusCode::FORBIDDEN, m);
+    }
     let input = crate::banquet::EventInput {
         id: 0, hall_id: b.hall_id, title: b.title, kind: "Other".into(), client: b.client, phone: b.phone, company: String::new(), gstin: String::new(),
         day: b.day, start_time: b.start, end_time: b.end, guests: b.guests, status: "enquiry".into(), hall_rate: 0, plate_rate: 0, plate_gst: 5, plates: 0,

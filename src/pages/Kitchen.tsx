@@ -106,9 +106,9 @@ export function Kitchen({ notify }: { notify: (m: string) => void }) {
               <div className="mt-3 flex items-center gap-2 border-t pt-3 text-xs text-muted-foreground">
                 <span>{(() => { const n = lines.reduce((s, l) => s + l.qty, 0); return `${n} ${n === 1 ? 'item' : 'items'}` })()}{k.user && ` · ${k.user}`}</span>
                 <Button variant="ghost" size="icon" className="ml-auto" aria-label={`Reprint KOT ${k.no}`} title="Reprint" onClick={() => reprint(k.no)}><Printer className="size-4" /></Button>
-                {st === 'cooking' && <Button size="sm" onClick={() => mark(k.no, mine, 'ready')}><Check className="size-4" aria-hidden /> Ready</Button>}
-                {st === 'ready' && <Button variant="secondary" size="sm" onClick={() => mark(k.no, mine, 'served')}>Served</Button>}
-                {st !== 'cooking' && <Button variant="ghost" size="icon" aria-label="Back to cooking" title="Back to cooking" onClick={() => mark(k.no, mine, '')}><Undo2 className="size-4" /></Button>}
+                {has('kitchen') && st === 'cooking' && <Button size="sm" onClick={() => mark(k.no, mine, 'ready')}><Check className="size-4" aria-hidden /> Ready</Button>}
+                {has('kitchen') && st === 'ready' && <Button variant="secondary" size="sm" onClick={() => mark(k.no, mine, 'served')}>Served</Button>}
+                {has('kitchen') && st !== 'cooking' && <Button variant="ghost" size="icon" aria-label="Back to cooking" title="Back to cooking" onClick={() => mark(k.no, mine, '')}><Undo2 className="size-4" /></Button>}
               </div>
             </Card>
           )

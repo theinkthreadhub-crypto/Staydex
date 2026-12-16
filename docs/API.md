@@ -88,6 +88,8 @@ PC calls carry `X-Setu-Hotel` + `X-Setu-Sync` (sync key). Public calls carry `X-
 | `POST /api/relay/book/publish` · `/book/pending` · `/book/done` | PC | Online booking: publish room types, free rooms and rates (120 nights); take guest requests; answer confirmed (rooms, total) or declined |
 | `GET /book/<HOTEL>` · `GET /api/relay/b/info` · `POST /api/relay/b/request` · `GET /api/relay/b/status` | Guest (public, 5 requests per phone per day) | Online booking page, room info, booking request, its answer |
 | `GET /r/<HOTEL>`, `/api/relay/r/snap` | owner browser | Owner read-only page (`X-Remote-Key`) |
+| `POST /api/admin/planKey` | Super Admin | `{code}` → current plan + feature list · `{code, edition, features[], business}` → signs a kind-9 plan key and keeps it for that hotel |
+| `POST /api/relay/plan` | PC (every 10 min) | The plan key made for this hotel; the PC applies it when it is new and genuine |
 | `POST /api/relay/phones` | PC | Mobile numbers of active users (hashed by the cloud, never stored as numbers) so the phone app finds the hotel from a number |
 | `POST /api/app/find` | phone app (public, 20 per IP per hour) | Mobile number → the hotels where it is the owner's number or a user's number (code and name only) |
 | `POST /api/relay/c/owner-login` | owner phone | PC-off sign-in: the owner's mobile number + cloud password → a 90-day token (lock after 5 wrong tries; cleared when the owner password changes) |

@@ -44,6 +44,9 @@ pub fn balance(conn: &Connection, phone: &str) -> i64 {
 
 /// Checks points the customer wants to use on a bill of `subtotal` paise; returns their value in paise.
 pub fn check_redeem(conn: &Connection, phone: &str, points: i64, subtotal: i64) -> Res<i64> {
+    if points > 0 && !crate::licence::on(conn, "loyalty") {
+        return Err("Loyalty points are not in your plan.".into());
+    }
     if points <= 0 {
         return Ok(0);
     }
@@ -82,6 +85,9 @@ pub fn record_redeem(tx: &Connection, bill_id: i64, phone: &str, points: i64) ->
 
 /// Points earned by a bill (written with the bill body; an edit writes them again).
 pub fn record_earn(tx: &Connection, bill_id: i64, phone: &str, total: i64) -> Res<()> {
+    if !crate::licence::on(tx, "loyalty") {
+        return Ok(());
+    }
     let p = db::phone10(phone);
     if p.is_empty() || total <= 0 {
         return Ok(());
