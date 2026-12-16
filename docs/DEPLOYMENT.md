@@ -22,6 +22,15 @@ Last updated: 11 Dec 2026
 - Most phone changes need **no new APK**: the page (`mobile.html`) comes from the PC (and the cloud copy).
   Update the download link in `src/pages/SettingsPhone.tsx` (`APP_URL`) when a new APK is released.
 
+## Setu Pro Admin app (vendor only, Android)
+
+- `admin-android/` (Kotlin + Jetpack Compose, package `com.aghanya.setuadmin`) → **Build Setu Pro Admin app**
+  (`build-admin-android.yml`) → release `setu-admin-v<versionName>`, `Setu-Pro-Admin-<ver>.apk`. Bump `versionCode` and
+  `versionName` in `admin-android/app/build.gradle.kts`.
+- Signed with repo secrets `SETU_ADMIN_KEYSTORE` / `SETU_ADMIN_KSPASS` when set; otherwise a one-time key (uninstall
+  the old app before installing a new build).
+- It uses only the cloud's existing Super Admin API (`/api/admin/*`); no cloud change is needed for it.
+
 ## Cloud
 
 - Repo `theinkthreadhub-crypto/hotel-erp`, folder `cloud/`. A push to branch `ccr-89eaafa4-mxbfj2`

@@ -20,6 +20,10 @@ Last updated: 11 Dec 2026
   them at the next update (≈ 24 s). Wrong keys and too many calls are limited per IP.
 - **Licence / features:** a vendor-signed plan key (ECDSA P-256, `licence.rs`; features + business type, basic only without one); the private key never leaves the
   vendor and is never in git.
+- **Setu Pro Admin app (vendor):** signs in with the Super Admin Key (+ authenticator code when that is on), the same
+  lock-out after wrong keys as the web page. The key and the 30-day authenticator session are stored encrypted with an
+  Android Keystore key (cannot be copied off the phone), no backup, screenshots blocked, and the phone's own screen
+  lock (fingerprint / PIN) is asked each time it opens. Only https to the cloud. Never install it on a client's phone.
 
 ## Safe (what is protected)
 

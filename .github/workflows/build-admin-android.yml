@@ -1,0 +1,66 @@
+# Builds the Setu Pro Admin app (vendor only): native Android (Kotlin + Jetpack Compose) for the Super Admin.
+# It uses the Setu cloud Super Admin API (/api/admin/*) with the Admin Key; no client ever gets this app.
+# Download: Releases -> setu-admin-v<version> -> Setu-Pro-Admin-<version>.apk
+# Signed with repo secrets SETU_ADMIN_KEYSTORE (base64 PKCS12) + SETU_ADMIN_KSPASS, so updates install over the old app.
+name: Build Setu Pro Admin app
+
+on:
+  push:
+    branches: [setu-desktop]
+    paths: ['admin-android/**', '.github/workflows/build-admin-android.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: admin-android
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.14.3'
+      - name: Build and sign
+        env:
+          KS_B64: ${{ secrets.SETU_ADMIN_KEYSTORE }}
+          KSPASS: ${{ secrets.SETU_ADMIN_KSPASS }}
+        run: |
+          set -e
+          gradle --no-daemon assembleRelease
+          BT="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
+          B=build; mkdir -p $B
+          "$BT/zipalign" -f 4 app/build/outputs/apk/release/app-release-unsigned.apk $B/aligned.apk
+          if [ -n "$KS_B64" ] && [ -n "$KSPASS" ]; then
+            echo "$KS_B64" | base64 -d > $B/key.p12
+          else
+            echo "::warning::SETU_ADMIN_KEYSTORE / SETU_ADMIN_KSPASS not set: signing with a one-time key (the next build will need an uninstall first)."
+            KSPASS=$(openssl rand -hex 16)
+            keytool -genkeypair -keystore $B/key.p12 -storetype PKCS12 -storepass "$KSPASS" -alias setuadmin -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Setu Pro Admin, O=Aghanya Devanya Enterprises, C=IN"
+          fi
+          V=$(grep -o 'versionName = "[^"]*"' app/build.gradle.kts | cut -d'"' -f2)
+          "$BT/apksigner" sign --ks $B/key.p12 --ks-pass "pass:$KSPASS" --out "Setu-Pro-Admin-$V.apk" $B/aligned.apk
+          "$BT/apksigner" verify "Setu-Pro-Admin-$V.apk"
+          rm -f $B/key.p12
+          echo "V=$V" >> "$GITHUB_ENV"
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          T="setu-admin-v$V"
+          sha256sum "Setu-Pro-Admin-$V.apk" | tee "Setu-Pro-Admin-$V.apk.sha256"
+          if gh release view "$T" > /dev/null 2>&1; then
+            gh release upload "$T" "Setu-Pro-Admin-$V.apk" "Setu-Pro-Admin-$V.apk.sha256" --clobber
+          else
+            gh release create "$T" "Setu-Pro-Admin-$V.apk" "Setu-Pro-Admin-$V.apk.sha256" --target "$GITHUB_SHA" --title "Setu Pro Admin app v$V" \
+              --notes "Super Admin on the phone (vendor only): clients, renewals and payments, plan keys, live status of every counter PC and support tickets. Sign in with the Super Admin Key."
+          fi
