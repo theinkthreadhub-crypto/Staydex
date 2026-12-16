@@ -83,9 +83,8 @@ fun ClientsScreen(app: AppState) {
 fun Client.planLine(): String = when {
     lifetime -> "Lifetime licence"
     until <= 0 -> "No end date"
-    daysLeft < 0 -> "Ended ${-daysLeft} days ago"
-    daysLeft == 0L -> "Ends today"
-    else -> "$daysLeft days left"
+    daysLeft < 0 -> "Ended " + if (daysLeft == -1L) "yesterday" else "${-daysLeft} days ago"
+    else -> plural(daysLeft, "day") + " left"
 }
 
 fun Client.syncLine(): String = when {

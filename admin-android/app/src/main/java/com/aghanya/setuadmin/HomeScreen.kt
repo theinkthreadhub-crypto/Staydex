@@ -120,9 +120,9 @@ fun HomeScreen(app: AppState) {
 
 @Composable
 fun Stat(label: String, n: Int, icon: ImageVector, color: Color, modifier: Modifier, onClick: () -> Unit) {
-    SCard(modifier.height(118.dp), onClick = onClick) {
+    SCard(modifier, onClick = onClick) {
         IconTile(icon, color)
-        Spacer(Modifier.weight(1f))
+        Spacer(Modifier.height(12.dp))
         Text("$n", style = MaterialTheme.typography.headlineLarge, color = T.text)
         Text(label, style = MaterialTheme.typography.labelMedium, color = T.sub, maxLines = 1)
     }

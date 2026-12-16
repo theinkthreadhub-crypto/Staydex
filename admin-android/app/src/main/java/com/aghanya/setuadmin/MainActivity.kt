@@ -136,8 +136,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
         super.onCreate(savedInstanceState)
-        // Keys and client data never show in screenshots or the recent-apps preview
-        window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
+        // Keys and client data never show in screenshots or the recent-apps preview (release builds)
+        if (!BuildConfig.DEBUG) window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
         enableEdgeToEdge(statusBarStyle = SystemBarStyle.auto(Color.Transparent.hashCode(), Color.Transparent.hashCode()))
         app = AppState(Store(this), applicationContext)
         app.reset(if (app.store.adminKey.isEmpty()) Screen.Login else Screen.Locked)

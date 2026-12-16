@@ -40,7 +40,7 @@ class Client(val o: JSONObject) {
     val plan: String = o.optString("plan")
     val btype: String = o.optString("btype")
     val tier: String = o.optString("tier")
-    val version: String = o.optString("version")
+    val version: String = o.optString("appv")
     val iid: String = o.optString("iid")
     val offline: Boolean = o.optInt("offmode", 0) == 1 || o.optString("offmode") == "1"
     val lic: String = o.optString("lic")
@@ -55,7 +55,8 @@ class Client(val o: JSONObject) {
     /** When the plan ends: the cloud's paid-until, or the licence date of an offline hotel. */
     val until: Long get() = if (offline && lic.isNotEmpty() && !lifetime) runCatching { Instant.parse(lic).toEpochMilli() }.getOrDefault(0)
         else o.optLong("paid_until", 0)
-    val daysLeft: Long get() = Math.floorDiv(until - System.currentTimeMillis(), DAY)
+    /** Whole days left, rounded up (a 7-day trial shows 7 on its first day); negative once it has ended. */
+    val daysLeft: Long get() = (until - System.currentTimeMillis()).let { if (it >= 0) (it + DAY - 1) / DAY else -((-it + DAY - 1) / DAY) }
 
     val state: State get() = when {
         status == "suspended" -> State.Suspended

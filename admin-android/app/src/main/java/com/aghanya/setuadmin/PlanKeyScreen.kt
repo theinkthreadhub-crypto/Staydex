@@ -95,7 +95,7 @@ fun PlanKeyScreen(app: AppState, code: String) {
                         if (i > 0) Divider()
                         Row(Modifier.fillMaxWidth().clickable { if (k in on) on.remove(k) else on.add(k) }.padding(horizontal = 10.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically) {
-                            Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, color = T.text)
+                            Text(label, Modifier.weight(1f).padding(end = 12.dp), style = MaterialTheme.typography.bodyLarge, color = T.text)
                             SetuSwitch(k in on) { v -> if (v) on.add(k) else on.remove(k) }
                         }
                     }
