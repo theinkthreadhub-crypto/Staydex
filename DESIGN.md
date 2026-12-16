@@ -210,6 +210,12 @@ with dot (green veg, red non-veg) · status colours as in §6.
 | Owner read-only page | cloud `owner-page.html` (repo hotel-erp) | Same cards as the phone Home: Sale today, Yesterday / This month pair, Running now, Bills today, orange note when the PC is quiet for 5 min |
 | Android app (native, 2.0) | `android/app/src/main/java/com/aghanya/horecaone/` (Kotlin + Jetpack Compose) | See the native kit below |
 
+**Product logo (owner-approved 16 Dec 2026): "Cloche One".** A white serving cloche whose knob is a 1, on a Setu-blue
+(`#0071E3`) tile with radius 27/120; wordmark "HoReCa **One**" in Plus Jakarta Sans 800 (One in blue), tagline "Hotel ·
+Restaurant · Café". Files in `brand/` (SVG mark, app icon SVG and 1024 px PNG); used for the Windows app and installer
+icons (`src-tauri/icons`), the Android launcher icon and connect screen (`res/drawable/ic_logo.xml`) and the favicon.
+One-colour version: the same mark on `#1D1D1F`. The client's own shop logo still goes on bills and the top bar.
+
 **Native Android app (2.0, owner-approved 16 Dec 2026).** The phone app is a real Android app, not a web page: same tokens
 and the same look as the desktop, drawn with Compose. Kit (`Theme.kt`, `Ui.kt`): page `#F5F5F7` / black, cards white /
 `#1C1C1E` radius 24 dp with the soft shadow (none in dark), Plus Jakarta Sans (`res/font/jakarta.ttf`), accent `#0071E3` /

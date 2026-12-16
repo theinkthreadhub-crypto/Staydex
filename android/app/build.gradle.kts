@@ -11,8 +11,8 @@ android {
         applicationId = "com.aghanya.horecaone"
         minSdk = 24
         targetSdk = 35
-        versionCode = 5
-        versionName = "2.1.0"
+        versionCode = 6
+        versionName = "2.1.1"
     }
     buildTypes {
         release {

@@ -27,7 +27,6 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.Backspace
 import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.Phone
-import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -56,7 +55,7 @@ import org.json.JSONObject
 @Composable
 private fun Brand(sub: String) {
     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth().padding(top = 36.dp, bottom = 24.dp)) {
-        IconTile(Icons.Rounded.Storefront, Tile.blue, 72.dp)
+        androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(R.drawable.ic_logo), "HoReCa One", Modifier.size(76.dp))
         Spacer(Modifier.height(16.dp))
         Text("HoReCa One", style = MaterialTheme.typography.headlineLarge, color = T.text)
         Spacer(Modifier.height(4.dp))
