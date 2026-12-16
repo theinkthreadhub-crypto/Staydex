@@ -148,6 +148,12 @@ pub fn owner_tick(conn: &mut Connection, last: &mut std::time::Instant) -> Res<(
             db::log_error(conn, "online booking", &m, "");
         }
     }
+    // staff mobile numbers, so the phone app finds this shop from the number alone (sent when they change)
+    let phones = staff_phones(conn);
+    let ph = hex::encode(Sha256::digest(phones.join(",").as_bytes()));
+    if ph != setting(conn, "staff_phones_hash") && call(&cfg, "/api/relay/phones", &json!({ "phones": phones })).is_ok() {
+        put(conn, "staff_phones_hash", &ph)?;
+    }
     let keys = crate::mobile::remote_keys(conn);
     let sessions = crate::mobile::cloud_sessions(conn);
     if keys.is_empty() && sessions.is_empty() {
@@ -182,6 +188,17 @@ pub fn owner_tick(conn: &mut Connection, last: &mut std::time::Instant) -> Res<(
 /// Online booking page (`/book/<HOTEL>`): publishes room types, free rooms and rates for the next 120 nights
 /// when they change (or every 30 minutes), then books the requests guests sent — free rooms of that type
 /// for every night, or a polite "sold out". The guest gets the WhatsApp confirmation like any booking.
+/// Mobile numbers of active users (owner, managers, staff) that can sign in to the phone app.
+pub fn staff_phones(conn: &Connection) -> Vec<String> {
+    let mut out: Vec<String> = conn
+        .prepare("SELECT phone FROM users WHERE active=1 AND length(phone) >= 10")
+        .and_then(|mut st| st.query_map([], |r| r.get::<_, String>(0)).map(|rows| rows.flatten().map(|p| db::phone10(&p)).filter(|p| p.len() == 10).collect()))
+        .unwrap_or_default();
+    out.sort();
+    out.dedup();
+    out
+}
+
 pub fn web_booking(conn: &mut Connection, cfg: &Config) -> Res<()> {
     let on = setting(conn, "web_booking_on") == "1";
     if !on {
@@ -255,10 +272,10 @@ fn book_request(conn: &mut Connection, it: &Value) -> Res<(Vec<String>, i64)> {
     if rooms.len() == 1 {
         crate::biz::save_reservation(
             conn,
-            crate::biz::ResvInput { id: None, kind: "room".into(), guest: guest.clone(), phone: phone.clone(), party: it["guests"].as_i64().unwrap_or(2).clamp(1, 20), table_id: None, room_id: Some(rooms[0]), start_at: format!("{start}T{time}"), nights, advance: 0, note, group: String::new(), source: "Website".into(), rate: avg },
+            crate::biz::ResvInput { id: None, kind: "room".into(), guest: guest.clone(), phone: phone.clone(), party: it["guests"].as_i64().unwrap_or(2).clamp(1, 20), table_id: None, room_id: Some(rooms[0]), start_at: format!("{start}T{time}"), nights, advance: 0, note, group: String::new(), source: "Website".into(), rate: avg, agent_id: None },
         )?;
     } else {
-        crate::pms::save_group(conn, crate::pms::GroupInput { guest: guest.clone(), phone, start_at: format!("{start}T{time}"), nights, rooms: rooms.clone(), advance: 0, note, group: String::new(), source: "Website".into(), rate: avg })?;
+        crate::pms::save_group(conn, crate::pms::GroupInput { guest: guest.clone(), phone, start_at: format!("{start}T{time}"), nights, rooms: rooms.clone(), advance: 0, note, group: String::new(), source: "Website".into(), rate: avg, agent_id: None })?;
     }
     let nos: Vec<String> = rooms.iter().filter_map(|r| conn.query_row("SELECT no FROM hrc_rooms WHERE id=?1", params![r], |x| x.get(0)).ok()).collect();
     db::audit(conn, "online_booking", &format!("{guest} · {count} × {ty} from {start} · {nights} nights"))?;
@@ -492,6 +509,29 @@ mod tests {
         web_booking(&mut c, &cfg).unwrap();
         let info = ureq::get(&format!("{url}/api/relay/b/info")).set("X-Setu-Hotel", &hotel).call().unwrap().into_string().unwrap();
         assert!(info.contains("\"on\":false"));
+    }
+
+    /// Against a local cloud: staff numbers are published and the phone app finds the hotel from a number alone.
+    #[test]
+    #[ignore]
+    fn live_phone_find() {
+        let (url, hotel, pw, npw) = (std::env::var("CLOUD_TEST_URL").unwrap(), std::env::var("CLOUD_TEST_HOTEL").unwrap(), std::env::var("CLOUD_TEST_PW").unwrap(), std::env::var("CLOUD_TEST_NEWPW").unwrap_or_default());
+        let mut c = Connection::open_in_memory().unwrap();
+        db::migrate_for_tests(&c);
+        horeca::seed(&mut c, true).unwrap();
+        cloud::link(&c, &url, &hotel, &pw, &npw).or_else(|_| cloud::link(&c, &url, &hotel, &npw, "")).unwrap();
+        crate::auth::create_user(&c, "9000022222", "Ramesh", "cashier", "4321").unwrap();
+        assert!(staff_phones(&c).contains(&"9000022222".to_string()));
+        let mut last = std::time::Instant::now() - std::time::Duration::from_secs(3600);
+        owner_tick(&mut c, &mut last).unwrap();
+        let find = |p: &str| ureq::post(&format!("{url}/api/app/find")).send_string(&json!({ "phone": p }).to_string()).unwrap().into_string().unwrap();
+        let r = find("9000022222");
+        assert!(r.contains(&hotel), "{r}");
+        assert!(!find("9000033333").contains(&hotel));
+        // the number is removed when the user is switched off
+        c.execute("UPDATE users SET active=0 WHERE phone='9000022222'", []).unwrap();
+        owner_tick(&mut c, &mut last).unwrap();
+        assert!(!find("9000022222").contains(&hotel));
     }
 
     /// Against a local cloud: the owner's "from anywhere" link opens the snapshot and closes on sign-out.

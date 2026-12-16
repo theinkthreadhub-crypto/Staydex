@@ -626,6 +626,83 @@ const MIGRATIONS: &[&str] = &[
         cash         INTEGER NOT NULL,
         online       INTEGER NOT NULL
      );",
+    // v23: banquet & events, travel agents and their commission, guest ID photos
+    "CREATE TABLE halls (
+        id         INTEGER PRIMARY KEY,
+        name       TEXT NOT NULL,
+        capacity   INTEGER NOT NULL DEFAULT 100,
+        rate       INTEGER NOT NULL DEFAULT 0,          -- paise per event, before GST
+        gst        INTEGER NOT NULL DEFAULT 18,
+        deleted_at TEXT
+     );
+     CREATE TABLE events (
+        id          INTEGER PRIMARY KEY,
+        hall_id     INTEGER NOT NULL REFERENCES halls(id),
+        title       TEXT NOT NULL,
+        kind        TEXT NOT NULL DEFAULT 'Other',
+        client      TEXT NOT NULL,
+        phone       TEXT NOT NULL DEFAULT '',
+        company     TEXT NOT NULL DEFAULT '',
+        gstin       TEXT NOT NULL DEFAULT '',
+        day         TEXT NOT NULL,                      -- YYYY-MM-DD
+        start_time  TEXT NOT NULL,                      -- HH:MM
+        end_time    TEXT NOT NULL,
+        guests      INTEGER NOT NULL DEFAULT 0,
+        status      TEXT NOT NULL DEFAULT 'enquiry' CHECK (status IN ('enquiry','tentative','confirmed','done','cancelled')),
+        hall_rate   INTEGER NOT NULL DEFAULT 0,
+        hall_gst    INTEGER NOT NULL DEFAULT 18,
+        plate_rate  INTEGER NOT NULL DEFAULT 0,         -- food per plate, before GST
+        plate_gst   INTEGER NOT NULL DEFAULT 5,
+        plates      INTEGER NOT NULL DEFAULT 0,
+        extras      TEXT NOT NULL DEFAULT '[]',         -- JSON [{name, amount, gst}]
+        menu        TEXT NOT NULL DEFAULT '',
+        notes       TEXT NOT NULL DEFAULT '',
+        bill_id     INTEGER REFERENCES bills(id),
+        created_at  TEXT NOT NULL,
+        updated_at  TEXT NOT NULL,
+        user        TEXT NOT NULL DEFAULT ''
+     );
+     CREATE INDEX idx_events_day ON events(day);
+     CREATE TABLE event_payments (
+        id       INTEGER PRIMARY KEY,
+        event_id INTEGER NOT NULL REFERENCES events(id),
+        kind     TEXT NOT NULL CHECK (kind IN ('advance','refund')),
+        mode     TEXT NOT NULL,
+        amount   INTEGER NOT NULL CHECK (amount > 0),
+        at       TEXT NOT NULL,
+        user     TEXT NOT NULL DEFAULT ''
+     );
+     CREATE TABLE agents (
+        id         INTEGER PRIMARY KEY,
+        name       TEXT NOT NULL,
+        phone      TEXT NOT NULL DEFAULT '',
+        gstin      TEXT NOT NULL DEFAULT '',
+        pct        INTEGER NOT NULL DEFAULT 10,         -- commission % of room rent (before GST)
+        deleted_at TEXT
+     );
+     ALTER TABLE reservations ADD COLUMN agent_id INTEGER REFERENCES agents(id);
+     ALTER TABLE hrc_stays ADD COLUMN agent_id INTEGER REFERENCES agents(id);
+     CREATE TABLE agent_commissions (
+        id       INTEGER PRIMARY KEY,
+        agent_id INTEGER NOT NULL REFERENCES agents(id),
+        stay_id  INTEGER NOT NULL REFERENCES hrc_stays(id),
+        bill_id  INTEGER REFERENCES bills(id),
+        guest    TEXT NOT NULL DEFAULT '',
+        base     INTEGER NOT NULL,
+        pct      INTEGER NOT NULL,
+        amount   INTEGER NOT NULL,
+        status   TEXT NOT NULL DEFAULT 'due' CHECK (status IN ('due','paid','cancelled')),
+        at       TEXT NOT NULL,
+        paid_at  TEXT,
+        mode     TEXT NOT NULL DEFAULT ''
+     );
+     CREATE UNIQUE INDEX idx_agent_comm_stay ON agent_commissions(stay_id);
+     CREATE TABLE guest_ids (
+        stay_id INTEGER PRIMARY KEY REFERENCES hrc_stays(id),
+        file    TEXT NOT NULL,
+        data    BLOB NOT NULL,
+        at      TEXT NOT NULL
+     );",
 ];
 
 #[cfg(test)]

@@ -2,7 +2,8 @@ import { BedDouble, CalendarPlus, Check, ChevronLeft, ChevronRight, Phone, Utens
 import { useCallback, useEffect, useState } from 'react'
 import { shift, today } from '../components/DateRange'
 import { Badge, Button, Card, Input, Segmented } from '../components/ui'
-import { v2, v3, type Bar, type Edition, type Reservation, type ResvInput, type RoomCalendar, type RoomView, type TableView } from '../lib/api'
+import { Banquet } from './Banquet'
+import { v2, v3, v5, type Agent, type Bar, type Edition, type Reservation, type ResvInput, type RoomCalendar, type RoomView, type TableView } from '../lib/api'
 import { cn, inr } from '../lib/utils'
 import type { CheckInPrefill } from './Rooms'
 import { Field } from './Setup'
@@ -25,10 +26,12 @@ export function Bookings({ edition, notify, onCheckIn, onOpenTable }: { edition:
   const [rooms, setRooms] = useState<RoomView[]>([])
   const blank = (): ResvInput & { date: string; time: string; advanceRs: string; rooms: number[]; rateRs: string } => ({
     kind: hotel ? 'room' : 'table', guest: '', phone: '', party: 2, table_id: null, room_id: null, start_at: '', nights: 1, advance: 0, note: '', date: today(), time: hotel ? '12:00' : '20:00', advanceRs: '',
-    rooms: [], rateRs: '', source: 'Phone', group: '',
+    rooms: [], rateRs: '', source: 'Phone', group: '', agent_id: null,
   })
   const [f, setF] = useState(blank)
-  const [view, setView] = useState<'List' | 'Calendar'>(hotel ? 'Calendar' : 'List')
+  const [view, setView] = useState<'List' | 'Calendar' | 'Banquet'>(hotel ? 'Calendar' : 'List')
+  const [agents, setAgents] = useState<Agent[]>([])
+  useEffect(() => { if (hotel) v5.agents().then(setAgents).catch(() => {}) }, [hotel])
   // suggested rate for the first room and these nights (rate rules)
   const [suggest, setSuggest] = useState(0)
   const firstRoom = f.rooms[0] ?? f.room_id
@@ -53,7 +56,7 @@ export function Bookings({ edition, notify, onCheckIn, onOpenTable }: { edition:
       const rate = typed || (suggest && suggest !== base ? suggest : 0)
       const chosen = f.kind === 'room' ? (f.rooms.length ? f.rooms : f.room_id ? [f.room_id] : []) : []
       if (chosen.length > 1) {
-        await v2.saveGroupBooking({ guest: f.guest, phone: f.phone, start_at: `${f.date}T${f.time}`, nights: f.nights, rooms: chosen, advance, note: f.note, group: f.group, source: f.source, rate: typed })
+        await v2.saveGroupBooking({ guest: f.guest, phone: f.phone, start_at: `${f.date}T${f.time}`, nights: f.nights, rooms: chosen, advance, note: f.note, group: f.group, source: f.source, rate: typed, agent_id: f.agent_id })
       } else {
         await v3.saveReservation({ ...f, room_id: f.kind === 'room' ? chosen[0] ?? null : null, start_at: `${f.date}T${f.time}`, advance, rate })
       }
@@ -89,12 +92,13 @@ export function Bookings({ edition, notify, onCheckIn, onOpenTable }: { edition:
           <p className="text-sm font-semibold text-muted-foreground">{upcoming} upcoming booking{upcoming === 1 ? '' : 's'}</p>
           <h1 className="mt-1 text-[34px] leading-tight font-extrabold tracking-[-0.035em]">Bookings</h1>
         </div>
-        {hotel && <Segmented options={['Calendar', 'List'] as const} value={view} onChange={setView} className="ml-auto min-w-[200px]" />}
+        {hotel && <Segmented options={['Calendar', 'List', 'Banquet'] as const} value={view} onChange={setView} className="ml-auto min-w-[300px]" />}
         {view === 'List' && <Segmented options={['Next 7 days', 'Next 30 days'] as const} value={days === 7 ? 'Next 7 days' : 'Next 30 days'} onChange={(v) => setDays(v === 'Next 7 days' ? 7 : 30)} className={cn('min-w-[280px]', !hotel && 'ml-auto')} />}
       </header>
       <div className="flex flex-wrap items-start gap-5">
+        {view === 'Banquet' && <div className="w-full"><Banquet notify={notify} /></div>}
         {view === 'Calendar' && <RoomCal key={calKey} notify={notify} onPick={(room, d) => setF((x) => ({ ...x, kind: 'room', room_id: room, rooms: [room], date: d, time: '12:00' }))} onChanged={load} />}
-        <div className={cn('flex min-w-0 flex-[999_1_520px] flex-col gap-4', view === 'Calendar' && 'hidden')}>
+        <div className={cn('flex min-w-0 flex-[999_1_520px] flex-col gap-4', view !== 'List' && 'hidden')}>
           {Object.keys(groups).sort().map((d) => (
             <Card key={d} className="p-4">
               <p className="mb-2 px-2 text-sm font-extrabold">{dayTitle(d)}</p>
@@ -124,7 +128,7 @@ export function Bookings({ edition, notify, onCheckIn, onOpenTable }: { edition:
           {!list.length && <Card className="p-10 text-center text-sm text-muted-foreground">No bookings in this period.</Card>}
         </div>
 
-        <Card className="flex min-w-0 flex-[1_1_340px] max-w-[440px] flex-col gap-3 p-6">
+        <Card className={cn('flex min-w-0 flex-[1_1_340px] max-w-[440px] flex-col gap-3 p-6', view === 'Banquet' && 'hidden')}>
           <h2 className="flex items-center gap-2 text-xl font-extrabold"><CalendarPlus className="size-5 text-primary" aria-hidden /> New booking</h2>
           {hotel && <Segmented options={['Room', 'Table'] as const} value={f.kind === 'room' ? 'Room' : 'Table'} onChange={(v) => { const k = v === 'Room' ? 'room' : 'table'; setF({ ...f, kind: k, time: k === 'room' ? '12:00' : '20:00' }) }} />}
           <Field label="Guest name *"><Input value={f.guest} onChange={(e) => setF({ ...f, guest: e.target.value })} /></Field>
@@ -153,6 +157,14 @@ export function Bookings({ edition, notify, onCheckIn, onOpenTable }: { edition:
                   </select>
                 </Field>
               </div>
+              {f.source === 'Travel agent' && agents.length > 0 && (
+                <Field label="Travel agent">
+                  <select value={f.agent_id ?? ''} onChange={(e) => setF({ ...f, agent_id: e.target.value ? Number(e.target.value) : null })} className="h-11 cursor-pointer rounded-xl bg-muted px-3 text-sm">
+                    <option value="">Choose agent</option>
+                    {agents.map((a) => <option key={a.id} value={a.id}>{a.name} · {a.pct}%</option>)}
+                  </select>
+                </Field>
+              )}
               {f.rooms.length > 1 && <Field label="Group name"><Input value={f.group} placeholder={f.guest || 'Sharma wedding'} onChange={(e) => setF({ ...f, group: e.target.value })} /></Field>}
             </>
           ) : (

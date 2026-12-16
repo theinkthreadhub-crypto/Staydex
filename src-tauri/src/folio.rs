@@ -556,6 +556,8 @@ pub fn check_out(conn: &mut Connection, c: CheckOutInput) -> Res<Vec<BillSummary
     if let Some(id) = first_bill {
         crate::horeca::queue_bill_whatsapp(&tx, id, &s.phone)?;
     }
+    // a guest who came through a travel agent: the agent's commission on the room rent
+    crate::banquet::record_commission(&tx, c.stay_id)?;
     tx.commit().map_err(e)?;
     Ok(bills)
 }

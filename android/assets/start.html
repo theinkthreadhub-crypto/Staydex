@@ -35,8 +35,9 @@ input{width:100%;height:50px;border:0;border-radius:14px;background:#F2F2F7;padd
   </div>
   <div class="card">
     <b>Over the internet</b>
-    <p style="margin-top:4px">Shop code from the PC: Settings → Phone app (needs Cloud sync on the PC)</p>
-    <input id="code" placeholder="Shop code, e.g. SHUBH057" autocomplete="off" autocapitalize="characters" maxlength="12">
+    <p style="margin-top:4px">Your mobile number: the owner's number or the number the owner added for you (needs Cloud sync on the PC)</p>
+    <input id="code" placeholder="Mobile number" inputmode="tel" autocomplete="tel" maxlength="13">
+    <div id="pick"></div>
     <div class="err" id="cerr"></div>
     <button class="btn" id="cgo" type="button">Open over internet</button>
   </div>
@@ -84,15 +85,37 @@ async function scan() {
   if (hits.length === 1 && !saved) bridge.open(hits[0].addr)
 }
 $('again').onclick = scan
-$('cgo').onclick = () => {
-  const c = $('code').value.trim().toUpperCase().replace(/[^A-Z0-9]/g, '')
-  if (c.length < 4) return ($('cerr').textContent = 'Enter the shop code shown on the PC')
-  bridge.saveCloud(CLOUD_URL, c); bridge.openCloud()
+const openShop = (code, ph) => { bridge.saveCloud(CLOUD_URL, code); if (bridge.openCloudAs) bridge.openCloudAs(ph || ''); else bridge.openCloud() }
+// Mobile number → the shop(s) on it (owner number, or a staff number the owner added). A shop code still works too.
+$('cgo').onclick = async () => {
+  const v = $('code').value.trim()
+  const ph = v.replace(/\D/g, '').replace(/^(91|0)(?=\d{10}$)/, '')
+  $('cerr').textContent = ''; $('pick').innerHTML = ''
+  if (/[A-Za-z]/.test(v)) {
+    const c = v.toUpperCase().replace(/[^A-Z0-9]/g, '')
+    if (c.length < 4) return ($('cerr').textContent = 'Enter your mobile number')
+    return openShop(c, '')
+  }
+  if (!/^[6-9]\d{9}$/.test(ph)) return ($('cerr').textContent = 'Enter your 10-digit mobile number')
+  $('cgo').disabled = true; $('cerr').textContent = 'Finding your shop…'
+  try {
+    const r = await fetch(CLOUD_URL + '/api/app/find', { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ phone: ph }), cache: 'no-store' })
+    const d = await r.json().catch(() => ({}))
+    if (!r.ok) throw new Error(d.error || 'Please try again')
+    const list = d.hotels || []
+    if (!list.length) throw new Error('No shop has this mobile number. Ask the owner to add your number on the PC (Staff) with Cloud sync on.')
+    $('cerr').textContent = ''
+    try { localStorage.setItem('ho_find_phone', ph) } catch {}
+    if (list.length === 1) return openShop(list[0].code, ph)
+    $('pick').innerHTML = list.map((h, i) => `<button class="shop" type="button" data-h="${i}"><span style="flex:1"><b>${esc(h.name)}</b><span>${esc(h.code)}</span></span><span>Open ›</span></button>`).join('')
+    $('pick').querySelectorAll('[data-h]').forEach((b) => (b.onclick = () => openShop(list[+b.dataset.h].code, ph)))
+  } catch (e) { $('cerr').textContent = e.message === 'Failed to fetch' ? 'No internet. Check mobile data and try again.' : e.message } finally { $('cgo').disabled = false }
 }
 // Each start: the shop PC on the Wi-Fi if it answers, otherwise over the internet (if this phone knows the shop)
 async function route() {
   const known = bridge.cloud()
-  if (known) $('code').value = known.split('/m/')[1] || ''
+  try { $('code').value = localStorage.getItem('ho_find_phone') || '' } catch {}
+  if (!$('code').value && known) $('code').value = known.split('/m/')[1] || ''
   const saved = (bridge.saved() || '').replace(/^http:\/\//, '').replace(/\/.*$/, '')
   if (saved && /^\d+\.\d+\.\d+\.\d+$/.test(bridge.wifiIp())) {
     $('state').textContent = 'Connecting to the shop PC…'

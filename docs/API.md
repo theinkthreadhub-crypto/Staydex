@@ -53,6 +53,7 @@ Header `X-Setu-Token` (from login). The same calls come over the cloud as `/api/
 | POST | `/m/api/item/:id` | Change an item's price or sold out | `menu` |
 | POST | `/m/api/remote` | Owner "from anywhere" link (needs cloud) | `reports`, owner / manager |
 | POST | `/m/api/attendance` | IN / OUT with attendance PIN (refused over the cloud) | signed in |
+| GET · POST | `/m/api/events` | Banquet: halls and events of the next 60 days · take an event enquiry (hall, date, time, guests) | `bookings` |
 
 ## 3. Guests and staff on the Wi-Fi (`src-tauri/src/lan.rs`)
 
@@ -87,6 +88,9 @@ PC calls carry `X-Setu-Hotel` + `X-Setu-Sync` (sync key). Public calls carry `X-
 | `POST /api/relay/book/publish` · `/book/pending` · `/book/done` | PC | Online booking: publish room types, free rooms and rates (120 nights); take guest requests; answer confirmed (rooms, total) or declined |
 | `GET /book/<HOTEL>` · `GET /api/relay/b/info` · `POST /api/relay/b/request` · `GET /api/relay/b/status` | Guest (public, 5 requests per phone per day) | Online booking page, room info, booking request, its answer |
 | `GET /r/<HOTEL>`, `/api/relay/r/snap` | owner browser | Owner read-only page (`X-Remote-Key`) |
+| `POST /api/relay/phones` | PC | Mobile numbers of active users (hashed by the cloud, never stored as numbers) so the phone app finds the hotel from a number |
+| `POST /api/app/find` | phone app (public, 20 per IP per hour) | Mobile number → the hotels where it is the owner's number or a user's number (code and name only) |
+| `POST /api/relay/c/owner-login` | owner phone | PC-off sign-in: the owner's mobile number + cloud password → a 90-day token (lock after 5 wrong tries; cleared when the owner password changes) |
 
 Change a route or command → update this file in the same commit (`node tools/docs-check.mjs`).
 
@@ -122,3 +126,10 @@ Every line sent to the PC (counter bill, table order, KOT, phone, guest QR, PC-o
 - **Rate rules** (`rate_rules`, `save_rate_rules`, `suggest_rate`): weekend (Fri, Sat), busy-night and season percentages, applied night by night; suggested in bookings and check-in, used on the online booking page.
 - **Online booking** (`web_booking_info`, `save_web_booking`, `relay::web_booking`): the guest page shows room types with rates and free rooms; a request books free rooms of that type for every night (source Website, WhatsApp confirmation) or is declined; pay at the hotel.
 - **Owner views**: the phone app (home, PC-off home) and the owner link show rooms at a glance (`hk::hotel_brief`).
+
+## Banquet, travel agents, guest ID (0.9)
+
+- **Banquet & events** (`banquet.rs`): `list_halls`, `save_hall`, `delete_hall` (refused while events are ahead), `list_events`, `save_event`, `set_event_status` (enquiry → tentative → confirmed, or cancelled; a confirmed event queues a WhatsApp confirmation), `event_payment` (advance / refund), `bill_event`. A hall cannot hold two tentative / confirmed events at overlapping times on a day; enquiries can overlap. The bill (source `banquet`) has hall rent (hall GST), food per plate (plate GST, 5% default) and extras; advances are its first payments, more paid than the bill must be refunded first. Billed events are locked. Bookings screen → Banquet.
+- **Travel agents**: `list_agents`, `save_agent`, `delete_agent` (refused while commission is due), `set_agent` (on a booking or an in-house stay; a booking's agent goes to the stay at check-in). At check-out (`folio::check_out`) the agent earns its % of the room rent before GST (`agent_commissions`, once per stay). `agent_commissions` lists them; `pay_agent` pays all due commission and adds a cash book expense "Agent commission".
+- **Guest ID photo**: `save_id_photo` (JPG / PNG / WEBP / PDF, max 3 MB, kept in the database so backups carry it), `open_id_photo`. Folio → Company tab.
+- **Phone app login by mobile number** (app 1.2): the first screen asks for the mobile number, finds the hotel (`/api/app/find`) and opens it with the number filled in; staff then type their PIN. While the PC is off, the owner signs in with the mobile number and cloud password (`/api/relay/c/owner-login`).

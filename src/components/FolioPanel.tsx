@@ -1,6 +1,6 @@
-import { Building2, LogOut, Plus, ReceiptText, Undo2, UtensilsCrossed, X } from 'lucide-react'
+import { Building2, IdCard, LogOut, Plus, ReceiptText, Undo2, UtensilsCrossed, X } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
-import { computeTotals, v2, type Folio, type RoomView, type Settings } from '../lib/api'
+import { computeTotals, pickFile, v2, v5, type Agent, type Folio, type RoomView, type Settings } from '../lib/api'
 import { printBill } from '../lib/print'
 import { cn, inr } from '../lib/utils'
 import { Field } from '../pages/Setup'
@@ -86,6 +86,7 @@ export function FolioPanel({ room, settings, notify, onService, onDone }: { room
       {tab === 'Charge' && <ChargeForm stayId={f.stay_id} company={!!f.company} onDone={(m) => { notify(m); load(); setTab('Folio') }} notify={notify} />}
       {tab === 'Pay' && <PaymentForm stayId={f.stay_id} paid={f.paid} onDone={(m) => { notify(m); load(); setTab('Folio') }} notify={notify} />}
       {tab === 'Company' && <CompanyForm folio={f} onDone={(m) => { notify(m); load(); setTab('Folio') }} notify={notify} />}
+      {tab === 'Company' && <GuestExtras stayId={f.stay_id} notify={notify} />}
 
       <div className="flex flex-col gap-2 rounded-2xl bg-muted p-4 text-sm">
         <div className="flex items-center"><label htmlFor="nights">Nights</label><input id="nights" value={nights} onChange={(e) => setNights(e.target.value.replace(/\D/g, '').slice(0, 3))} className="num ml-auto h-8 w-20 rounded-lg bg-card px-2.5 text-right font-semibold" /></div>
@@ -189,6 +190,33 @@ function CompanyForm({ folio, notify, onDone }: { folio: Folio; notify: (m: stri
       <Field label="Company GSTIN"><Input value={c.gstin} onChange={(e) => setC({ ...c, gstin: e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 15) })} /></Field>
       <Segmented options={['Guest pays all', 'Company pays room', 'Company pays all'] as const} value={c.pays === 'room' ? 'Company pays room' : c.pays === 'all' ? 'Company pays all' : 'Guest pays all'} onChange={(v) => setC({ ...c, pays: v === 'Company pays room' ? 'room' : v === 'Company pays all' ? 'all' : '' })} />
       <Button onClick={save}><Building2 className="size-4" aria-hidden /> Save company billing</Button>
+    </div>
+  )
+}
+
+/** Guest ID photo / scan kept with the stay, and the travel agent the guest came through. */
+function GuestExtras({ stayId, notify }: { stayId: number; notify: (m: string) => void }) {
+  const [agents, setAgents] = useState<Agent[]>([])
+  useEffect(() => { v5.agents().then(setAgents).catch(() => {}) }, [])
+  const upload = async () => {
+    const path = await pickFile({ title: 'Guest ID photo or scan', filters: [{ name: 'Photo or PDF', extensions: ['jpg', 'jpeg', 'png', 'webp', 'pdf'] }] })
+    if (!path) return
+    try { await v5.saveIdPhoto(stayId, path); notify('ID photo saved with this stay') } catch (err) { notify(String(err)) }
+  }
+  return (
+    <div className="flex flex-col gap-3 border-t border-border pt-3">
+      <div className="flex gap-2">
+        <Button variant="secondary" className="flex-1" onClick={upload}><IdCard className="size-4" aria-hidden /> Add ID photo</Button>
+        <Button variant="ghost" onClick={() => v5.openIdPhoto(stayId).catch((e) => notify(String(e)))}>View ID</Button>
+      </div>
+      {agents.length > 0 && (
+        <Field label="Travel agent">
+          <select defaultValue="" onChange={(e) => v5.setAgent('stay', stayId, e.target.value ? Number(e.target.value) : null).then(() => notify(e.target.value ? 'Agent set: commission is worked out at check-out' : 'No agent')).catch((err) => notify(String(err)))} className="h-11 cursor-pointer rounded-xl bg-muted px-3 text-sm">
+            <option value="">Direct (no agent)</option>
+            {agents.map((a) => <option key={a.id} value={a.id}>{a.name} · {a.pct}%</option>)}
+          </select>
+        </Field>
+      )}
     </div>
   )
 }

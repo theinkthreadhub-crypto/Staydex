@@ -1,6 +1,6 @@
 # Database — the store room
 
-Last updated: 16 Dec 2026 (migrations up to v22)
+Last updated: 16 Dec 2026 (migrations up to v23)
 
 SQLite, one file: `%APPDATA%\in.setu.business\` (Windows). Bundled inside the app; no server.
 
@@ -53,6 +53,7 @@ SQLite, one file: `%APPDATA%\in.setu.business\` (Windows). Bundled inside the ap
 | v20 | `kot_log.lines` (each KOT line with its kitchen station), `kot_status` (ready / served per KOT and station), `loyalty_points` (+ earned / − used per bill, by mobile) |
 | v21 | Hotel PMS: `hrc_rooms.floor`, `capacity`; `hrc_stays.id_type`, `address`, `rate`, `resv_id`, `group_name`; `reservations.group_name`, `source`, `rate`; `room_moves` |
 | v22 | Hotel PMS 2–5: `folio_items`, `folio_payments`, `hrc_stays.company`, `company_gstin`, `company_pays`, `company_bill_id`, `hrc_rooms.hk_by`, `maint_tickets`, `lost_found`, `night_audits` |
+| v23 | Banquet, agents, guest ID: `halls`, `events`, `event_payments`, `agents`, `reservations.agent_id`, `hrc_stays.agent_id`, `agent_commissions` (unique per stay), `guest_ids` (ID photo blob per stay) |
 
 ## Backups
 

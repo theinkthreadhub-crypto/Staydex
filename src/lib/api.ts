@@ -166,7 +166,7 @@ export type RateRules = { weekend_pct: number; busy_at: number; busy_pct: number
 export type WebBooking = { on: boolean; cloud: boolean; link: string; note: string; checkin: string }
 export type RoomInput = { id?: number; no: string; type: string; floor: string; rate: number; gst: number; capacity: number }
 export type CheckInInput = { room_id: number; guest: string; phone: string; id_proof: string; guests: number; nights: number; advance: number; id_type?: string; address?: string; resv_id?: number | null; rate?: number }
-export type GroupInput = { guest: string; phone: string; start_at: string; nights: number; rooms: number[]; advance: number; note: string; group?: string; source?: string; rate?: number }
+export type GroupInput = { guest: string; phone: string; start_at: string; nights: number; rooms: number[]; advance: number; note: string; group?: string; source?: string; rate?: number; agent_id?: number | null }
 export type ReportQuery = { level: 'bill' | 'line'; dim: string; from: string; to: string; mode?: string; source?: string }
 export type ReportRow = { key: string; bills: number; qty: number; sales: number; avg: number; discount: number; gst: number }
 export type DayBook = { from: string; to: string; bills: number; sales: number; taxable: number; gst: number; discount: number; by_mode: [string, number, number][]; by_source: [string, number, number][]; top_items: [string, number, number][]; first_bill: string | null; last_bill: string | null; kots: number; cancelled_items: number; cancelled_orders: number; qr_accepted: number; qr_rejected: number; check_ins: number; check_outs: number; open_tables: number; credit_outstanding: number }
@@ -290,8 +290,8 @@ export type BillDetail = {
 }
 export type Customer = { id: number; phone: string; name: string; address: string; gstin: string; birthday: string; anniversary: string; notes: string; visits: number; spent: number; last_visit: string | null; due: number; points?: number }
 export type CustomerInput = { phone: string; name: string; address: string; gstin: string; birthday: string; anniversary: string; notes: string }
-export type Reservation = { id: number; kind: 'table' | 'room'; guest: string; phone: string; party: number; table_id: number | null; room_id: number | null; place: string; start_at: string; nights: number; advance: number; note: string; status: 'booked' | 'arrived' | 'cancelled' | 'no_show'; group?: string; source?: string; rate?: number }
-export type ResvInput = { id?: number; kind: 'table' | 'room'; guest: string; phone: string; party: number; table_id: number | null; room_id: number | null; start_at: string; nights: number; advance: number; note: string; group?: string; source?: string; rate?: number }
+export type Reservation = { id: number; kind: 'table' | 'room'; guest: string; phone: string; party: number; table_id: number | null; room_id: number | null; place: string; start_at: string; nights: number; advance: number; note: string; status: 'booked' | 'arrived' | 'cancelled' | 'no_show'; group?: string; source?: string; rate?: number; agent_id?: number | null }
+export type ResvInput = { id?: number; kind: 'table' | 'room'; guest: string; phone: string; party: number; table_id: number | null; room_id: number | null; start_at: string; nights: number; advance: number; note: string; group?: string; source?: string; rate?: number; agent_id?: number | null }
 export type CashMode = 'Cash' | 'UPI' | 'Card' | 'Bank'
 export type CashEntry = { id: number; day: string; kind: 'income' | 'expense'; category: string; amount: number; mode: CashMode; note: string; user: string; created_at: string; auto: boolean }
 export type Employee = { id?: number; name: string; phone: string; job: string; pay_type: 'monthly' | 'daily'; salary: number; joined: string; active: boolean }
@@ -455,3 +455,31 @@ export type DocInfo = { id: number; name: string; file: string; size: number; us
 export type UpdateInfo = { current: string; latest: string; available: boolean; url: string; notes: string }
 export type CloudLink = { hotel: string; name: string; owner: string; phone: string; business_type: string; features: string[] }
 export type CloudStatus = { configured: boolean; on: boolean; url: string; hotel: string; every_min: number; pending: number; last_ok: string; last_try: string; last_error: string; sent_total: number }
+
+export type Hall = { id: number; name: string; capacity: number; rate: number; gst: number }
+export type EventExtra = { name: string; amount: number; gst: number }
+export type EventStatus = 'enquiry' | 'tentative' | 'confirmed' | 'done' | 'cancelled'
+export type EventInput = { id: number; hall_id: number; title: string; kind: string; client: string; phone: string; company: string; gstin: string; day: string; start_time: string; end_time: string; guests: number; status: EventStatus; hall_rate: number; plate_rate: number; plate_gst: number; plates: number; extras: EventExtra[]; menu: string; notes: string }
+export type EventView = EventInput & { hall: string; hall_gst: number; bill_no: string | null; total: number; paid: number }
+export type Agent = { id: number; name: string; phone: string; gstin: string; pct: number; due: number }
+export type Commission = { id: number; agent: string; guest: string; bill_no: string | null; base: number; pct: number; amount: number; status: 'due' | 'paid' | 'cancelled'; at: string; paid_at: string | null; mode: string }
+
+/** Banquet & events, travel agents, guest ID photos (HoReCa One 0.9). */
+export const v5 = {
+  halls: (): Promise<Hall[]> => call('list_halls'),
+  saveHall: (hall: Hall): Promise<number> => call('save_hall', { hall }),
+  deleteHall: (id: number): Promise<void> => call('delete_hall', { id }),
+  events: (from: string, to: string): Promise<EventView[]> => call('list_events', { from, to }),
+  saveEvent: (input: EventInput): Promise<number> => call('save_event', { input }),
+  setEventStatus: (id: number, status: EventStatus): Promise<void> => call('set_event_status', { id, status }),
+  eventPayment: (id: number, kind: 'advance' | 'refund', mode: string, amount: number): Promise<void> => call('event_payment', { id, kind, mode, amount }),
+  billEvent: (id: number, mode: PaymentMode, discount: number, split: Pay[]): Promise<BillSummary> => call('bill_event', { id, mode, discount, split }),
+  agents: (): Promise<Agent[]> => call('list_agents'),
+  saveAgent: (agent: Agent): Promise<number> => call('save_agent', { agent }),
+  deleteAgent: (id: number): Promise<void> => call('delete_agent', { id }),
+  setAgent: (kind: 'booking' | 'stay', id: number, agent: number | null): Promise<void> => call('set_agent', { kind, id, agent }),
+  commissions: (onlyDue: boolean): Promise<Commission[]> => call('agent_commissions', { onlyDue }),
+  payAgent: (agentId: number, mode: string): Promise<number> => call('pay_agent', { agentId, mode }),
+  saveIdPhoto: (stayId: number, path: string): Promise<void> => call('save_id_photo', { stayId, path }),
+  openIdPhoto: (stayId: number): Promise<void> => call('open_id_photo', { stayId }),
+}

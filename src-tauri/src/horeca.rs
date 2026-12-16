@@ -1027,10 +1027,11 @@ pub fn check_in(conn: &mut Connection, c: CheckIn) -> Res<i64> {
     }
     // the booking being checked in: its group and rate carry over; another guest's booking blocks the room
     let mut group = String::new();
+    let mut agent: Option<i64> = None;
     let mut rate = c.rate.max(0);
     if let Some(rid) = c.resv_id {
-        let (rroom, rstatus, rgroup, rrate): (Option<i64>, String, String, i64) = tx
-            .query_row("SELECT room_id, status, group_name, rate FROM reservations WHERE id=?1", params![rid], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+        let (rroom, rstatus, rgroup, rrate, ragent): (Option<i64>, String, String, i64, Option<i64>) = tx
+            .query_row("SELECT room_id, status, group_name, rate, agent_id FROM reservations WHERE id=?1", params![rid], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))
             .map_err(|_| "Booking not found".to_string())?;
         if rstatus != "booked" {
             return Err("This booking is no longer open".into());
@@ -1039,6 +1040,7 @@ pub fn check_in(conn: &mut Connection, c: CheckIn) -> Res<i64> {
             tx.execute("UPDATE reservations SET room_id=?1 WHERE id=?2", params![c.room_id, rid]).map_err(e)?;
         }
         group = rgroup;
+        agent = ragent;
         if rate == 0 {
             rate = rrate;
         }
@@ -1057,6 +1059,9 @@ pub fn check_in(conn: &mut Connection, c: CheckIn) -> Res<i64> {
     )
     .map_err(|err| if err.to_string().contains("UNIQUE") { "Room is already occupied".to_string() } else { err.to_string() })?;
     let id = tx.last_insert_rowid();
+    if agent.is_some() {
+        tx.execute("UPDATE hrc_stays SET agent_id=?1 WHERE id=?2", params![agent, id]).map_err(e)?;
+    }
     if !c.phone.trim().is_empty() {
         db::upsert_customer(&tx, &db::phone10(&c.phone), c.guest.trim())?;
     }

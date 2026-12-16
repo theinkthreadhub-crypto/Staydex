@@ -212,6 +212,9 @@ pub struct ResvInput {
     /// agreed rate per night (0 = the room's rate)
     #[serde(default)]
     pub rate: i64,
+    /// travel agent the booking came through
+    #[serde(default)]
+    pub agent_id: Option<i64>,
 }
 
 #[derive(Serialize, Debug)]
@@ -232,6 +235,7 @@ pub struct Reservation {
     pub group: String,
     pub source: String,
     pub rate: i64,
+    pub agent_id: Option<i64>,
 }
 
 fn day_of(start: &str) -> Res<NaiveDate> {
@@ -271,17 +275,17 @@ pub fn save_reservation(conn: &Connection, r: ResvInput) -> Res<i64> {
     let id = match r.id {
         Some(id) => {
             conn.execute(
-                "UPDATE reservations SET kind=?1, guest=?2, phone=?3, party=?4, table_id=?5, room_id=?6, start_at=?7, nights=?8, advance=?9, note=?10, updated_at=?11, group_name=?13, source=?14, rate=?15 WHERE id=?12",
-                params![r.kind, guest, phone, r.party.max(1), table_id, room_id, r.start_at, nights, r.advance, r.note.trim(), now, id, group, source, r.rate],
+                "UPDATE reservations SET kind=?1, guest=?2, phone=?3, party=?4, table_id=?5, room_id=?6, start_at=?7, nights=?8, advance=?9, note=?10, updated_at=?11, group_name=?13, source=?14, rate=?15, agent_id=?16 WHERE id=?12",
+                params![r.kind, guest, phone, r.party.max(1), table_id, room_id, r.start_at, nights, r.advance, r.note.trim(), now, id, group, source, r.rate, r.agent_id],
             )
             .map_err(e)?;
             id
         }
         None => {
             conn.execute(
-                "INSERT INTO reservations(uid, kind, guest, phone, party, table_id, room_id, start_at, nights, advance, note, created_at, updated_at, group_name, source, rate)
-                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?12,?13,?14,?15)",
-                params![uid(), r.kind, guest, phone, r.party.max(1), table_id, room_id, r.start_at, nights, r.advance, r.note.trim(), now, group, source, r.rate],
+                "INSERT INTO reservations(uid, kind, guest, phone, party, table_id, room_id, start_at, nights, advance, note, created_at, updated_at, group_name, source, rate, agent_id)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?12,?13,?14,?15,?16)",
+                params![uid(), r.kind, guest, phone, r.party.max(1), table_id, room_id, r.start_at, nights, r.advance, r.note.trim(), now, group, source, r.rate, r.agent_id],
             )
             .map_err(e)?;
             let id = conn.last_insert_rowid();
@@ -315,7 +319,7 @@ pub fn list_reservations(conn: &Connection, from: &str, to: &str) -> Res<Vec<Res
     let mut st = conn
         .prepare(
             "SELECT r.id, r.kind, r.guest, r.phone, r.party, r.table_id, r.room_id,
-                    COALESCE('Table ' || t.name, 'Room ' || m.no, 'Any table'), r.start_at, r.nights, r.advance, r.note, r.status, r.group_name, r.source, r.rate
+                    COALESCE('Table ' || t.name, 'Room ' || m.no, 'Any table'), r.start_at, r.nights, r.advance, r.note, r.status, r.group_name, r.source, r.rate, r.agent_id
              FROM reservations r LEFT JOIN hrc_tables t ON t.id=r.table_id LEFT JOIN hrc_rooms m ON m.id=r.room_id
              WHERE substr(r.start_at,1,10) BETWEEN ?1 AND ?2 ORDER BY r.start_at",
         )
@@ -339,6 +343,7 @@ pub fn list_reservations(conn: &Connection, from: &str, to: &str) -> Res<Vec<Res
                 group: r.get(13)?,
                 source: r.get(14)?,
                 rate: r.get(15)?,
+                agent_id: r.get(16)?,
             })
         })
         .map_err(e)?
@@ -769,7 +774,7 @@ mod tests {
         let mut c = conn();
         crate::horeca::seed(&mut c, true).unwrap();
         let room: i64 = c.query_row("SELECT id FROM hrc_rooms WHERE no='101'", [], |r| r.get(0)).unwrap();
-        let mk = |start: &str, nights: i64| ResvInput { id: None, kind: "room".into(), guest: "A".into(), phone: "".into(), party: 2, table_id: None, room_id: Some(room), start_at: start.into(), nights, advance: 0, note: "".into(), group: String::new(), source: String::new(), rate: 0 };
+        let mk = |start: &str, nights: i64| ResvInput { id: None, kind: "room".into(), guest: "A".into(), phone: "".into(), party: 2, table_id: None, room_id: Some(room), start_at: start.into(), nights, advance: 0, note: "".into(), group: String::new(), source: String::new(), rate: 0, agent_id: None };
         save_reservation(&c, mk("2026-12-20T12:00", 3)).unwrap();
         assert!(save_reservation(&c, mk("2026-12-22T12:00", 1)).is_err());
         save_reservation(&c, mk("2026-12-23T12:00", 2)).unwrap();

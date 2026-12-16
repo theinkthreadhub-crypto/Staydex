@@ -41,6 +41,7 @@ pub fn routes() -> Router<Db> {
         .route("/m/api/order/:table/bill", post(settle))
         .route("/m/api/item/:id", post(edit_item))
         .route("/m/api/remote", post(remote_link))
+        .route("/m/api/events", get(events).post(add_event))
 }
 
 async fn page() -> Response {
@@ -724,5 +725,55 @@ mod tests {
         assert!(at.contains("T08:01:13"));
         // the PC's own numbering is untouched
         assert!(db::peek_next_no(&c).unwrap().ends_with("00001") || db::peek_next_no(&c).unwrap().ends_with("00002"));
+    }
+}
+
+/// Banquet: events of the next 60 days (hotel edition), for the phone.
+async fn events(State(db): State<Db>, h: HeaderMap) -> Response {
+    let c = conn!(db);
+    let w = signed_in!(c, h);
+    need!(w, "bookings");
+    let from = db::today();
+    let to = (chrono::Local::now().date_naive() + chrono::Duration::days(60)).to_string();
+    let halls = crate::banquet::halls(&c).unwrap_or_default();
+    match crate::banquet::events(&c, &from, &to) {
+        Ok(list) => ok(serde_json::json!({
+            "halls": halls.iter().map(|h| serde_json::json!({ "id": h.id, "name": h.name, "capacity": h.capacity })).collect::<Vec<_>>(),
+            "events": list.iter().filter(|v| v.status != "cancelled").map(|v| serde_json::json!({
+                "id": v.id, "title": v.title, "kind": v.kind, "hall": v.hall, "client": v.client, "phone": v.phone, "day": v.day,
+                "start": v.start_time, "end": v.end_time, "guests": v.guests, "status": v.status, "total": v.total, "paid": v.paid,
+            })).collect::<Vec<_>>(),
+        })),
+        Err(m) => err(StatusCode::BAD_REQUEST, m),
+    }
+}
+
+#[derive(Deserialize)]
+struct EventIn {
+    hall_id: i64,
+    title: String,
+    client: String,
+    #[serde(default)]
+    phone: String,
+    day: String,
+    start: String,
+    end: String,
+    #[serde(default)]
+    guests: i64,
+}
+
+/// Banquet: take an event enquiry from the phone (the desk confirms and prices it).
+async fn add_event(State(db): State<Db>, h: HeaderMap, Json(b): Json<EventIn>) -> Response {
+    let c = conn!(db);
+    let w = signed_in!(c, h);
+    need!(w, "bookings");
+    let input = crate::banquet::EventInput {
+        id: 0, hall_id: b.hall_id, title: b.title, kind: "Other".into(), client: b.client, phone: b.phone, company: String::new(), gstin: String::new(),
+        day: b.day, start_time: b.start, end_time: b.end, guests: b.guests, status: "enquiry".into(), hall_rate: 0, plate_rate: 0, plate_gst: 5, plates: 0,
+        extras: vec![], menu: String::new(), notes: format!("Taken on phone by {}", w.name),
+    };
+    match crate::banquet::save_event(&c, input) {
+        Ok(id) => ok(serde_json::json!({ "id": id })),
+        Err(m) => err(StatusCode::BAD_REQUEST, m),
     }
 }

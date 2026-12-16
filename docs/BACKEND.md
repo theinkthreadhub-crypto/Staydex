@@ -13,6 +13,7 @@ modules below. One SQLite connection behind a mutex for commands; background thr
 | `biz.rs` | Customers and dues, reservations, cash book, staff, attendance, advances, salary |
 | `folio.rs` | Guest folio: charges, payments, refunds, company billing, restaurant posting, check-out into one or two bills |
 | `hk.rs` | Housekeeping, maintenance tickets, lost & found, night audit, hotel report, rooms at a glance |
+| `banquet.rs` | Banquet halls and events (enquiry → confirmed → billed, advances, overlap check), travel agents and commission, guest ID photos |
 | `pms.rs` | Hotel PMS: rooms, room calendar, double-booking check, group bookings, booking moves, stay extension, room transfer, rate rules, availability for online booking |
 | `tally.rs` | Tally Prime import XML (sales vouchers + ledgers) and GST e-invoice JSON (B2B bills) |
 | `loyalty.rs` | Loyalty points: earn on bills with a mobile number, use as money off, undone with the bill |

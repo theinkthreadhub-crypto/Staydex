@@ -1,4 +1,5 @@
 pub mod auth;
+pub mod banquet;
 pub mod biz;
 pub mod cloud;
 pub mod db;
@@ -618,6 +619,123 @@ fn save_web_booking(db: State<Db>, on: bool, note: String, checkin: String) -> R
     )
     .map_err(db::e)?;
     db::audit(&c, "web_booking", if on { "on" } else { "off" })
+}
+
+#[tauri::command]
+fn list_halls(db: State<Db>) -> Res<Vec<banquet::Hall>> {
+    let c = lock(&db)?;
+    banquet::halls(&c)
+}
+
+#[tauri::command]
+fn save_hall(db: State<Db>, hall: banquet::Hall) -> Res<i64> {
+    let c = lock(&db)?;
+    auth::can(&c, "settings")?;
+    banquet::save_hall(&c, hall)
+}
+
+#[tauri::command]
+fn delete_hall(db: State<Db>, id: i64) -> Res<()> {
+    let c = lock(&db)?;
+    auth::can(&c, "settings")?;
+    banquet::delete_hall(&c, id)
+}
+
+#[tauri::command]
+fn list_events(db: State<Db>, from: String, to: String) -> Res<Vec<banquet::EventView>> {
+    let c = lock(&db)?;
+    banquet::events(&c, &from, &to)
+}
+
+#[tauri::command]
+fn save_event(db: State<Db>, input: banquet::EventInput) -> Res<i64> {
+    let c = lock(&db)?;
+    auth::can(&c, "bookings")?;
+    banquet::save_event(&c, input)
+}
+
+#[tauri::command]
+fn set_event_status(db: State<Db>, id: i64, status: String) -> Res<()> {
+    let c = lock(&db)?;
+    auth::can(&c, "bookings")?;
+    banquet::set_event_status(&c, id, &status)
+}
+
+#[tauri::command]
+fn event_payment(db: State<Db>, id: i64, kind: String, mode: String, amount: i64) -> Res<()> {
+    let c = lock(&db)?;
+    auth::can(&c, "billing")?;
+    banquet::event_payment(&c, id, &kind, &mode, amount)
+}
+
+#[tauri::command]
+fn bill_event(db: State<Db>, id: i64, mode: String, discount: i64, split: Vec<db::Pay>) -> Res<db::BillSummary> {
+    let mut c = lock(&db)?;
+    banquet::bill_event(&mut c, id, &mode, discount, &split)
+}
+
+#[tauri::command]
+fn list_agents(db: State<Db>) -> Res<Vec<banquet::Agent>> {
+    let c = lock(&db)?;
+    banquet::agents(&c)
+}
+
+#[tauri::command]
+fn save_agent(db: State<Db>, agent: banquet::Agent) -> Res<i64> {
+    let c = lock(&db)?;
+    auth::can(&c, "bookings")?;
+    banquet::save_agent(&c, agent)
+}
+
+#[tauri::command]
+fn delete_agent(db: State<Db>, id: i64) -> Res<()> {
+    let c = lock(&db)?;
+    auth::can(&c, "settings")?;
+    banquet::delete_agent(&c, id)
+}
+
+#[tauri::command]
+fn set_agent(db: State<Db>, kind: String, id: i64, agent: Option<i64>) -> Res<()> {
+    let c = lock(&db)?;
+    auth::can(&c, "bookings")?;
+    banquet::set_agent(&c, &kind, id, agent)
+}
+
+#[tauri::command]
+fn agent_commissions(db: State<Db>, only_due: bool) -> Res<Vec<banquet::Commission>> {
+    let c = lock(&db)?;
+    auth::can(&c, "reports")?;
+    banquet::commissions(&c, only_due)
+}
+
+#[tauri::command]
+fn pay_agent(db: State<Db>, agent_id: i64, mode: String) -> Res<i64> {
+    let mut c = lock(&db)?;
+    auth::can(&c, "accounts")?;
+    banquet::pay_agent(&mut c, agent_id, &mode)
+}
+
+/// Guest ID photo / scan from a file the front desk picked (phone photo, scanner PDF).
+#[tauri::command]
+fn save_id_photo(db: State<Db>, stay_id: i64, path: String) -> Res<()> {
+    let data = std::fs::read(&path).map_err(|_| "Could not read this file".to_string())?;
+    let file = std::path::Path::new(&path).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let c = lock(&db)?;
+    banquet::save_id_photo(&c, stay_id, &file, &data)
+}
+
+#[tauri::command]
+fn open_id_photo(db: State<Db>, stay_id: i64) -> Res<()> {
+    let (file, data) = {
+        let c = lock(&db)?;
+        banquet::id_photo(&c, stay_id)?
+    };
+    let dir = std::env::temp_dir().join("HoReCa One").join("ids");
+    std::fs::create_dir_all(&dir).map_err(db::e)?;
+    let path = dir.join(file);
+    std::fs::write(&path, data).map_err(db::e)?;
+    open_file(&path);
+    Ok(())
 }
 
 #[tauri::command]
@@ -1982,7 +2100,7 @@ pub fn run() {
             list_items, save_item, delete_item, list_bills, next_bill_no, save_bill, stats, mark_all_synced,
             list_tables, add_table, open_table, get_order, add_order_item, set_line_qty, set_order_customer, send_kot,
             bill_order, cancel_order, list_qr_requests, accept_qr_request, reject_qr_request, lan_info,
-            list_rooms, check_in, room_service_order, check_out, set_room_status, save_room, delete_room, room_calendar, move_booking, save_group_booking, extend_stay, transfer_room, get_folio, post_charge, void_charge, folio_payment, set_folio_company, post_to_room, check_out_folio, housekeeping, hk_assign, hk_clean, maint_tickets, add_maint_ticket, close_maint_ticket, lost_found, add_lost_found, close_lost_found, night_audit, night_audits, hotel_report, rate_rules, save_rate_rules, suggest_rate, web_booking_info, save_web_booking,
+            list_rooms, check_in, room_service_order, check_out, set_room_status, save_room, delete_room, room_calendar, move_booking, save_group_booking, extend_stay, transfer_room, get_folio, post_charge, void_charge, folio_payment, set_folio_company, post_to_room, check_out_folio, housekeeping, hk_assign, hk_clean, maint_tickets, add_maint_ticket, close_maint_ticket, lost_found, add_lost_found, close_lost_found, night_audit, night_audits, hotel_report, rate_rules, save_rate_rules, suggest_rate, web_booking_info, save_web_booking, list_halls, save_hall, delete_hall, list_events, save_event, set_event_status, event_payment, bill_event, list_agents, save_agent, delete_agent, set_agent, agent_commissions, pay_agent, save_id_photo, open_id_photo,
             run_report, day_book, send_day_book, bill_register, register_summary, set_item_off, list_item_extras, save_item_extras, tally_export, einvoice_export, kitchen_display, set_kot_status, mobile_info, mobile_sign_out, send_report_whatsapp, export_csv, save_download, fy_sessions, licence_info, apply_feature_key, set_edition, list_materials, save_material, delete_material, adjust_stock, list_moves, get_recipe, recipe_items, save_recipe, list_suppliers, save_supplier, pay_supplier, save_purchase, list_purchases, cancel_purchase, list_tokens, set_token, open_token_tv, outlet_links, set_outlet_links, outlets, check_update, install_update, install_update_file, open_link, list_calls, done_call, attendance_link, set_att_pin, att_punches, crm_audience, send_offer, qr_links, printer_health, clear_print_queue, set_printing_paused, print_history, audit_log, error_log, log_error, clear_error_log, list_documents, add_document, open_document, remove_document, cancel_bill, delete_bill, open_counter_order, list_running, kots_after, edit_bill, bill_history, cloud_status, cloud_link, cloud_save, cloud_test, cloud_sync_now, list_kots, report_bills, permissions, set_role_perms,
             wa_status, wa_start, wa_stop, wa_logout, wa_recent, wa_retry, wa_test, wa_send_text,
             list_printers, print_bill, print_kot, print_order, latest_kot_no, counter_kot, print_test, print_preview, bill_detail,

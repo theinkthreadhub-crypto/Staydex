@@ -143,6 +143,17 @@ public class MainActivity extends Activity {
                 web.loadUrl(c);
             } });
         }
+        // open the shop over the internet with the mobile number already filled in on the sign-in screen
+        @JavascriptInterface
+        public void openCloudAs(String phone) {
+            final String p = phone == null ? "" : phone.replaceAll("[^0-9]", "");
+            runOnUiThread(new Runnable() { @Override public void run() {
+                String c = prefs.getString("cloud", "");
+                if (c.isEmpty()) return;
+                web.clearHistory();
+                web.loadUrl(p.length() == 10 ? c + "?ph=" + p : c);
+            } });
+        }
         @JavascriptInterface
         public void openLan() {
             runOnUiThread(new Runnable() { @Override public void run() {

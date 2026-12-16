@@ -106,7 +106,7 @@ async function api(path, body) {
   let d = {}
   try { d = await r.json() } catch {}
   if (d.code === 'PC_OFFLINE' && CLOUD && !OFF) { location.reload(); throw new Error('The shop PC is off') }
-  if (r.status === 401 && path !== 'login') { if (OFF) throw new Error(d.error || 'Please sign in'); signOut(true); throw new Error(d.error || 'Please sign in') }
+  if (r.status === 401 && path !== 'login' && path !== 'owner-login') { if (OFF) throw new Error(d.error || 'Please sign in'); signOut(true); throw new Error(d.error || 'Please sign in') }
   if (!r.ok) throw new Error(d.error || 'Could not connect to the shop PC')
   return d
 }
@@ -126,12 +126,31 @@ const ICON = {
 const svg = (k) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICON[k]}</svg>`
 
 // ------------------------------------------------------------ sign in
+// mobile number typed in the app's first screen (HoReCa One app 1.2)
+const URL_PH = (new URLSearchParams(location.search).get('ph') || '').replace(/\D/g, '').slice(0, 10)
 let pin = ''
 async function showLogin(msg = '') {
   clearInterval(timer)
   if (OFF) {
-    $('app').innerHTML = `<div class="login"><div class="logo">H</div><h1>Shop PC is off</h1><div class="sub" style="line-height:1.5">While the shop PC is off, the owner or a manager who signed in on this phone before can still see today's numbers and make bills. Sign in once while the PC is on.</div>
-      <button class="btn" style="margin-top:20px" type="button" onclick="location.reload()">Try again</button><div class="foot">HoReCa One · Help 92772 08955</div></div>`
+    $('app').innerHTML = `<div class="login"><div class="logo">H</div><h1>Shop PC is off</h1><div class="sub" style="line-height:1.5">While the shop PC is off, the owner or a manager who signed in on this phone before can still see today's numbers and make bills. Owner: sign in here with your mobile number and cloud password.</div>
+      <label for="ph">Mobile number</label><input class="f" id="ph" inputmode="numeric" autocomplete="tel" maxlength="13" value="${esc(store.get('ho_phone') || URL_PH)}">
+      <label for="pw">Cloud password</label><input class="f" id="pw" type="password" autocomplete="current-password" maxlength="100">
+      <div class="err" id="err">${esc(msg)}</div>
+      <button class="btn" id="go" type="button">Owner sign in</button>
+      <button class="btn sec" style="margin-top:8px" type="button" onclick="location.reload()">Try again</button><div class="foot">HoReCa One · Help 92772 08955</div></div>`
+    $('go').onclick = async () => {
+      const phone = $('ph').value.replace(/\D/g, '').slice(-10)
+      if (phone.length !== 10) return ($('err').textContent = 'Enter your 10-digit mobile number')
+      if (!$('pw').value) return ($('err').textContent = 'Enter your cloud password')
+      $('go').disabled = true
+      try {
+        const d = await api('owner-login', { phone, password: $('pw').value })
+        token = d.token; me = { name: d.name, role: 'owner', shop: d.shop || '', perms: [] }
+        store.set('ho_token', token); store.set('ho_me', JSON.stringify(me)); store.set('ho_phone', phone)
+        if (app) app.setToken(token, JSON.stringify(me))
+        tab = 'home'; render()
+      } catch (e) { $('err').textContent = e.message } finally { if ($('go')) $('go').disabled = false }
+    }
     return
   }
   let shop = ''
@@ -141,7 +160,7 @@ async function showLogin(msg = '') {
     <div class="logo">${esc((shop || 'H').trim()[0] || 'H').toUpperCase()}</div>
     <h1>${esc(shop || 'HoReCa One')}</h1>
     <div class="sub">Sign in with the mobile number and PIN the owner gave you</div>
-    <label for="ph">Mobile number</label><input class="f" id="ph" inputmode="numeric" autocomplete="tel" maxlength="13" value="${esc(store.get('ho_phone'))}">
+    <label for="ph">Mobile number</label><input class="f" id="ph" inputmode="numeric" autocomplete="tel" maxlength="13" value="${esc(store.get('ho_phone') || URL_PH)}">
     <label>PIN</label><div class="big" id="pinv" style="letter-spacing:.3em;margin-top:8px;min-height:44px">&nbsp;</div>
     <div class="pin">${[1, 2, 3, 4, 5, 6, 7, 8, 9, 'C', 0, '⌫'].map((k) => `<button type="button" data-k="${k}">${k}</button>`).join('')}</div>
     <div class="err" id="err">${esc(msg)}</div>
@@ -371,9 +390,41 @@ async function homeView() {
         <button class="btn ${inside ? 'red' : 'green'}" style="margin-top:8px" type="button" onclick="punch('${inside ? 'out' : 'in'}')">Mark ${inside ? 'OUT' : 'IN'}</button></div>`
     }
     if ($('main') && tab === 'home') $('main').innerHTML = h
+    if (d.hotel && can('bookings')) eventsCard().catch(() => {})
   }
   load().catch(fail)
   timer = setInterval(() => load().catch(() => {}), 15000)
+}
+let evHalls = []
+async function eventsCard() {
+  const d = await api('events')
+  evHalls = d.halls
+  if (!d.halls.length || !$('main') || tab !== 'home') return
+  const L = { enquiry: 'Enquiry', tentative: 'Tentative', confirmed: 'Confirmed', done: 'Billed' }
+  const ev = d.events.slice(0, 8)
+  const el = document.createElement('div')
+  el.className = 'card'
+  el.innerHTML = `<h3>Banquet & events</h3>${ev.length ? ev.map((v) => `<div class="row"><span><b>${esc(v.title)}</b> <span class="muted">· ${esc(v.day.slice(8))}/${esc(v.day.slice(5, 7))} ${esc(v.start)} · ${esc(v.hall)} · ${v.guests}</span></span><span class="badge ${v.status === 'confirmed' || v.status === 'done' ? 'g' : 'a'}">${esc(L[v.status] || v.status)}</span></div>`).join('') : '<div class="muted">No events in the next 60 days.</div>'}
+    <button class="btn sec" style="margin-top:8px" type="button" onclick="eventForm()">New event enquiry</button>`
+  $('main').appendChild(el)
+}
+function eventForm() {
+  sheet(`<h3>New event enquiry</h3>
+    <label for="et">Event</label><input class="f" id="et" maxlength="60" placeholder="Sharma wedding">
+    <label for="ec">Client name</label><input class="f" id="ec" maxlength="60">
+    <label for="ep">Mobile</label><input class="f" id="ep" inputmode="numeric" maxlength="10">
+    <label for="eh">Hall</label><select class="f" id="eh">${evHalls.map((x) => `<option value="${x.id}">${esc(x.name)} · ${x.capacity}</option>`).join('')}</select>
+    <label for="ed">Date</label><input class="f" id="ed" type="date">
+    <label for="es">From – to</label><div style="display:flex;gap:8px"><input class="f" id="es" type="time" value="18:00"><input class="f" id="ee" type="time" value="23:00"></div>
+    <label for="eg">Guests</label><input class="f" id="eg" inputmode="numeric" maxlength="5" value="100">
+    <button class="btn green" id="ego" type="button">Save enquiry</button>
+    <button class="btn sec" style="margin-top:8px" type="button" onclick="sheet('')">Cancel</button>`)
+  $('ego').onclick = async () => {
+    try {
+      await api('events', { hall_id: Number($('eh').value), title: $('et').value, client: $('ec').value, phone: $('ep').value, day: $('ed').value, start: $('es').value, end: $('ee').value, guests: Number($('eg').value) || 0 })
+      sheet(''); toast('Enquiry saved: the desk will confirm it'); render()
+    } catch (e) { toast(e.message) }
+  }
 }
 function callsCard(calls) {
   const L = { waiter: 'Call waiter', water: 'Water', bill: 'Bill please' }

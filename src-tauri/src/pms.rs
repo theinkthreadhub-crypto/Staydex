@@ -272,6 +272,8 @@ pub struct GroupInput {
     /// agreed rate per night for every room (0 = each room's own rate)
     #[serde(default)]
     pub rate: i64,
+    #[serde(default)]
+    pub agent_id: Option<i64>,
 }
 
 /// Several rooms for one party in one go: all or none (each room checked for double booking).
@@ -316,6 +318,7 @@ pub fn save_group(conn: &mut Connection, g: GroupInput) -> Res<Vec<i64>> {
                 group: group.clone(),
                 source: g.source.clone(),
                 rate: g.rate.max(0),
+                agent_id: g.agent_id,
             },
         )?;
         if i > 0 && !g.phone.trim().is_empty() {
@@ -574,7 +577,7 @@ mod tests {
     fn resv(c: &Connection, room: i64, start: NaiveDate, nights: i64, guest: &str) -> Res<i64> {
         crate::biz::save_reservation(
             c,
-            crate::biz::ResvInput { id: None, kind: "room".into(), guest: guest.into(), phone: String::new(), party: 2, table_id: None, room_id: Some(room), start_at: format!("{start}T12:00"), nights, advance: 0, note: String::new(), group: String::new(), source: String::new(), rate: 0 },
+            crate::biz::ResvInput { id: None, kind: "room".into(), guest: guest.into(), phone: String::new(), party: 2, table_id: None, room_id: Some(room), start_at: format!("{start}T12:00"), nights, advance: 0, note: String::new(), group: String::new(), source: String::new(), rate: 0, agent_id: None },
         )
     }
 
@@ -608,7 +611,7 @@ mod tests {
         move_booking(&c, a, r2, &(t + Duration::days(2)).to_string()).unwrap();
         assert!(move_booking(&c, a, r1, &(t + Duration::days(4)).to_string()).is_err());
         // group: 2 rooms, one already taken → nothing is saved
-        let g = |rooms: Vec<i64>| GroupInput { guest: "Sharma Wedding".into(), phone: "9000000044".into(), start_at: format!("{}T12:00", t + Duration::days(2)), nights: 2, rooms, advance: 500000, note: String::new(), group: String::new(), source: "phone".into(), rate: 0 };
+        let g = |rooms: Vec<i64>| GroupInput { guest: "Sharma Wedding".into(), phone: "9000000044".into(), start_at: format!("{}T12:00", t + Duration::days(2)), nights: 2, rooms, advance: 500000, note: String::new(), group: String::new(), source: "phone".into(), rate: 0, agent_id: None };
         assert!(save_group(&mut c, g(vec![r2, r3])).is_err());
         let before: i64 = c.query_row("SELECT COUNT(*) FROM reservations", [], |r| r.get(0)).unwrap();
         let ids2 = save_group(&mut c, g(vec![r3, ids[3]])).unwrap();
