@@ -154,6 +154,16 @@ export type RoomView = { id: number; no: string; type: string; rate: number; gst
 /** A booking (`resv`) or an in-house guest (`stay`) on the room calendar. */
 export type Bar = { kind: 'resv' | 'stay'; id: number; room_id: number; start: string; nights: number; guest: string; phone: string; group: string; advance: number; overdue: boolean }
 export type RoomCalendar = { days: string[]; rooms: { id: number; no: string; type: string; floor: string; rate: number; status: string }[]; bars: Bar[] }
+export type FolioLine = { id: number; kind: string; name: string; qty: number; price: number; gst: number; folio: 'guest' | 'company'; at: string; user: string; void: boolean }
+export type FolioPay = { id: number; kind: 'advance' | 'payment' | 'refund'; mode: string; amount: number; note: string; at: string; user: string }
+export type Folio = { stay_id: number; room_no: string; room_type: string; guest: string; phone: string; check_in: string; nights: number; rate: number; gst: number; company: string; company_gstin: string; company_pays: '' | 'room' | 'all'; lines: FolioLine[]; payments: FolioPay[]; guest_total: number; company_total: number; paid: number; balance: number }
+export type HkRoom = { id: number; no: string; type: string; floor: string; state: 'dirty' | 'stayover' | 'clean' | 'maintenance'; by: string; guest: string; arrival: boolean; tickets: number }
+export type Ticket = { id: number; room_id: number | null; room: string; issue: string; priority: 'low' | 'normal' | 'urgent'; status: 'open' | 'done'; block: boolean; note: string; created_at: string; done_at: string | null; user: string }
+export type Found = { id: number; room: string; item: string; found_by: string; found_at: string; status: 'kept' | 'returned' | 'disposed'; returned_to: string; done_at: string | null }
+export type AuditDay = { day: string; at: string; user: string; rooms: number; occupied: number; room_revenue: number; posted: number; no_shows: number; sales: number; cash: number; online: number }
+export type HotelReport = { days: { day: string; occupied: number; rooms: number; room_revenue: number }[]; rooms: number; room_nights: number; room_revenue: number; occupancy_bp: number; adr: number; revpar: number; sources: [string, number, number][]; arrivals: number; departures: number; no_shows: number; cancellations: number }
+export type RateRules = { weekend_pct: number; busy_at: number; busy_pct: number; seasons: { name: string; from: string; to: string; pct: number }[] }
+export type WebBooking = { on: boolean; cloud: boolean; link: string; note: string; checkin: string }
 export type RoomInput = { id?: number; no: string; type: string; floor: string; rate: number; gst: number; capacity: number }
 export type CheckInInput = { room_id: number; guest: string; phone: string; id_proof: string; guests: number; nights: number; advance: number; id_type?: string; address?: string; resv_id?: number | null; rate?: number }
 export type GroupInput = { guest: string; phone: string; start_at: string; nights: number; rooms: number[]; advance: number; note: string; group?: string; source?: string; rate?: number }
@@ -214,6 +224,34 @@ export const v2 = {
   moveBooking: (id: number, roomId: number, start: string): Promise<void> => call('move_booking', { id, roomId, start }),
   saveGroupBooking: (input: GroupInput): Promise<number[]> => call('save_group_booking', { input }),
   extendStay: (stayId: number, nights: number): Promise<void> => call('extend_stay', { stayId, nights }),
+  getFolio: (stayId: number, nights?: number): Promise<Folio> => call('get_folio', { stayId, nights: nights ?? null }),
+  /** kind: laundry | minibar | extra_bed | late_checkout | other; price in paise */
+  postCharge: (input: { stay_id: number; kind: string; name: string; qty: number; price: number; gst: number; gst_incl: boolean; folio?: string }): Promise<number> => call('post_charge', { input }),
+  voidCharge: (id: number, reason: string): Promise<void> => call('void_charge', { id, reason }),
+  folioPayment: (stayId: number, kind: 'advance' | 'payment' | 'refund', mode: string, amount: number, note = ''): Promise<number> => call('folio_payment', { stayId, kind, mode, amount, note }),
+  setFolioCompany: (stayId: number, company: string, gstin: string, pays: '' | 'room' | 'all'): Promise<void> => call('set_folio_company', { stayId, company, gstin, pays }),
+  /** counter lines, or a whole table order, to a guest's room folio */
+  postToRoom: (stayId: number, lines: { item_id: number; qty: number; opts?: number[] }[], orderId?: number): Promise<number> => call('post_to_room', { stayId, lines, orderId: orderId ?? null }),
+  checkOutFolio: (input: { stay_id: number; nights: number; mode: PaymentMode; split: Pay[]; discount: number; company_mode?: string }): Promise<BillSummary[]> => call('check_out_folio', { input }),
+  housekeeping: (): Promise<HkRoom[]> => call('housekeeping'),
+  hkAssign: (roomId: number, by: string): Promise<void> => call('hk_assign', { roomId, by }),
+  hkClean: (roomId: number): Promise<void> => call('hk_clean', { roomId }),
+  maintTickets: (openOnly: boolean): Promise<Ticket[]> => call('maint_tickets', { openOnly }),
+  addMaintTicket: (roomId: number | null, issue: string, priority: string, block: boolean): Promise<number> => call('add_maint_ticket', { roomId, issue, priority, block }),
+  closeMaintTicket: (id: number, note: string): Promise<void> => call('close_maint_ticket', { id, note }),
+  lostFound: (): Promise<Found[]> => call('lost_found'),
+  addLostFound: (roomId: number | null, item: string, foundBy: string): Promise<number> => call('add_lost_found', { roomId, item, foundBy }),
+  closeLostFound: (id: number, status: 'returned' | 'disposed', to: string): Promise<void> => call('close_lost_found', { id, status, to }),
+  nightAudit: (day: string, noShows: boolean): Promise<AuditDay> => call('night_audit', { day, noShows }),
+  /** → [next day to close, last audits] */
+  nightAudits: (): Promise<[string, AuditDay[]]> => call('night_audits'),
+  hotelReport: (from: string, to: string): Promise<HotelReport> => call('hotel_report', { from, to }),
+  rateRules: (): Promise<RateRules> => call('rate_rules'),
+  saveRateRules: (rules: RateRules): Promise<void> => call('save_rate_rules', { rules }),
+  /** → [average per night, total] before GST, rate rules applied */
+  suggestRate: (roomId: number, start: string, nights: number): Promise<[number, number]> => call('suggest_rate', { roomId, start, nights }),
+  webBookingInfo: (): Promise<WebBooking> => call('web_booking_info'),
+  saveWebBooking: (on: boolean, note: string, checkin: string): Promise<void> => call('save_web_booking', { on, note, checkin }),
   /** keepRate: the guest keeps paying the old room's rate */
   transferRoom: (stayId: number, toRoom: number, reason: string, keepRate: boolean): Promise<void> => call('transfer_room', { stayId, toRoom, reason, keepRate }),
   roomServiceOrder: (stayId: number): Promise<OrderView> => call('room_service_order', { stayId }),

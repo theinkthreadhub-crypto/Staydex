@@ -1,7 +1,7 @@
 //! HoReCa module: dining tables, orders, KOTs, QR orders, rooms and stays.
 //! Every money value is integer paise. Prices always come from the database.
 
-use crate::db::{self, e, get_item, insert_bill, now_iso, uid, BillSummary, PricedLine, Res};
+use crate::db::{self, e, get_item, now_iso, uid, BillSummary, PricedLine, Res};
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use serde::{Deserialize, Serialize};
 
@@ -221,7 +221,7 @@ pub fn get_order(conn: &Connection, order_id: i64) -> Res<OrderView> {
     Ok(OrderView { id: order_id, table, room, guests, customer, phone, opened_at, lines })
 }
 
-fn order_lines(conn: &Connection, order_id: i64) -> Res<Vec<OrderLine>> {
+pub fn order_lines(conn: &Connection, order_id: i64) -> Res<Vec<OrderLine>> {
     let mut st = conn
         .prepare(
             "SELECT l.id, l.item_id, l.name, l.qty, l.price, l.gst, l.note, l.source, k.no, l.opts
@@ -709,7 +709,7 @@ pub fn pay_label(conn: &Connection, bill_id: i64, mode: &str) -> Res<String> {
     Ok(parts.iter().map(|(m, a)| format!("{} ₹{}", if m == "Credit" { "Due" } else { m.as_str() }, rupees(*a))).collect::<Vec<_>>().join(" + "))
 }
 
-fn queue_bill_whatsapp(tx: &Transaction, bill_id: i64, phone: &str) -> Res<()> {
+pub fn queue_bill_whatsapp(tx: &Transaction, bill_id: i64, phone: &str) -> Res<()> {
     if phone.len() >= 10 {
         let text = bill_text(tx, bill_id)?;
         db::wa_queue(tx, phone, &text, "bill")?;
@@ -1098,40 +1098,10 @@ pub struct CheckOut {
     pub split: Vec<db::Pay>,
 }
 
-/// Final hotel bill: room nights + all room-service orders, in one transaction. Room becomes 'cleaning'.
+/// Final hotel bill (see folio::check_out): the guest's bill (the first when a company also pays).
 pub fn check_out(conn: &mut Connection, c: CheckOut) -> Res<BillSummary> {
-    let tx = conn.transaction().map_err(e)?;
-    let (room_id, guest, phone, status, no, ty, rate, gst): (i64, String, String, String, String, String, i64, i64) = tx
-        .query_row(
-            "SELECT s.room_id, s.guest, s.phone, s.status, r.no, r.type, COALESCE(NULLIF(s.rate,0), r.rate), r.gst FROM hrc_stays s JOIN hrc_rooms r ON r.id=s.room_id WHERE s.id=?1",
-            params![c.stay_id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?)),
-        )
-        .map_err(|_| "Stay not found".to_string())?;
-    if status != "in" {
-        return Err("Guest has already checked out".into());
-    }
-    let nights = c.nights.clamp(1, 365);
-    let room_item: i64 = tx.query_row("SELECT id FROM items WHERE code='ROOM'", [], |r| r.get(0)).map_err(e)?;
-    let mut lines = vec![PricedLine { item_id: room_item, name: format!("Room {no} · {ty}"), qty: nights, price: rate, gst, track_stock: false, opts: String::new() }];
-    let mut st = tx.prepare("SELECT id FROM hrc_orders WHERE stay_id=?1 AND status='open'").map_err(e)?;
-    let orders: Vec<i64> = st.query_map(params![c.stay_id], |r| r.get(0)).map_err(e)?.collect::<Result<_, _>>().map_err(e)?;
-    drop(st);
-    for oid in &orders {
-        for l in order_lines(&tx, *oid)? {
-            lines.push(PricedLine { item_id: l.item_id, name: l.name, qty: l.qty, price: l.price, gst: l.gst, track_stock: false, opts: l.opts });
-        }
-    }
-    let (bill_id, bill) = insert_bill(&tx, &guest, &phone, &c.mode, "room", &lines, c.discount, &c.split)?;
-    let now = now_iso();
-    for oid in &orders {
-        tx.execute("UPDATE hrc_orders SET status='billed', bill_id=?1, closed_at=?2, updated_at=?2 WHERE id=?3", params![bill_id, now, oid]).map_err(e)?;
-    }
-    tx.execute("UPDATE hrc_stays SET status='out', check_out=?1, nights=?2, bill_id=?3, updated_at=?1 WHERE id=?4", params![now, nights, bill_id, c.stay_id]).map_err(e)?;
-    tx.execute("UPDATE hrc_rooms SET status='cleaning', updated_at=?1 WHERE id=?2", params![now, room_id]).map_err(e)?;
-    queue_bill_whatsapp(&tx, bill_id, &phone)?;
-    tx.commit().map_err(e)?;
-    Ok(bill)
+    let bills = crate::folio::check_out(conn, crate::folio::CheckOutInput { stay_id: c.stay_id, nights: c.nights, mode: c.mode, split: c.split, discount: c.discount, company_mode: String::new() })?;
+    bills.into_iter().next().ok_or_else(|| "Nothing to bill".to_string())
 }
 
 pub fn set_room_status(conn: &Connection, room_id: i64, status: &str) -> Res<()> {

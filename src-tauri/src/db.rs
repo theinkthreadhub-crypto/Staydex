@@ -554,6 +554,78 @@ const MIGRATIONS: &[&str] = &[
         at        TEXT NOT NULL,
         user      TEXT NOT NULL DEFAULT ''
      );",
+    // v22: hotel PMS phases 2–5 — guest folio (charges, payments, company billing), housekeeping,
+    // maintenance, lost & found, night audit
+    "CREATE TABLE folio_items (
+        id      INTEGER PRIMARY KEY,
+        stay_id INTEGER NOT NULL REFERENCES hrc_stays(id),
+        kind    TEXT NOT NULL,                        -- room, restaurant, laundry, minibar, extra_bed, late_checkout, other
+        name    TEXT NOT NULL,
+        qty     INTEGER NOT NULL DEFAULT 1 CHECK (qty > 0),
+        price   INTEGER NOT NULL CHECK (price >= 0),  -- paise before GST
+        gst     INTEGER NOT NULL DEFAULT 0,
+        item_id INTEGER REFERENCES items(id),
+        opts    TEXT NOT NULL DEFAULT '',
+        night   TEXT,                                 -- the night a room charge is for (night audit)
+        folio   TEXT NOT NULL DEFAULT 'guest' CHECK (folio IN ('guest','company')),
+        void    INTEGER NOT NULL DEFAULT 0,
+        void_reason TEXT NOT NULL DEFAULT '',
+        at      TEXT NOT NULL,
+        user    TEXT NOT NULL DEFAULT ''
+     );
+     CREATE INDEX idx_folio_stay ON folio_items(stay_id);
+     CREATE UNIQUE INDEX idx_folio_night ON folio_items(stay_id, night) WHERE kind = 'room' AND void = 0;
+     CREATE TABLE folio_payments (
+        id      INTEGER PRIMARY KEY,
+        stay_id INTEGER NOT NULL REFERENCES hrc_stays(id),
+        kind    TEXT NOT NULL CHECK (kind IN ('advance','payment','refund')),
+        mode    TEXT NOT NULL,
+        amount  INTEGER NOT NULL CHECK (amount > 0),
+        note    TEXT NOT NULL DEFAULT '',
+        at      TEXT NOT NULL,
+        user    TEXT NOT NULL DEFAULT ''
+     );
+     CREATE INDEX idx_folio_pay_stay ON folio_payments(stay_id);
+     ALTER TABLE hrc_stays ADD COLUMN company TEXT NOT NULL DEFAULT '';
+     ALTER TABLE hrc_stays ADD COLUMN company_gstin TEXT NOT NULL DEFAULT '';
+     ALTER TABLE hrc_stays ADD COLUMN company_pays TEXT NOT NULL DEFAULT '';   -- '' | room | all
+     ALTER TABLE hrc_stays ADD COLUMN company_bill_id INTEGER REFERENCES bills(id);
+     ALTER TABLE hrc_rooms ADD COLUMN hk_by TEXT NOT NULL DEFAULT '';           -- housekeeping: who is cleaning it
+     CREATE TABLE maint_tickets (
+        id         INTEGER PRIMARY KEY,
+        room_id    INTEGER REFERENCES hrc_rooms(id),
+        issue      TEXT NOT NULL,
+        priority   TEXT NOT NULL DEFAULT 'normal' CHECK (priority IN ('low','normal','urgent')),
+        status     TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','done')),
+        block      INTEGER NOT NULL DEFAULT 0,
+        note       TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        done_at    TEXT,
+        user       TEXT NOT NULL DEFAULT ''
+     );
+     CREATE TABLE lost_found (
+        id          INTEGER PRIMARY KEY,
+        room_id     INTEGER REFERENCES hrc_rooms(id),
+        item        TEXT NOT NULL,
+        found_by    TEXT NOT NULL DEFAULT '',
+        found_at    TEXT NOT NULL,
+        status      TEXT NOT NULL DEFAULT 'kept' CHECK (status IN ('kept','returned','disposed')),
+        returned_to TEXT NOT NULL DEFAULT '',
+        done_at     TEXT
+     );
+     CREATE TABLE night_audits (
+        day          TEXT PRIMARY KEY,
+        at           TEXT NOT NULL,
+        user         TEXT NOT NULL DEFAULT '',
+        rooms        INTEGER NOT NULL,
+        occupied     INTEGER NOT NULL,
+        room_revenue INTEGER NOT NULL,
+        posted       INTEGER NOT NULL,
+        no_shows     INTEGER NOT NULL,
+        sales        INTEGER NOT NULL,
+        cash         INTEGER NOT NULL,
+        online       INTEGER NOT NULL
+     );",
 ];
 
 #[cfg(test)]

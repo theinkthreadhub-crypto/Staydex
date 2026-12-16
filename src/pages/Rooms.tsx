@@ -1,11 +1,11 @@
-import { ArrowRightLeft, BedDouble, CalendarPlus, LogIn, LogOut, Pencil, Plus, Settings2, Sparkles, Trash2, UtensilsCrossed, Wrench } from 'lucide-react'
+import { ArrowRightLeft, BedDouble, CalendarPlus, LogIn, Pencil, Plus, Settings2, Sparkles, Trash2, Wrench } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { FolioPanel } from '../components/FolioPanel'
 import { OrderPanel } from '../components/OrderPanel'
-import { DiscountInput, discountPaise, newPay, noDiscount, PayBox, payPayload, type Discount, type PayState } from '../components/PayBox'
-import { Badge, Button, Card, Input } from '../components/ui'
+import { Housekeeping, LostFound, Maintenance, NightAudit, OnlineAndRates } from './HotelOps'
+import { Badge, Button, Card, Input, Segmented } from '../components/ui'
 import type { Item } from '../data/sample'
-import { computeTotals, v2, v3, type OrderView, type RoomInput, type RoomView, type Settings } from '../lib/api'
-import { printBill } from '../lib/print'
+import { computeTotals, v2, type OrderView, type RoomInput, type RoomView, type Settings } from '../lib/api'
 import { cn, inr } from '../lib/utils'
 import { Toggle } from './SettingsMore'
 import { Field } from './Setup'
@@ -18,7 +18,6 @@ const label: Record<Board, string> = { ready: 'Available', occupied: 'Occupied',
 const ID_TYPES = ['Aadhaar', 'Passport', 'Driving licence', 'Voter ID', 'PAN', 'Other'] as const
 export type CheckInPrefill = { room_id: number; guest: string; phone: string; nights: number; advance: number; resv_id: number }
 
-const nightsSince = (iso: string | null) => (iso ? Math.max(1, Math.ceil((Date.now() - new Date(iso).getTime()) / 864e5)) : 1)
 const rateOf = (r: RoomView) => (r.stay_rate > 0 ? r.stay_rate : r.rate)
 const chip = (on: boolean, text: string, f: () => void) => (
   <button key={text} onClick={f} className={cn('h-9 cursor-pointer rounded-full px-4 text-[13px] font-semibold whitespace-nowrap', on ? 'bg-card shadow-[0_1px_3px_rgba(0,0,0,.12)]' : 'text-muted-foreground')}>{text}</button>
@@ -33,6 +32,7 @@ export function Rooms({ items, settings, prefill, notify, onChanged }: { items: 
   const [floor, setFloor] = useState('All')
   const [show, setShow] = useState<'All' | Board | 'due'>('All')
   const [admin, setAdmin] = useState(false)
+  const [view, setView] = useState<'Front desk' | 'Housekeeping' | 'Maintenance' | 'Lost & found' | 'Night audit'>('Front desk')
 
   const refresh = useCallback(async () => {
     try {
@@ -87,10 +87,16 @@ export function Rooms({ items, settings, prefill, notify, onChanged }: { items: 
       <header className="animate-pop flex flex-wrap items-end gap-4">
         <div>
           <p className="text-sm font-semibold text-muted-foreground">{occ} of {rooms.length} rooms occupied · {count('cleaning')} cleaning · {count('blocked')} maintenance</p>
-          <h1 className="mt-1 text-[34px] leading-tight font-extrabold tracking-[-0.035em]">Front desk</h1>
+          <h1 className="mt-1 text-[34px] leading-tight font-extrabold tracking-[-0.035em]">{view}</h1>
         </div>
-        <Button variant="secondary" className="ml-auto" onClick={() => { setAdmin(true); setSel(null) }}><Settings2 className="size-4" aria-hidden /> Manage rooms</Button>
+        <Segmented options={['Front desk', 'Housekeeping', 'Maintenance', 'Lost & found', 'Night audit'] as const} value={view} onChange={setView} className="ml-auto min-w-[560px]" />
+        {view === 'Front desk' && <Button variant="secondary" onClick={() => { setAdmin(true); setSel(null) }}><Settings2 className="size-4" aria-hidden /> Manage rooms</Button>}
       </header>
+      {view === 'Housekeeping' && <Housekeeping notify={notify} />}
+      {view === 'Maintenance' && <Maintenance rooms={rooms} notify={notify} />}
+      {view === 'Lost & found' && <LostFound rooms={rooms} notify={notify} />}
+      {view === 'Night audit' && <NightAudit notify={notify} />}
+      {view === 'Front desk' && <>
       <div className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-3">
         {kpis.map(([k, v]) => (
           <Card key={k} className="p-4">
@@ -131,6 +137,7 @@ export function Rooms({ items, settings, prefill, notify, onChanged }: { items: 
         </div>
         <aside className="flex min-w-0 flex-[1_1_360px] max-w-[440px] flex-col gap-4">
           {admin && <RoomAdmin rooms={rooms} notify={notify} onDone={done} onClose={() => setAdmin(false)} />}
+          {admin && <OnlineAndRates notify={notify} />}
           {!admin && !sel && <Card className="w-full p-6 text-sm text-muted-foreground">Select a room to check in, add room service, extend, move or check out a guest.</Card>}
           {!admin && sel && boardOf(sel) === 'ready' && (
             <>
@@ -149,7 +156,7 @@ export function Rooms({ items, settings, prefill, notify, onChanged }: { items: 
           )}
           {!admin && sel?.status === 'occupied' && (
             <>
-              <CheckOutForm
+              <FolioPanel
                 key={sel.id}
                 room={sel}
                 settings={settings}
@@ -171,6 +178,7 @@ export function Rooms({ items, settings, prefill, notify, onChanged }: { items: 
           )}
         </aside>
       </div>
+      </>}
     </div>
   )
 }
@@ -181,13 +189,16 @@ function CheckInForm({ room, prefill, notify, onDone }: { room: RoomView; prefil
     nights: String(prefill?.nights ?? 1), advance: prefill?.advance ? String(prefill.advance / 100) : '', rate: '',
   })
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF((s) => ({ ...s, [k]: e.target.value }))
-  const rate = f.rate ? Math.round((parseFloat(f.rate) || 0) * 100) : room.rate
+  // rate rules (weekend, season, busy nights) give the suggested rate for these nights
+  const [suggest, setSuggest] = useState(room.rate)
+  useEffect(() => { v2.suggestRate(room.id, new Date().toLocaleDateString('en-CA'), Number(f.nights) || 1).then(([avg]) => setSuggest(avg)).catch(() => {}) }, [room.id, f.nights])
+  const rate = f.rate ? Math.round((parseFloat(f.rate) || 0) * 100) : suggest
   const est = computeTotals([{ price: rate, qty: Number(f.nights) || 1, gst: room.gst }], 0)
   const submit = async () => {
     try {
       await v2.checkIn({
         room_id: room.id, guest: f.guest, phone: f.phone, id_type: f.id_type, id_proof: f.id_proof, address: f.address, guests: Number(f.guests) || 1, nights: Number(f.nights) || 1,
-        advance: Math.round((parseFloat(f.advance) || 0) * 100), resv_id: prefill?.resv_id ?? null, rate: f.rate ? rate : 0,
+        advance: Math.round((parseFloat(f.advance) || 0) * 100), resv_id: prefill?.resv_id ?? null, rate: f.rate || suggest !== room.rate ? rate : 0,
       })
       notify(`${f.guest} checked in to room ${room.no}`)
       onDone()
@@ -210,7 +221,7 @@ function CheckInForm({ room, prefill, notify, onDone }: { room: RoomView; prefil
       <Field label="Address"><Input value={f.address} onChange={set('address')} placeholder="City, state" /></Field>
       <div className="grid grid-cols-3 gap-3">
         <Field label="Nights"><Input value={f.nights} onChange={set('nights')} inputMode="numeric" /></Field>
-        <Field label="Rate/night (₹)"><Input value={f.rate} onChange={(e) => setF({ ...f, rate: e.target.value.replace(/[^\d.]/g, '') })} inputMode="decimal" placeholder={String(room.rate / 100)} /></Field>
+        <Field label="Rate/night (₹)"><Input value={f.rate} onChange={(e) => setF({ ...f, rate: e.target.value.replace(/[^\d.]/g, '') })} inputMode="decimal" placeholder={String(Math.round(suggest / 100))} /></Field>
         <Field label="Advance (₹)"><Input value={f.advance} onChange={set('advance')} inputMode="decimal" /></Field>
       </div>
       <p className="text-sm text-muted-foreground">Estimated room bill: <b className="text-foreground">{inr(est.total)}</b> incl. {room.gst}% GST{room.capacity ? ` · room for ${room.capacity}` : ''}</p>
@@ -297,49 +308,6 @@ function RoomAdmin({ rooms, notify, onDone, onClose }: { rooms: RoomView[]; noti
           </li>
         ))}
       </ul>
-    </Card>
-  )
-}
-
-function CheckOutForm({ room, settings, notify, onService, onDone }: { room: RoomView; settings: Settings; notify: (m: string) => void; onService: () => void; onDone: () => void }) {
-  const [nights, setNights] = useState(String(Math.max(room.nights ?? 1, nightsSince(room.check_in))))
-  const [pay, setPay] = useState<PayState>(newPay('UPI'))
-  const [discount, setDiscount] = useState<Discount>(noDiscount)
-  const n = Number(nights) || 1
-  const rate = rateOf(room)
-  const roomSub = rate * n
-  const sub = roomSub + room.service_total
-  const disc = discountPaise(discount, sub)
-  // estimate: room at its GST rate, room service at 5%
-  const est = computeTotals([{ price: rate, qty: n, gst: room.gst }, { price: room.service_total, qty: 1, gst: 5 }].filter((l) => l.price > 0), disc)
-  const submit = async () => {
-    const p = payPayload(pay, est.total)
-    if (p.error) return notify(p.error)
-    try {
-      const b = await v3.checkOut({ stay_id: room.stay_id!, nights: n, mode: p.mode, split: p.split, discount: est.discount })
-      notify(`${b.no} saved · ${inr(b.total)}${room.phone ? ' · WhatsApp queued' : ''}. Room ${room.no} set to cleaning.`)
-      if (settings.print_auto_bill === '1') printBill(b.no, settings).catch((err) => notify(`Saved, but printing failed: ${String(err).replace(/^Error: /, '')}`))
-      onDone()
-    } catch (err) {
-      notify(String(err))
-    }
-  }
-  return (
-    <Card className="flex w-full flex-col gap-3 p-6">
-      <h2 className="text-xl font-extrabold">Room {room.no} · {room.guest}</h2>
-      <p className="text-sm text-muted-foreground">Checked in {room.check_in ? new Date(room.check_in).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : ''}{room.advance ? ` · advance ${inr(room.advance)}` : ''}{room.group ? ` · group ${room.group}` : ''}</p>
-      <Button variant="secondary" onClick={onService}><UtensilsCrossed className="size-4" aria-hidden /> Room service order</Button>
-      <div className="mt-2 flex flex-col gap-2 rounded-2xl bg-muted p-4 text-sm">
-        <div className="flex items-center"><label htmlFor="nights">Nights</label><input id="nights" value={nights} onChange={(e) => setNights(e.target.value.replace(/\D/g, ''))} className="num ml-auto h-8 w-20 rounded-lg bg-card px-2.5 text-right font-semibold" /></div>
-        <div className="flex"><span>Room ({n} × {inr(rate)})</span><b className="num ml-auto">{inr(roomSub)}</b></div>
-        <div className="flex"><span>Room service</span><b className="num ml-auto">{inr(room.service_total)}</b></div>
-        <div className="flex items-center"><label htmlFor="rdisc">Discount</label><DiscountInput id="rdisc" value={discount} onChange={setDiscount} /></div>
-        <div className="flex"><span>GST</span><b className="num ml-auto">{inr(est.gst, 2)}</b></div>
-      </div>
-      <div className="flex items-baseline"><span className="font-semibold text-muted-foreground">Bill total</span><b className="num ml-auto text-[34px] tracking-tight">{inr(est.total)}</b></div>
-      {!!room.advance && <p className="-mt-2 text-right text-sm text-muted-foreground">Advance {inr(room.advance)} received · collect <b className="text-foreground">{inr(Math.max(0, est.total - room.advance))}</b></p>}
-      <PayBox value={pay} onChange={setPay} total={est.total} customer={room.guest ?? ''} />
-      <Button size="lg" onClick={submit}><LogOut className="size-4" aria-hidden /> Check out and bill</Button>
     </Card>
   )
 }

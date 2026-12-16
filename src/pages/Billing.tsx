@@ -1,7 +1,8 @@
-import { ChefHat, Clock, Minus, Plus, Printer, QrCode, Search, ShoppingBag, X } from 'lucide-react'
+import { BedDouble, ChefHat, Clock, Minus, Plus, Printer, QrCode, Search, ShoppingBag, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { FinishDialog } from '../components/FinishDialog'
 import { OptionPicker } from '../components/OptionPicker'
+import { RoomPicker } from '../components/RoomPicker'
 import { fromPrice, needsPick, optsKey, parseOpts, splitName, useExtras } from '../lib/extras'
 import { OrderPanel } from '../components/OrderPanel'
 import { CustomerHint, DiscountInput, discountPaise, newPay, noDiscount, payPayload, PayBox, PointsToggle, usablePoints, useCustomerLookup, type Discount, type PayState } from '../components/PayBox'
@@ -66,6 +67,9 @@ export function Billing({ items, nextNo, online, focusSignal, horeca, settings, 
   const [sent, setSent] = useState<Record<string, number>>({})
   const extras = useExtras()
   const [picking, setPicking] = useState<Item | null>(null)
+  // hotel: post this counter bill to a guest's room instead of taking money now
+  const [toRoom, setToRoom] = useState(false)
+  const hotel = settings.edition === 'hotel'
   const [finish, setFinish] = useState<{ wa: boolean; kot: boolean; print: boolean } | null>(null)
   const [suggest, setSuggest] = useState<Customer[]>([])
   useEffect(() => {
@@ -487,6 +491,11 @@ export function Billing({ items, nextNo, online, focusSignal, horeca, settings, 
                 <Clock className="size-4" aria-hidden /> Keep running · add more later <Kbd>F8</Kbd>
               </Button>
             )}
+            {hotel && !editing && channel === 'Counter' && (
+              <Button variant="secondary" className="mt-2 w-full" disabled={!lines.length || saving} onClick={() => setToRoom(true)} title="Add to an in-house guest's room bill">
+                <BedDouble className="size-4" aria-hidden /> Post to room
+              </Button>
+            )}
             {editing && <Button variant="ghost" className="mt-2 w-full" onClick={() => { const n = editing.no; stopEdit(); go?.('reports', { tab: 'Bill register', search: n, open: n, range: PRESETS[5].get() }) }}>Stop editing</Button>}
             <div className={cn('mt-2 grid gap-2', horeca ? 'grid-cols-3' : 'grid-cols-2')}>
               {horeca && <Button variant="secondary" disabled={!unsent.length} onClick={() => sendKot()} title="Send to kitchen (F4)"><ChefHat className="size-4" aria-hidden /> KOT{unsent.length ? ` (${unsent.reduce((s, l) => s + l.qty, 0)})` : ''}</Button>}
@@ -496,6 +505,23 @@ export function Billing({ items, nextNo, online, focusSignal, horeca, settings, 
           </Card>
         </aside>
       </div>
+      {toRoom && (
+        <RoomPicker
+          total={inr(totals.total)}
+          onCancel={() => setToRoom(false)}
+          onPick={async (r) => {
+            setToRoom(false)
+            try {
+              if (unsent.length) await sendKot()
+              await v2.postToRoom(r.stay_id!, lines.map((l) => lineIn(l)))
+              notify(`Posted to room ${r.no} (${r.guest}) · paid at check-out`)
+              setSent({}); setLines([]); setDiscount(noDiscount); setUsePts(false); setCustomer(''); setPhone('')
+            } catch (err) {
+              notify(String(err))
+            }
+          }}
+        />
+      )}
       {picking && <OptionPicker item={picking} onCancel={() => { setPicking(null); searchRef.current?.focus() }} onPick={(opts, shown) => { setPicking(null); put(shown, opts) }} />}
       {finish && (
         <FinishDialog

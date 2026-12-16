@@ -142,6 +142,12 @@ pub fn owner_tick(conn: &mut Connection, last: &mut std::time::Instant) -> Res<(
     }
     // first: bills the owner made in the app while this PC was off
     pull_app_bills(conn, &cfg)?;
+    // hotel: rooms and rates for the online booking page, and the bookings guests made there
+    if let Err(m) = web_booking(conn, &cfg) {
+        if m != "No internet" {
+            db::log_error(conn, "online booking", &m, "");
+        }
+    }
     let keys = crate::mobile::remote_keys(conn);
     let sessions = crate::mobile::cloud_sessions(conn);
     if keys.is_empty() && sessions.is_empty() {
@@ -171,6 +177,93 @@ pub fn owner_tick(conn: &mut Connection, last: &mut std::time::Instant) -> Res<(
     put(conn, "owner_snap_hash", &hash)?;
     *last = std::time::Instant::now();
     Ok(())
+}
+
+/// Online booking page (`/book/<HOTEL>`): publishes room types, free rooms and rates for the next 120 nights
+/// when they change (or every 30 minutes), then books the requests guests sent — free rooms of that type
+/// for every night, or a polite "sold out". The guest gets the WhatsApp confirmation like any booking.
+pub fn web_booking(conn: &mut Connection, cfg: &Config) -> Res<()> {
+    let on = setting(conn, "web_booking_on") == "1";
+    if !on {
+        if !setting(conn, "web_book_hash").is_empty() {
+            call(cfg, "/api/relay/book/publish", &json!({ "info": { "on": false } }))?;
+            put(conn, "web_book_hash", "")?;
+        }
+        return Ok(());
+    }
+    let s = db::get_settings(conn)?;
+    let today = chrono::Local::now().date_naive();
+    let types = crate::pms::availability(conn, today, 120)?;
+    let info = json!({
+        "on": true,
+        "shop": s.get("shop_name").cloned().unwrap_or_default(),
+        "phone": s.get("phone").cloned().unwrap_or_default(),
+        "address": s.get("address").cloned().unwrap_or_default(),
+        "checkin": s.get("checkin_time").cloned().unwrap_or_else(|| "12:00".into()),
+        "note": s.get("web_booking_note").cloned().unwrap_or_default(),
+        "from": today.to_string(),
+        "types": types,
+    });
+    let hash = hex::encode(Sha256::digest(info.to_string().as_bytes()));
+    let at: i64 = setting(conn, "web_book_at").parse().unwrap_or(0);
+    let now = chrono::Utc::now().timestamp();
+    if hash != setting(conn, "web_book_hash") || now - at > 1800 {
+        call(cfg, "/api/relay/book/publish", &json!({ "info": info }))?;
+        put(conn, "web_book_hash", &hash)?;
+        put(conn, "web_book_at", &now.to_string())?;
+    }
+    let got = call(cfg, "/api/relay/book/pending", &json!({}))?;
+    let items = got["items"].as_array().cloned().unwrap_or_default();
+    if items.is_empty() {
+        return Ok(());
+    }
+    let mut done = vec![];
+    for it in items {
+        let id = it["id"].as_str().unwrap_or("").to_string();
+        let r = book_request(conn, &it);
+        match r {
+            Ok((rooms, total)) => done.push(json!({ "id": id, "status": "confirmed", "rooms": rooms, "total": total })),
+            Err(m) => done.push(json!({ "id": id, "status": "declined", "msg": m })),
+        }
+    }
+    call(cfg, "/api/relay/book/done", &json!({ "items": done }))?;
+    // the room picture changed: publish it again on the next round
+    put(conn, "web_book_hash", "")?;
+    Ok(())
+}
+
+/// One online booking request → reservations (source Website) at the rate shown on the page.
+fn book_request(conn: &mut Connection, it: &Value) -> Res<(Vec<String>, i64)> {
+    let ty = it["type"].as_str().unwrap_or("").to_string();
+    let start = chrono::NaiveDate::parse_from_str(it["start"].as_str().unwrap_or(""), "%Y-%m-%d").map_err(|_| "Choose a valid date".to_string())?;
+    let nights = it["nights"].as_i64().unwrap_or(1);
+    let count = it["rooms"].as_i64().unwrap_or(1);
+    let guest = it["guest"].as_str().unwrap_or("").trim().to_string();
+    let phone = db::phone10(it["phone"].as_str().unwrap_or(""));
+    if start < chrono::Local::now().date_naive() || !(1..=30).contains(&nights) || !(1..=10).contains(&count) || guest.is_empty() || phone.is_empty() {
+        return Err("The booking details are not complete".into());
+    }
+    let free = crate::pms::free_rooms_of_type(conn, &ty, start, nights)?;
+    if (free.len() as i64) < count {
+        return Err(if free.is_empty() { format!("Sorry, no {ty} room is free for these dates") } else { format!("Sorry, only {} {ty} room(s) are free for these dates", free.len()) });
+    }
+    let rooms: Vec<i64> = free.into_iter().take(count as usize).collect();
+    let (avg, total) = crate::pms::suggest_rate(conn, rooms[0], &start.to_string(), nights)?;
+    let checkin = setting(conn, "checkin_time");
+    let time = if checkin.len() == 5 { checkin } else { "12:00".into() };
+    let note = format!("Online booking{}{}", if it["guests"].as_i64().unwrap_or(0) > 0 { format!(" · {} guests", it["guests"]) } else { String::new() }, it["note"].as_str().filter(|n| !n.trim().is_empty()).map(|n| format!(" · {}", n.trim().chars().take(120).collect::<String>())).unwrap_or_default());
+    if rooms.len() == 1 {
+        crate::biz::save_reservation(
+            conn,
+            crate::biz::ResvInput { id: None, kind: "room".into(), guest: guest.clone(), phone: phone.clone(), party: it["guests"].as_i64().unwrap_or(2).clamp(1, 20), table_id: None, room_id: Some(rooms[0]), start_at: format!("{start}T{time}"), nights, advance: 0, note, group: String::new(), source: "Website".into(), rate: avg },
+        )?;
+    } else {
+        crate::pms::save_group(conn, crate::pms::GroupInput { guest: guest.clone(), phone, start_at: format!("{start}T{time}"), nights, rooms: rooms.clone(), advance: 0, note, group: String::new(), source: "Website".into(), rate: avg })?;
+    }
+    let nos: Vec<String> = rooms.iter().filter_map(|r| conn.query_row("SELECT no FROM hrc_rooms WHERE id=?1", params![r], |x| x.get(0)).ok()).collect();
+    db::audit(conn, "online_booking", &format!("{guest} · {count} × {ty} from {start} · {nights} nights"))?;
+    let gst: i64 = conn.query_row("SELECT gst FROM hrc_rooms WHERE id=?1", params![rooms[0]], |r| r.get(0)).unwrap_or(0);
+    Ok((nos, db::with_gst(total, gst) * count))
 }
 
 /// Adds the app bills waiting at the cloud (each once) and tells the cloud which are done.
@@ -356,6 +449,49 @@ mod tests {
         let st = ureq::get(&format!("{url}/api/relay/g/status?t={token}")).set("X-Setu-Hotel", &hotel).call().unwrap().into_string().unwrap();
         println!("status: {st}");
         assert!(st.contains("waiting"));
+    }
+
+    /// Against a local cloud: online booking page — publish rooms, a guest books, the PC books the room, the guest sees it.
+    #[test]
+    #[ignore]
+    fn live_web_booking() {
+        let (url, hotel, pw, npw) = (std::env::var("CLOUD_TEST_URL").unwrap(), std::env::var("CLOUD_TEST_HOTEL").unwrap(), std::env::var("CLOUD_TEST_PW").unwrap(), std::env::var("CLOUD_TEST_NEWPW").unwrap_or_default());
+        let mut c = Connection::open_in_memory().unwrap();
+        db::migrate_for_tests(&c);
+        horeca::seed(&mut c, true).unwrap();
+        cloud::link(&c, &url, &hotel, &pw, &npw).or_else(|_| cloud::link(&c, &url, &hotel, &npw, "")).unwrap();
+        put(&c, "web_booking_on", "1").unwrap();
+        put(&c, "shop_name", "Hotel Shubh").unwrap();
+        let cfg = cloud::config(&c);
+        web_booking(&mut c, &cfg).unwrap();
+        let info = ureq::get(&format!("{url}/api/relay/b/info")).set("X-Setu-Hotel", &hotel).call().unwrap().into_string().unwrap();
+        assert!(info.contains("Deluxe") && info.contains("Hotel Shubh"), "{info}");
+        let page = ureq::get(&format!("{url}/book/{hotel}")).call().unwrap().into_string().unwrap();
+        assert!(page.contains("Send booking request"));
+        let start = (chrono::Local::now().date_naive() + chrono::Duration::days(3)).to_string();
+        let ask = |cid: &str, rooms: i64| {
+            ureq::post(&format!("{url}/api/relay/b/request"))
+                .set("X-Setu-Hotel", &hotel)
+                .send_json(json!({ "cid": cid, "type": "Deluxe", "start": start, "nights": 2, "rooms": rooms, "guests": 2, "guest": "Neha Gupta", "phone": "9876500099" }))
+                .map(|r| r.into_json::<Value>().unwrap())
+                .unwrap()
+        };
+        let r1 = ask("webtest1", 2);
+        let r2 = ask("webtest2", 3);
+        web_booking(&mut c, &cfg).unwrap();
+        let n: i64 = c.query_row("SELECT COUNT(*) FROM reservations WHERE source='Website' AND status='booked'", [], |r| r.get(0)).unwrap();
+        assert_eq!(n, 2, "two Deluxe rooms booked, the second request (3 more) does not fit");
+        let st = |id: &Value| ureq::get(&format!("{url}/api/relay/b/status?id={}", id.as_str().unwrap())).set("X-Setu-Hotel", &hotel).call().unwrap().into_string().unwrap();
+        let s1 = st(&r1["id"]);
+        let s2 = st(&r2["id"]);
+        println!("{s1}\n{s2}");
+        assert!(s1.contains("confirmed") && s2.contains("declined"));
+        // closing the page takes it down once
+        put(&c, "web_booking_on", "0").unwrap();
+        put(&c, "web_book_hash", "off").unwrap();
+        web_booking(&mut c, &cfg).unwrap();
+        let info = ureq::get(&format!("{url}/api/relay/b/info")).set("X-Setu-Hotel", &hotel).call().unwrap().into_string().unwrap();
+        assert!(info.contains("\"on\":false"));
     }
 
     /// Against a local cloud: the owner's "from anywhere" link opens the snapshot and closes on sign-out.

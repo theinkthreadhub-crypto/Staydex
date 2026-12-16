@@ -387,6 +387,178 @@ pub fn transfer_room(conn: &mut Connection, stay_id: i64, to_room: i64, reason: 
     tx.commit().map_err(e)
 }
 
+// ---------------------------------------------------------------- dynamic pricing (phase 8)
+
+/// Rate rules (Settings key `rate_rules`, edited in Rooms → Manage rooms): weekend nights, busy nights
+/// and seasons raise (or lower) the room rate. All in percent; the result is rounded to the rupee.
+#[derive(Serialize, Deserialize, Debug, Clone, Default)]
+pub struct RateRules {
+    /// Friday and Saturday nights
+    #[serde(default)]
+    pub weekend_pct: i64,
+    /// when this share of rooms is already sold for the night…
+    #[serde(default)]
+    pub busy_at: i64,
+    /// …the rate goes up by this much
+    #[serde(default)]
+    pub busy_pct: i64,
+    #[serde(default)]
+    pub seasons: Vec<Season>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct Season {
+    pub name: String,
+    /// MM-DD, both days included; a season may run over the new year (12-20 → 01-05)
+    pub from: String,
+    pub to: String,
+    pub pct: i64,
+}
+
+pub fn rate_rules(conn: &Connection) -> RateRules {
+    db::get_settings(conn).ok().and_then(|s| s.get("rate_rules").and_then(|v| serde_json::from_str(v).ok())).unwrap_or_default()
+}
+
+pub fn save_rate_rules(conn: &Connection, r: &RateRules) -> Res<()> {
+    let ok = |p: i64| (-90..=300).contains(&p);
+    if !ok(r.weekend_pct) || !ok(r.busy_pct) || !(0..=100).contains(&r.busy_at) || r.seasons.len() > 20 {
+        return Err("Percentages must be between -90 and 300".into());
+    }
+    for x in &r.seasons {
+        let md = |v: &str| NaiveDate::parse_from_str(&format!("2024-{v}"), "%Y-%m-%d").is_ok();
+        if x.name.trim().is_empty() || !md(&x.from) || !md(&x.to) || !ok(x.pct) {
+            return Err("Each season needs a name, from and to (MM-DD) and a percentage".into());
+        }
+    }
+    conn.execute(
+        "INSERT INTO settings(key,value) VALUES ('rate_rules',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        params![serde_json::to_string(r).map_err(e)?],
+    )
+    .map_err(e)?;
+    db::audit(conn, "rate_rules", "saved")
+}
+
+fn in_season(x: &Season, d: NaiveDate) -> bool {
+    let md = d.format("%m-%d").to_string();
+    if x.from <= x.to {
+        md >= x.from && md <= x.to
+    } else {
+        md >= x.from || md <= x.to
+    }
+}
+
+/// Rate for one night: base × (100 + weekend + season + busy) / 100, never below 10% of base.
+pub fn night_rate(rules: &RateRules, base: i64, d: NaiveDate, sold_pct: i64) -> i64 {
+    use chrono::Datelike;
+    let mut pct = 0;
+    if matches!(d.weekday(), chrono::Weekday::Fri | chrono::Weekday::Sat) {
+        pct += rules.weekend_pct;
+    }
+    if let Some(x) = rules.seasons.iter().find(|x| in_season(x, d)) {
+        pct += x.pct;
+    }
+    if rules.busy_pct != 0 && rules.busy_at > 0 && sold_pct >= rules.busy_at {
+        pct += rules.busy_pct;
+    }
+    let r = base * (100 + pct).max(10) / 100;
+    (r + 50) / 100 * 100
+}
+
+/// Share of rooms already taken on each night from `from` for `days` nights (percent).
+pub fn sold_pct(conn: &Connection, from: NaiveDate, days: i64) -> Res<Vec<i64>> {
+    let rooms: i64 = conn.query_row("SELECT COUNT(*) FROM hrc_rooms WHERE deleted_at IS NULL", [], |r| r.get(0)).map_err(e)?;
+    let mut taken = vec![0i64; days.max(0) as usize];
+    for b in bars(conn, from, from + Duration::days(days))? {
+        let s = day(&b.start)?;
+        for i in 0..b.nights {
+            let k = (s + Duration::days(i) - from).num_days();
+            if (0..days).contains(&k) {
+                taken[k as usize] += 1;
+            }
+        }
+    }
+    Ok(taken.into_iter().map(|t| if rooms > 0 { t * 100 / rooms } else { 0 }).collect())
+}
+
+/// Suggested rate per night (before GST) for a room and dates: the rules applied night by night.
+/// Returns (average per night, total).
+pub fn suggest_rate(conn: &Connection, room_id: i64, start: &str, nights: i64) -> Res<(i64, i64)> {
+    let base: i64 = conn.query_row("SELECT rate FROM hrc_rooms WHERE id=?1 AND deleted_at IS NULL", params![room_id], |r| r.get(0)).map_err(|_| "Room not found".to_string())?;
+    let d = day(start)?;
+    let n = nights.clamp(1, 60);
+    let rules = rate_rules(conn);
+    let sold = sold_pct(conn, d, n)?;
+    let total: i64 = (0..n).map(|i| night_rate(&rules, base, d + Duration::days(i), sold[i as usize])).sum();
+    Ok((total / n, total))
+}
+
+/// For the online booking page: each room type with its rate per night and how many rooms are free,
+/// for `days` nights from `from`.
+#[derive(Serialize, Debug)]
+pub struct TypeAvail {
+    pub r#type: String,
+    pub capacity: i64,
+    pub gst: i64,
+    pub rooms: i64,
+    /// rooms free each night
+    pub free: Vec<i64>,
+    /// rate per night before GST, each night (rules applied)
+    pub rates: Vec<i64>,
+}
+
+pub fn availability(conn: &Connection, from: NaiveDate, days: i64) -> Res<Vec<TypeAvail>> {
+    let mut st = conn.prepare("SELECT id, type, rate, gst, capacity, status FROM hrc_rooms WHERE deleted_at IS NULL ORDER BY rate").map_err(e)?;
+    let rooms: Vec<(i64, String, i64, i64, i64, String)> =
+        st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?))).map_err(e)?.collect::<Result<_, _>>().map_err(e)?;
+    let bars = bars(conn, from, from + Duration::days(days))?;
+    let sold = sold_pct(conn, from, days)?;
+    let rules = rate_rules(conn);
+    let mut out: Vec<TypeAvail> = vec![];
+    for (id, ty, rate, gst, cap, status) in rooms {
+        let mut busy = vec![false; days as usize];
+        for b in bars.iter().filter(|b| b.room_id == id) {
+            let s = day(&b.start)?;
+            for i in 0..b.nights {
+                let k = (s + Duration::days(i) - from).num_days();
+                if (0..days).contains(&k) {
+                    busy[k as usize] = true;
+                }
+            }
+        }
+        // a room under maintenance is not sold online
+        let blocked = status == "blocked";
+        let t = match out.iter_mut().find(|t| t.r#type == ty) {
+            Some(t) => t,
+            None => {
+                out.push(TypeAvail {
+                    r#type: ty.clone(),
+                    capacity: cap,
+                    gst,
+                    rooms: 0,
+                    free: vec![0; days as usize],
+                    rates: (0..days).map(|i| night_rate(&rules, rate, from + Duration::days(i), sold[i as usize])).collect(),
+                });
+                out.last_mut().unwrap()
+            }
+        };
+        t.rooms += 1;
+        t.capacity = t.capacity.max(cap);
+        for (k, b) in busy.iter().enumerate() {
+            if !b && !blocked {
+                t.free[k] += 1;
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// A booking request from the online booking page: the free rooms of that type for every night, or none.
+pub fn free_rooms_of_type(conn: &Connection, ty: &str, start: NaiveDate, nights: i64) -> Res<Vec<i64>> {
+    let mut st = conn.prepare("SELECT id FROM hrc_rooms WHERE deleted_at IS NULL AND status != 'blocked' AND type=?1 ORDER BY no").map_err(e)?;
+    let ids: Vec<i64> = st.query_map(params![ty], |r| r.get(0)).map_err(e)?.collect::<Result<_, _>>().map_err(e)?;
+    Ok(ids.into_iter().filter(|id| check_free(conn, *id, start, nights, 0, 0).is_ok()).collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -470,5 +642,27 @@ mod tests {
         walk(&mut c, r1, Some(chetan)).unwrap();
         let s2: String = c.query_row("SELECT status FROM reservations WHERE id=?1", params![chetan], |r| r.get(0)).unwrap();
         assert_eq!(s2, "arrived");
+    }
+
+    #[test]
+    fn rate_rules_and_availability() {
+        let (c, ids) = setup();
+        let fri = NaiveDate::from_ymd_opt(2027, 1, 1).unwrap(); // a Friday, inside a new-year season
+        let mon = NaiveDate::from_ymd_opt(2027, 3, 8).unwrap();
+        let r = RateRules { weekend_pct: 20, busy_at: 50, busy_pct: 10, seasons: vec![Season { name: "New year".into(), from: "12-25".into(), to: "01-05".into(), pct: 30 }] };
+        assert_eq!(night_rate(&r, 200000, mon, 0), 200000);
+        assert_eq!(night_rate(&r, 200000, fri, 0), 300000, "weekend + season");
+        assert_eq!(night_rate(&r, 200000, mon, 60), 220000, "busy night");
+        assert!(save_rate_rules(&c, &RateRules { weekend_pct: 500, ..Default::default() }).is_err());
+        save_rate_rules(&c, &r).unwrap();
+        let (avg, total) = suggest_rate(&c, ids[0], &mon.to_string(), 2).unwrap();
+        assert_eq!(total, avg * 2);
+        let t = today();
+        resv(&c, ids[0], t, 2, "X").unwrap();
+        let a = availability(&c, t, 3).unwrap();
+        let deluxe = a.iter().find(|x| x.r#type == "Deluxe").unwrap();
+        assert_eq!(deluxe.rooms, 3);
+        assert_eq!(deluxe.free, vec![2, 2, 3]);
+        assert_eq!(free_rooms_of_type(&c, "Deluxe", t, 2).unwrap().len(), 2);
     }
 }

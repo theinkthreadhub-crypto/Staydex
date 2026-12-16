@@ -34,7 +34,7 @@ Last updated: 11 Dec 2026
 - Table bills cannot use a past bill date.
 - Zomato / Swiggy orders come in by hand (Order from: Zomato / Swiggy); a live feed needs an integrator account (UrbanPiper or similar).
 - e-invoice: the app makes the JSON for bulk upload; the IRN and signed QR come from the e-invoice portal (no direct GSP link). Tally export is intra-state (CGST + SGST) only.
-- Hotel PMS phases 2–8 (guest folio, split / company billing, housekeeping, night audit, restaurant posting to the room, online booking, OTA channel manager) are still to come.
+- Hotel PMS: OTA channel manager (MakeMyTrip, Booking.com, Goibibo, Agoda) needs a channel-manager partner account (for example STAAH, eZee Centrix, AxisRooms); not built. Online payment on the booking page is not built (pay at the hotel). An AI assistant needs a paid AI service; not built. Several properties: use Outlets (one PC per property).
 - The phone app still opens by Hotel ID (sign-in by mobile is on the desktop cloud connect only).
 - Loyalty points cannot be used from the phone app yet (desktop Counter and table bills only).
 - Phone billing while the PC is off: owner / manager only, no printing from the phone (WhatsApp instead).

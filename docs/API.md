@@ -16,6 +16,7 @@ Called only through `src/lib/api.ts` (`call(cmd, args)`); defined in `src-tauri/
 | Counter billing and bills | `list_bills`, `next_bill_no`, `save_bill`, `stats`, `mark_all_synced`, `cancel_bill`, `delete_bill`, `edit_bill`, `bill_history`, `bill_detail`, `open_counter_order`, `list_running`, `counter_kot`, `fy_sessions`, `import_bills` |
 | Tables, orders, KOT and QR | `list_tables`, `add_table`, `open_table`, `get_order`, `add_order_item`, `set_line_qty`, `set_order_customer`, `send_kot`, `bill_order`, `cancel_order`, `list_qr_requests`, `accept_qr_request`, `reject_qr_request`, `lan_info`, `list_kots`, `kots_after`, `latest_kot_no`, `kitchen_display`, `set_kot_status` (ready / served per station), `list_calls`, `done_call`, `qr_links` |
 | Rooms and bookings | `list_rooms`, `check_in`, `room_service_order`, `check_out`, `set_room_status`, `save_reservation`, `list_reservations`, `set_reservation_status`, `save_room`, `delete_room`, `room_calendar`, `move_booking`, `save_group_booking`, `extend_stay`, `transfer_room` (hotel PMS) |
+| Hotel folio, operations and online booking | `get_folio`, `post_charge`, `void_charge`, `folio_payment`, `set_folio_company`, `post_to_room`, `check_out_folio`, `housekeeping`, `hk_assign`, `hk_clean`, `maint_tickets`, `add_maint_ticket`, `close_maint_ticket`, `lost_found`, `add_lost_found`, `close_lost_found`, `night_audit`, `night_audits`, `hotel_report`, `rate_rules`, `save_rate_rules`, `suggest_rate`, `web_booking_info`, `save_web_booking` |
 | Reports and exports | `run_report`, `day_book`, `send_day_book`, `bill_register`, `register_summary`, `report_bills`, `send_report_whatsapp`, `export_csv`, `save_download`, `tally_export` (Tally Prime XML), `einvoice_export` (GST e-invoice JSON, B2B bills) |
 | Customers, dues, cash and CRM | `list_customers`, `find_customer`, `save_customer`, `customer_bills`, `list_dues`, `receive_due`, `add_cash`, `list_cash`, `delete_cash`, `crm_audience`, `send_offer` |
 | Staff, attendance and salary | `list_employees`, `save_employee`, `get_attendance`, `mark_attendance`, `add_advance`, `salary_sheet`, `pay_salary`, `attendance_link`, `set_att_pin`, `att_punches` |
@@ -83,6 +84,8 @@ PC calls carry `X-Setu-Hotel` + `X-Setu-Sync` (sync key). Public calls carry `X-
 | `POST /api/relay/c/pending` · `/c/done` | PC | Collect APP bills and confirm them |
 | `POST /api/relay/full/start` · `/full/part` · `/full/finish` | PC | Send the whole database (gzip, 1 MB parts, SHA-256 checked); newest 3 kept |
 | `POST /api/relay/full/latest` · `/full/get` | PC (new or same) | Read the newest full copy and download it part by part for restore |
+| `POST /api/relay/book/publish` · `/book/pending` · `/book/done` | PC | Online booking: publish room types, free rooms and rates (120 nights); take guest requests; answer confirmed (rooms, total) or declined |
+| `GET /book/<HOTEL>` · `GET /api/relay/b/info` · `POST /api/relay/b/request` · `GET /api/relay/b/status` | Guest (public, 5 requests per phone per day) | Online booking page, room info, booking request, its answer |
 | `GET /r/<HOTEL>`, `/api/relay/r/snap` | owner browser | Owner read-only page (`X-Remote-Key`) |
 
 Change a route or command → update this file in the same commit (`node tools/docs-check.mjs`).
@@ -108,3 +111,14 @@ Every line sent to the PC (counter bill, table order, KOT, phone, guest QR, PC-o
 - **Check-in** (`check_in`): ID type, ID number, address, agreed rate; a booking being checked in is marked arrived and passes on its group and rate; another guest's booking blocks the room.
 - **Stay** (`extend_stay`, `transfer_room`): change nights; move a guest to a ready room, keeping the old rate or taking the new room's rate; the old room goes to cleaning; moves are kept in `room_moves`. Check-out bills the stay's agreed rate when set.
 - **Cloud sign-in by mobile**: `cloud_link` takes a Hotel ID or the owner's 10-digit mobile; when the number owns several hotels the error `CHOOSE_HOTEL:[...]` lists them and the screen connects the chosen Hotel ID.
+
+## Hotel PMS (phases 2–8)
+
+- **Folio** (`folio.rs`): charges (`folio_items`: room nights posted by the night audit, restaurant postings, laundry, minibar, extra bed, late check-out, other), money (`folio_payments`: advance, payment, refund) and company billing (`set_folio_company`: company pays the room or everything, its GSTIN on its invoice). Wrong charges are voided with a reason, never deleted. `check_out_folio` makes the guest's bill (paid by the folio payments first, the rest by the mode chosen) and, when a company pays, a second bill in the company's name (Due by default). The guest's money stays with the guest's bill: more paid than the bill must be refunded first. `check_out` (old screens) returns the guest's bill.
+- **Restaurant to room** (`post_to_room`): a counter bill or a whole table order goes to an in-house guest's folio (KOT first); paid at check-out.
+- **Housekeeping, maintenance, lost & found** (`hk.rs`): rooms to clean (arrivals today first), who is on them, mark clean; tickets per room (an urgent one can take a free room out of sale; fixed → cleaning); found items returned or disposed.
+- **Night audit** (`night_audit`): closes business days in order, never in the future: posts each in-house guest's room charge for that night (once, `idx_folio_night`), marks room bookings that never came as no-show (optional), saves the day's figures (`night_audits`). Nights already posted are not billed twice at check-out.
+- **Hotel report** (`hotel_report`): occupancy, ADR, RevPAR, room revenue, arrivals / departures, no-shows, cancellations, bookings by source, by day.
+- **Rate rules** (`rate_rules`, `save_rate_rules`, `suggest_rate`): weekend (Fri, Sat), busy-night and season percentages, applied night by night; suggested in bookings and check-in, used on the online booking page.
+- **Online booking** (`web_booking_info`, `save_web_booking`, `relay::web_booking`): the guest page shows room types with rates and free rooms; a request books free rooms of that type for every night (source Website, WhatsApp confirmation) or is declined; pay at the hotel.
+- **Owner views**: the phone app (home, PC-off home) and the owner link show rooms at a glance (`hk::hotel_brief`).

@@ -212,6 +212,8 @@ async fn home(State(db): State<Db>, h: HeaderMap) -> Response {
     ok(serde_json::json!({
         "name": w.name, "role": w.role, "shop": shop(&c), "today": today, "perms": w.perms,
         "day_book": book, "open_orders": open.0, "open_amount": open.1,
+        // hotel: rooms at a glance, for whoever may see the day book
+        "hotel": if book.is_some() { crate::hk::hotel_brief(&c) } else { None },
         "calls": guestx::list_calls(&c).unwrap_or_default(),
         "attendance": att, "is_staff": staff, "via_cloud": h.get("x-setu-via").and_then(|v| v.to_str().ok()) == Some("cloud"),
     }))
@@ -668,6 +670,7 @@ pub fn owner_snapshot(c: &Connection) -> db::Res<serde_json::Value> {
         "month": reports::register_summary(c, &month, &today, "", "", "")?,
         "open": open,
         "calls": calls,
+        "hotel": crate::hk::hotel_brief(c),
         "bills": reports::bill_register(c, &today, &today, "", "", "", 80, 0)?,
     }))
 }

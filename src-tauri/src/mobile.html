@@ -215,6 +215,15 @@ function offRender() {
   offTimer = setInterval(async () => { try { const s = await api('state'); if (s.pc) location.reload() } catch {} }, 20000)
 }
 const ago = (iso) => { if (!iso) return 'never'; const m = Math.round((Date.now() - new Date(iso).getTime()) / 60000); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : new Date(iso).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: 'numeric', minute: '2-digit' }) }
+/** Hotel: rooms at a glance (occupied, arrivals, departures, tonight's room rent before GST). */
+function roomsCard(x, when) {
+  return `<div class="card"><h3>Rooms${when}</h3><div class="big">${x.occupied} / ${x.rooms}</div>
+    <div class="muted b" style="margin-top:2px">occupied · ${x.rooms ? Math.round((x.occupied / x.rooms) * 100) : 0}%</div>
+    <div class="row"><span>Arriving today</span><b>${x.arrivals}</b></div>
+    <div class="row"><span>Check-out today</span><b>${x.departures}</b></div>
+    <div class="row"><span>Free · cleaning · maintenance</span><b>${x.available} · ${x.cleaning} · ${x.maintenance}</b></div>
+    <div class="row"><span>Room rent tonight</span><b>${rs(x.tonight)}</b></div></div>`
+}
 async function offHome() {
   title('Today')
   try {
@@ -233,6 +242,7 @@ async function offHome() {
       if (s.yesterday) h += `<div class="grid" style="grid-template-columns:1fr 1fr"><div class="card"><h3>Yesterday</h3><div class="b" style="font-size:22px">${rs(s.yesterday.total)}</div><div class="muted b">${s.yesterday.bills} bills</div></div>
         <div class="card"><h3>This month</h3><div class="b" style="font-size:22px">${rs(s.month.total + d.app.total)}</div><div class="muted b">${s.month.bills + d.app.bills} bills</div></div></div>`
     }
+    if (s.hotel) h += roomsCard(s.hotel, ' at the last update')
     h += `<div class="card"><h3>Tables at the last update</h3>${(s.open || []).length ? s.open.map((t) => `<div class="row"><span><b>${esc(t.name)}</b> <span class="muted">${t.since ? 'since ' + time(t.since) : ''}</span></span><b>${rs(t.amount)}</b></div>`).join('') : '<div class="muted">No table running</div>'}</div>
       <button class="btn" type="button" onclick="tab='newbill';offRender()">Make a bill</button>`
     if (tab === 'home') $('main').innerHTML = h
@@ -351,6 +361,7 @@ async function homeView() {
         <div class="row"><span>Cash in hand</span><b>${rs(b.cash_in_hand)}</b></div>
         <div class="row"><span>Expenses</span><b>${rs(b.expense)}</b></div></div>`
     }
+    if (d.hotel) h += roomsCard(d.hotel, '')
     h += `<div class="card"><h3>Running now</h3><div class="row"><span>${d.open_orders} ${d.open_orders === 1 ? 'table' : 'tables'} open</span><b>${rs(d.open_amount)}</b></div>
       <button class="btn sec" style="margin-top:8px" type="button" onclick="tab='tables';render()">Open tables</button></div>`
     if (d.calls.length) h += callsCard(d.calls)

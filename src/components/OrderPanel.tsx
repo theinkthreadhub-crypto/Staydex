@@ -2,6 +2,7 @@ import { Ban, ChefHat, ChevronLeft, Minus, Plus, Printer, Search, X } from 'luci
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { fromPrice, needsPick, useExtras } from '../lib/extras'
 import { OptionPicker } from './OptionPicker'
+import { RoomPicker } from './RoomPicker'
 import { catColor, type Category, type Item } from '../data/sample'
 import { computeTotals, invokeRaw, v2, v3, type OrderView, type Settings } from '../lib/api'
 import { printBill } from '../lib/print'
@@ -91,6 +92,8 @@ export function OrderPanel({ order, items, title, canBill, settings, onChange, o
   // an item with sizes or add-ons opens the picker first
   const extras = useExtras()
   const [picking, setPicking] = useState<Item | null>(null)
+  // hotel: the table's bill goes to an in-house guest's room
+  const [toRoom, setToRoom] = useState(false)
   const add = (it: Item) => (needsPick(extras, it.id) ? setPicking(it) : put(it, []))
   const put = (it: Item, opts: number[]) =>
     run(async () => {
@@ -292,6 +295,9 @@ export function OrderPanel({ order, items, title, canBill, settings, onChange, o
               <Button size="lg" disabled={busy || !order.lines.length} onClick={bill} className="mt-4 w-full">
                 Settle {inr(totals.total)} <Kbd className="bg-white/20 text-white">F10</Kbd>
               </Button>
+              {settings.edition === 'hotel' && (
+                <Button variant="secondary" className="mt-2 w-full" disabled={busy || !order.lines.length} onClick={() => setToRoom(true)}>Post to room</Button>
+              )}
               <p className="mt-2 text-center text-xs text-muted-foreground">Items not yet sent go to the kitchen with the bill.</p>
             </>
           )}
@@ -307,6 +313,21 @@ export function OrderPanel({ order, items, title, canBill, settings, onChange, o
             ))}
         </Card>
       </aside>
+      {toRoom && (
+        <RoomPicker
+          total={inr(totals.total)}
+          onCancel={() => setToRoom(false)}
+          onPick={(r) => {
+            setToRoom(false)
+            run(async () => {
+              if (order.lines.some((l) => l.kot_no === null)) await v2.sendKot(order.id)
+              await v2.postToRoom(r.stay_id!, [], order.id)
+              notify(`${title} posted to room ${r.no} (${r.guest}) · paid at check-out`)
+              onBilled()
+            })
+          }}
+        />
+      )}
       {picking && <OptionPicker item={picking} onCancel={() => { setPicking(null); searchRef.current?.focus() }} onPick={(opts) => { const it = picking; setPicking(null); put(it, opts) }} />}
       {finish && <FinishDialog total={totals.total} phone={phone} horeca={false} unsentQty={0} value={finish} onChange={setFinish} onConfirm={settle} onCancel={() => setFinish(null)} />}
     </div>

@@ -29,6 +29,13 @@ export function Bookings({ edition, notify, onCheckIn, onOpenTable }: { edition:
   })
   const [f, setF] = useState(blank)
   const [view, setView] = useState<'List' | 'Calendar'>(hotel ? 'Calendar' : 'List')
+  // suggested rate for the first room and these nights (rate rules)
+  const [suggest, setSuggest] = useState(0)
+  const firstRoom = f.rooms[0] ?? f.room_id
+  useEffect(() => {
+    if (!hotel || !firstRoom || !f.date) return setSuggest(0)
+    v2.suggestRate(firstRoom, f.date, f.nights).then(([avg]) => setSuggest(avg)).catch(() => setSuggest(0))
+  }, [hotel, firstRoom, f.date, f.nights])
   const [calKey, setCalKey] = useState(0)
 
   const load = useCallback(() => v3.listReservations(shift(-1), shift(days)).then(setList).catch((e) => notify(String(e))), [days, notify])
@@ -41,14 +48,16 @@ export function Bookings({ edition, notify, onCheckIn, onOpenTable }: { edition:
   const save = async () => {
     try {
       const advance = Math.round((parseFloat(f.advanceRs) || 0) * 100)
-      const rate = Math.round((parseFloat(f.rateRs) || 0) * 100)
-      const rooms = f.kind === 'room' ? (f.rooms.length ? f.rooms : f.room_id ? [f.room_id] : []) : []
-      if (rooms.length > 1) {
-        await v2.saveGroupBooking({ guest: f.guest, phone: f.phone, start_at: `${f.date}T${f.time}`, nights: f.nights, rooms, advance, note: f.note, group: f.group, source: f.source, rate })
+      const typed = Math.round((parseFloat(f.rateRs) || 0) * 100)
+      const base = rooms.find((r) => r.id === firstRoom)?.rate ?? 0
+      const rate = typed || (suggest && suggest !== base ? suggest : 0)
+      const chosen = f.kind === 'room' ? (f.rooms.length ? f.rooms : f.room_id ? [f.room_id] : []) : []
+      if (chosen.length > 1) {
+        await v2.saveGroupBooking({ guest: f.guest, phone: f.phone, start_at: `${f.date}T${f.time}`, nights: f.nights, rooms: chosen, advance, note: f.note, group: f.group, source: f.source, rate: typed })
       } else {
-        await v3.saveReservation({ ...f, room_id: f.kind === 'room' ? rooms[0] ?? null : null, start_at: `${f.date}T${f.time}`, advance, rate })
+        await v3.saveReservation({ ...f, room_id: f.kind === 'room' ? chosen[0] ?? null : null, start_at: `${f.date}T${f.time}`, advance, rate })
       }
-      notify(`Booking saved for ${f.guest}${rooms.length > 1 ? ` · ${rooms.length} rooms` : ''}${f.phone.length === 10 ? ' · confirmation queued on WhatsApp' : ''}`)
+      notify(`Booking saved for ${f.guest}${chosen.length > 1 ? ` · ${chosen.length} rooms` : ''}${f.phone.length === 10 ? ' · confirmation queued on WhatsApp' : ''}`)
       setF(blank())
       setCalKey((k) => k + 1)
       load()
@@ -137,7 +146,7 @@ export function Bookings({ edition, notify, onCheckIn, onOpenTable }: { edition:
               </div>
               <div className="grid grid-cols-3 gap-3">
                 <Field label="Nights"><Input value={String(f.nights)} inputMode="numeric" onChange={(e) => setF({ ...f, nights: Number(e.target.value.replace(/\D/g, '')) || 1 })} /></Field>
-                <Field label="Rate/night (₹)"><Input value={f.rateRs} inputMode="decimal" placeholder="Room" onChange={(e) => setF({ ...f, rateRs: e.target.value.replace(/[^\d.]/g, '') })} /></Field>
+                <Field label="Rate/night (₹)"><Input value={f.rateRs} inputMode="decimal" placeholder={suggest ? String(Math.round(suggest / 100)) : 'Room'} onChange={(e) => setF({ ...f, rateRs: e.target.value.replace(/[^\d.]/g, '') })} /></Field>
                 <Field label="Source">
                   <select value={f.source} onChange={(e) => setF({ ...f, source: e.target.value })} className="h-11 cursor-pointer rounded-xl bg-muted px-3 text-sm">
                     {['Phone', 'Walk-in', 'Website', 'OTA', 'Travel agent', 'Corporate'].map((s) => <option key={s}>{s}</option>)}

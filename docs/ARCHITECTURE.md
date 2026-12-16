@@ -1,6 +1,6 @@
 # Architecture — the building's plan
 
-Last updated: 16 Dec 2026 (HoReCa One 0.7.0, phone app 1.1)
+Last updated: 16 Dec 2026 (HoReCa One 0.8.0, phone app 1.1)
 
 ## 1. The parts
 

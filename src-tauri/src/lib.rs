@@ -10,6 +10,8 @@ pub mod ops;
 pub mod options;
 pub mod pms;
 pub mod tally;
+pub mod folio;
+pub mod hk;
 pub mod lan;
 pub mod loyalty;
 pub mod print;
@@ -421,6 +423,201 @@ fn extend_stay(db: State<Db>, stay_id: i64, nights: i64) -> Res<()> {
 fn transfer_room(db: State<Db>, stay_id: i64, to_room: i64, reason: String, keep_rate: bool) -> Res<()> {
     let mut c = lock(&db)?;
     pms::transfer_room(&mut c, stay_id, to_room, &reason, keep_rate)
+}
+
+#[tauri::command]
+fn get_folio(db: State<Db>, stay_id: i64, nights: Option<i64>) -> Res<folio::Folio> {
+    let c = lock(&db)?;
+    folio::folio(&c, stay_id, nights)
+}
+
+#[tauri::command]
+fn post_charge(db: State<Db>, input: folio::ChargeInput) -> Res<i64> {
+    let c = lock(&db)?;
+    auth::can(&c, "billing")?;
+    folio::post_charge(&c, input)
+}
+
+#[tauri::command]
+fn void_charge(db: State<Db>, id: i64, reason: String) -> Res<()> {
+    let c = lock(&db)?;
+    folio::void_charge(&c, id, &reason)
+}
+
+#[tauri::command]
+fn folio_payment(db: State<Db>, stay_id: i64, kind: String, mode: String, amount: i64, note: String) -> Res<i64> {
+    let c = lock(&db)?;
+    auth::can(&c, "billing")?;
+    folio::add_payment(&c, stay_id, &kind, &mode, amount, &note)
+}
+
+#[tauri::command]
+fn set_folio_company(db: State<Db>, stay_id: i64, company: String, gstin: String, pays: String) -> Res<()> {
+    let c = lock(&db)?;
+    auth::can(&c, "billing")?;
+    folio::set_company(&c, stay_id, &company, &gstin, &pays)
+}
+
+/// Counter / table items posted to a guest's room instead of a bill (paid at check-out).
+#[tauri::command]
+fn post_to_room(db: State<Db>, stay_id: i64, lines: Vec<db::NewLine>, order_id: Option<i64>) -> Res<i64> {
+    let mut c = lock(&db)?;
+    auth::can(&c, "billing")?;
+    let tx = c.transaction().map_err(db::e)?;
+    let total = match order_id {
+        // a table order: its lines go to the room and the table is freed
+        Some(oid) => {
+            let ls: Vec<db::NewLine> = horeca::order_lines(&tx, oid)?.into_iter().map(|l| db::NewLine { item_id: l.item_id, qty: l.qty, opts: options::parse_key(&l.opts) }).collect();
+            let t = folio::post_to_room(&tx, stay_id, &ls, &format!("Order {oid}"))?;
+            tx.execute("UPDATE hrc_orders SET status='billed', closed_at=?1, updated_at=?1 WHERE id=?2 AND status='open'", rusqlite::params![db::now_iso(), oid]).map_err(db::e)?;
+            t
+        }
+        None => folio::post_to_room(&tx, stay_id, &lines, "Counter")?,
+    };
+    tx.commit().map_err(db::e)?;
+    Ok(total)
+}
+
+#[tauri::command]
+fn check_out_folio(db: State<Db>, input: folio::CheckOutInput) -> Res<Vec<db::BillSummary>> {
+    let mut c = lock(&db)?;
+    folio::check_out(&mut c, input)
+}
+
+#[tauri::command]
+fn housekeeping(db: State<Db>) -> Res<Vec<hk::HkRoom>> {
+    let c = lock(&db)?;
+    hk::board(&c)
+}
+
+#[tauri::command]
+fn hk_assign(db: State<Db>, room_id: i64, by: String) -> Res<()> {
+    let c = lock(&db)?;
+    hk::assign(&c, room_id, &by)
+}
+
+#[tauri::command]
+fn hk_clean(db: State<Db>, room_id: i64) -> Res<()> {
+    let c = lock(&db)?;
+    hk::mark_clean(&c, room_id)
+}
+
+#[tauri::command]
+fn maint_tickets(db: State<Db>, open_only: bool) -> Res<Vec<hk::Ticket>> {
+    let c = lock(&db)?;
+    hk::tickets(&c, open_only)
+}
+
+#[tauri::command]
+fn add_maint_ticket(db: State<Db>, room_id: Option<i64>, issue: String, priority: String, block: bool) -> Res<i64> {
+    let c = lock(&db)?;
+    hk::add_ticket(&c, room_id, &issue, &priority, block)
+}
+
+#[tauri::command]
+fn close_maint_ticket(db: State<Db>, id: i64, note: String) -> Res<()> {
+    let c = lock(&db)?;
+    hk::close_ticket(&c, id, &note)
+}
+
+#[tauri::command]
+fn lost_found(db: State<Db>) -> Res<Vec<hk::Found>> {
+    let c = lock(&db)?;
+    hk::lost_found(&c)
+}
+
+#[tauri::command]
+fn add_lost_found(db: State<Db>, room_id: Option<i64>, item: String, found_by: String) -> Res<i64> {
+    let c = lock(&db)?;
+    hk::add_found(&c, room_id, &item, &found_by)
+}
+
+#[tauri::command]
+fn close_lost_found(db: State<Db>, id: i64, status: String, to: String) -> Res<()> {
+    let c = lock(&db)?;
+    hk::close_found(&c, id, &status, &to)
+}
+
+#[tauri::command]
+fn night_audit(db: State<Db>, day: String, no_shows: bool) -> Res<hk::AuditDay> {
+    let mut c = lock(&db)?;
+    auth::can(&c, "reports")?;
+    hk::night_audit(&mut c, &day, no_shows)
+}
+
+#[tauri::command]
+fn night_audits(db: State<Db>) -> Res<(String, Vec<hk::AuditDay>)> {
+    let c = lock(&db)?;
+    Ok((hk::next_audit_day(&c)?.to_string(), hk::audits(&c, 60)?))
+}
+
+#[tauri::command]
+fn hotel_report(db: State<Db>, from: String, to: String) -> Res<hk::HotelReport> {
+    let c = lock(&db)?;
+    auth::can(&c, "reports")?;
+    hk::hotel_report(&c, &from, &to)
+}
+
+#[tauri::command]
+fn rate_rules(db: State<Db>) -> Res<pms::RateRules> {
+    let c = lock(&db)?;
+    Ok(pms::rate_rules(&c))
+}
+
+#[tauri::command]
+fn save_rate_rules(db: State<Db>, rules: pms::RateRules) -> Res<()> {
+    let c = lock(&db)?;
+    auth::can(&c, "settings")?;
+    pms::save_rate_rules(&c, &rules)
+}
+
+/// (average per night, total) before GST with the rate rules applied.
+#[tauri::command]
+fn suggest_rate(db: State<Db>, room_id: i64, start: String, nights: i64) -> Res<(i64, i64)> {
+    let c = lock(&db)?;
+    pms::suggest_rate(&c, room_id, &start, nights)
+}
+
+/// Online booking page: on / off, its link, and the note shown to guests.
+#[tauri::command]
+fn web_booking_info(db: State<Db>) -> Res<serde_json::Value> {
+    let c = lock(&db)?;
+    let s = db::get_settings(&c)?;
+    let cfg = cloud::config(&c);
+    let ready = cfg.on && !cfg.hotel.is_empty() && !cfg.key.is_empty();
+    Ok(serde_json::json!({
+        "on": s.get("web_booking_on").map(String::as_str) == Some("1"),
+        "cloud": ready,
+        "link": if ready { format!("{}/book/{}", cfg.url, cfg.hotel) } else { String::new() },
+        "note": s.get("web_booking_note").cloned().unwrap_or_default(),
+        "checkin": s.get("checkin_time").cloned().unwrap_or_else(|| "12:00".into()),
+    }))
+}
+
+#[tauri::command]
+fn save_web_booking(db: State<Db>, on: bool, note: String, checkin: String) -> Res<()> {
+    let c = lock(&db)?;
+    auth::can(&c, "settings")?;
+    if on {
+        let cfg = cloud::config(&c);
+        if !(cfg.on && !cfg.hotel.is_empty() && !cfg.key.is_empty()) {
+            return Err("Connect the cloud first (Settings → Cloud sync)".into());
+        }
+    }
+    let t = checkin.trim();
+    if chrono::NaiveTime::parse_from_str(t, "%H:%M").is_err() {
+        return Err("Check-in time like 12:00".into());
+    }
+    for (k, v) in [("web_booking_on", if on { "1" } else { "0" }), ("web_booking_note", note.trim()), ("checkin_time", t)] {
+        c.execute("INSERT INTO settings(key,value) VALUES (?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value", rusqlite::params![k, v]).map_err(db::e)?;
+    }
+    // the next cloud round publishes again (or takes the page down once)
+    c.execute(
+        "INSERT INTO settings(key,value) VALUES ('web_book_hash',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        rusqlite::params![if on { "" } else { "off" }],
+    )
+    .map_err(db::e)?;
+    db::audit(&c, "web_booking", if on { "on" } else { "off" })
 }
 
 #[tauri::command]
@@ -1785,7 +1982,7 @@ pub fn run() {
             list_items, save_item, delete_item, list_bills, next_bill_no, save_bill, stats, mark_all_synced,
             list_tables, add_table, open_table, get_order, add_order_item, set_line_qty, set_order_customer, send_kot,
             bill_order, cancel_order, list_qr_requests, accept_qr_request, reject_qr_request, lan_info,
-            list_rooms, check_in, room_service_order, check_out, set_room_status, save_room, delete_room, room_calendar, move_booking, save_group_booking, extend_stay, transfer_room,
+            list_rooms, check_in, room_service_order, check_out, set_room_status, save_room, delete_room, room_calendar, move_booking, save_group_booking, extend_stay, transfer_room, get_folio, post_charge, void_charge, folio_payment, set_folio_company, post_to_room, check_out_folio, housekeeping, hk_assign, hk_clean, maint_tickets, add_maint_ticket, close_maint_ticket, lost_found, add_lost_found, close_lost_found, night_audit, night_audits, hotel_report, rate_rules, save_rate_rules, suggest_rate, web_booking_info, save_web_booking,
             run_report, day_book, send_day_book, bill_register, register_summary, set_item_off, list_item_extras, save_item_extras, tally_export, einvoice_export, kitchen_display, set_kot_status, mobile_info, mobile_sign_out, send_report_whatsapp, export_csv, save_download, fy_sessions, licence_info, apply_feature_key, set_edition, list_materials, save_material, delete_material, adjust_stock, list_moves, get_recipe, recipe_items, save_recipe, list_suppliers, save_supplier, pay_supplier, save_purchase, list_purchases, cancel_purchase, list_tokens, set_token, open_token_tv, outlet_links, set_outlet_links, outlets, check_update, install_update, install_update_file, open_link, list_calls, done_call, attendance_link, set_att_pin, att_punches, crm_audience, send_offer, qr_links, printer_health, clear_print_queue, set_printing_paused, print_history, audit_log, error_log, log_error, clear_error_log, list_documents, add_document, open_document, remove_document, cancel_bill, delete_bill, open_counter_order, list_running, kots_after, edit_bill, bill_history, cloud_status, cloud_link, cloud_save, cloud_test, cloud_sync_now, list_kots, report_bills, permissions, set_role_perms,
             wa_status, wa_start, wa_stop, wa_logout, wa_recent, wa_retry, wa_test, wa_send_text,
             list_printers, print_bill, print_kot, print_order, latest_kot_no, counter_kot, print_test, print_preview, bill_detail,

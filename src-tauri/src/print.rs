@@ -631,7 +631,8 @@ pub fn bill_detail(conn: &Connection, no: &str) -> Res<BillDetail> {
         )
         .map_err(e)?;
     let (customer_gstin, customer_address): (String, String) = conn
-        .query_row("SELECT gstin, address FROM customers WHERE phone=?1 AND ?1 != ''", params![phone], |r| Ok((r.get(0)?, r.get(1)?)))
+        // a company (no mobile) is kept under its name
+        .query_row("SELECT gstin, address FROM customers WHERE phone = CASE WHEN ?1 != '' THEN ?1 ELSE ?2 END", params![phone, db::name_key(&customer)], |r| Ok((r.get(0)?, r.get(1)?)))
         .unwrap_or_default();
     let deleted: bool = conn.query_row("SELECT hidden=1 FROM bills WHERE id=?1", params![id], |r| r.get(0)).unwrap_or(false);
     Ok(BillDetail {
