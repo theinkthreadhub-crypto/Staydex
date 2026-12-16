@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AddCircle
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.GridView
@@ -148,12 +149,20 @@ fun Root(app: AppState) {
 @Composable
 fun MainScreen(app: AppState) {
     val me = app.me ?: return
-    val tabs = Tab.entries.filter { it != Tab.Bills || me.can("reports") }
+    val tabs = Tab.entries.filter { (it != Tab.Bills || me.can("reports")) && (it != Tab.Tables || app.api.route != Route.OFF || me.can("billing")) }
+    // While the shop PC is off, look every 15 s whether it is back; then everything works live again.
+    LaunchedEffect(app.api.route) {
+        while (app.api.route == Route.OFF) {
+            delay(15000)
+            val pc = runCatching { app.api.call("state").optBoolean("pc") }.getOrDefault(false)
+            if (pc) { app.api.route = Route.CLOUD; app.tick++; app.ok("Shop PC is on again") }
+        }
+    }
     Box(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize().statusBarsPadding()) {
             when (app.tab) {
                 Tab.Home -> HomeScreen(app)
-                Tab.Tables -> TablesScreen(app)
+                Tab.Tables -> if (app.api.route == Route.OFF) NewBillScreen(app) else TablesScreen(app)
                 Tab.Bills -> BillsScreen(app)
                 Tab.More -> MoreScreen(app)
             }
@@ -185,8 +194,10 @@ fun MainScreen(app: AppState) {
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,
                 ) {
-                    Icon(t.icon, t.label, tint = if (on) T.accent else T.sub, modifier = Modifier.size(24.dp))
-                    Text(t.label, style = MaterialTheme.typography.labelSmall, color = if (on) T.accent else T.sub)
+                    val off = t == Tab.Tables && app.api.route == Route.OFF
+                    val label = if (off) "New bill" else t.label
+                    Icon(if (off) Icons.Rounded.AddCircle else t.icon, label, tint = if (on) T.accent else T.sub, modifier = Modifier.size(24.dp))
+                    Text(label, style = MaterialTheme.typography.labelSmall, color = if (on) T.accent else T.sub)
                 }
             }
         }

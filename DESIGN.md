@@ -224,7 +224,9 @@ by itself), Sign-in (mobile field, PIN dots, 3 × 4 round keypad 76 dp; PC off =
 sales hero 52 sp, payment modes, Running tables / Guest calls tiles, Rooms and Banquet cards for hotels), Tables (3-column
 tiles, area chips, badges), Order (Menu / Order segmented, search, category chips, item rows, blue floating "Send KOT"
 bar), Settle (hero amount, Paid by segmented, discount, customer, WhatsApp / print switches, green Confirm), Bills (range
-segmented, search, totals card, rows → bill detail), More (profile, Menu sold-out switches, connection, help, sign out).
+segmented, search, totals card, rows → bill detail), New bill while the PC is off (the Tables tab becomes **New bill**:
+orange note, menu rows, blue "Next" bar, Payment card, green "Save bill" bar, then a green check screen with Send on
+WhatsApp / New bill), More (profile, Menu sold-out switches, connection, help, sign out).
 
 ---
 

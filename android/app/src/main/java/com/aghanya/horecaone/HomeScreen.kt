@@ -79,7 +79,7 @@ fun HomeScreen(app: AppState) {
                     Spacer(Modifier.width(12.dp))
                     Column {
                         Text("Shop PC is off", style = MaterialTheme.typography.titleMedium, color = T.text)
-                        Text("Numbers as of ${d?.optString("at")?.take(16)?.replace('T', ' ') ?: "the last update"}", style = MaterialTheme.typography.bodySmall, color = T.sub)
+                        Text("Numbers as of ${d?.optString("at")?.takeIf { it.isNotEmpty() && it != "null" }?.let { whenText(it) } ?: "the last update"}" + if (me.can("billing")) ". You can still make bills." else "", style = MaterialTheme.typography.bodySmall, color = T.sub)
                     }
                 }
             }

@@ -61,7 +61,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 data class Opt(val id: Long, val kind: String, val name: String, val base: Long, val price: Long)
-data class Item(val id: Long, val name: String, val cat: String, val veg: Boolean, val off: Boolean, val price: Long, val base: Long, val opts: List<Opt>, val combo: String) {
+data class Item(val id: Long, val name: String, val cat: String, val veg: Boolean, val off: Boolean, val price: Long, val base: Long, val opts: List<Opt>, val combo: String, val gst: Int = 0) {
     val sizes get() = opts.filter { it.kind == "size" }
     val addons get() = opts.filter { it.kind == "addon" }
     val fromPrice get() = sizes.minOfOrNull { it.price } ?: price
@@ -72,11 +72,20 @@ fun parseMenu(o: JSONObject): List<Item> = o.optJSONArray("items").objects().map
         i.optLong("id"), i.optString("name"), i.optString("cat"), i.optBoolean("veg", true), i.optBoolean("off"), i.optLong("price"), i.optLong("base"),
         i.optJSONArray("opts").objects().map { Opt(it.optLong("id"), it.optString("kind"), it.optString("name"), it.optLong("base"), it.optLong("price")) },
         if (i.isNull("combo")) "" else i.optString("combo"),
+        i.optInt("gst"),
     )
 }
 
 /** A cart line: item + chosen size / add-ons (sorted ids). */
 data class Key(val item: Long, val opts: List<Long>)
+
+/** Price before GST of a cart line (how the PC and the cloud bill it). */
+fun baseOf(menu: List<Item>, k: Key): Long {
+    val i = menu.firstOrNull { it.id == k.item } ?: return 0
+    val os = i.opts.filter { it.id in k.opts }
+    val s = os.firstOrNull { it.kind == "size" }
+    return (s?.base ?: i.base) + os.filter { it.kind == "addon" }.sumOf { it.base }
+}
 
 fun lineOf(menu: List<Item>, k: Key): Triple<String, Long, Item?> {
     val i = menu.firstOrNull { it.id == k.item } ?: return Triple("?", 0, null)
@@ -285,31 +294,34 @@ fun OrderScreen(app: AppState, table: Long, name: String) {
         }
     }
 
-    picking?.let { i ->
-        val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        var size by remember(i.id) { mutableStateOf(i.sizes.firstOrNull()?.id ?: 0L) }
-        val sel = remember(i.id) { mutableStateMapOf<Long, Boolean>() }
-        ModalBottomSheet(onDismissRequest = { picking = null }, sheetState = sheet, containerColor = T.card) {
-            Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 28.dp).imePadding(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(i.name, style = MaterialTheme.typography.titleLarge, color = T.text)
-                if (i.combo.isNotEmpty()) Text("Includes ${i.combo}", style = MaterialTheme.typography.bodySmall, color = T.sub)
-                if (i.sizes.isNotEmpty()) {
-                    Label("Size")
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        i.sizes.forEach { o -> OptChip("${o.name} ${inr(o.price)}", o.id == size) { size = o.id } }
-                    }
-                }
-                if (i.addons.isNotEmpty()) {
-                    Label("Add-ons")
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        i.addons.forEach { o -> OptChip("${o.name} + ${inr(o.price)}", sel[o.id] == true) { sel[o.id] = sel[o.id] != true } }
-                    }
-                }
-                val ids = (listOfNotNull(size.takeIf { it > 0 }) + sel.filterValues { it }.keys).sorted()
-                PillButton("Add · ${inr(lineOf(menu, Key(i.id, ids)).second)}", Modifier.fillMaxWidth()) {
-                    val k = Key(i.id, ids); cart[k] = ((cart[k] ?: 0) + 1).coerceAtMost(99); picking = null
+    picking?.let { i -> OptionSheet(i, menu, onClose = { picking = null }) { k -> cart[k] = ((cart[k] ?: 0) + 1).coerceAtMost(99) } }
+}
+
+/** Bottom sheet: choose the size and add-ons of a dish. */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun OptionSheet(i: Item, menu: List<Item>, onClose: () -> Unit, onAdd: (Key) -> Unit) {
+    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var size by remember(i.id) { mutableStateOf(i.sizes.firstOrNull()?.id ?: 0L) }
+    val sel = remember(i.id) { mutableStateMapOf<Long, Boolean>() }
+    ModalBottomSheet(onDismissRequest = onClose, sheetState = sheet, containerColor = T.card) {
+        Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 28.dp).imePadding(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(i.name, style = MaterialTheme.typography.titleLarge, color = T.text)
+            if (i.combo.isNotEmpty()) Text("Includes ${i.combo}", style = MaterialTheme.typography.bodySmall, color = T.sub)
+            if (i.sizes.isNotEmpty()) {
+                Label("Size")
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    i.sizes.forEach { o -> OptChip("${o.name} ${inr(o.price)}", o.id == size) { size = o.id } }
                 }
             }
+            if (i.addons.isNotEmpty()) {
+                Label("Add-ons")
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    i.addons.forEach { o -> OptChip("${o.name} + ${inr(o.price)}", sel[o.id] == true) { sel[o.id] = sel[o.id] != true } }
+                }
+            }
+            val ids = (listOfNotNull(size.takeIf { it > 0 }) + sel.filterValues { it }.keys).sorted()
+            PillButton("Add · ${inr(lineOf(menu, Key(i.id, ids)).second)}", Modifier.fillMaxWidth()) { onAdd(Key(i.id, ids)); onClose() }
         }
     }
 }
