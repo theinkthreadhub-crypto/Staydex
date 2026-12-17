@@ -15,6 +15,7 @@ follow them.
 | Owner, shop PC off | Phone app opens in PC-off mode: last numbers, New bill (APP series), Bills; returns to the full app by itself when the PC is back |
 | Guest | Scan the table QR → menu → Place order → "Your order so far" → Call waiter / Water / Bill please |
 | Staff | Attendance IN / OUT with their PIN (QR page or the phone app on the shop Wi-Fi only) |
+| Anyone at the counter | PC left alone a few minutes → idle screen (puppy, clock, festival wish, menu dishes, ready tokens) → any touch, click or key → back exactly where they were |
 
 ## Rules
 

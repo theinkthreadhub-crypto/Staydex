@@ -54,11 +54,11 @@ function PrinterPick({ label, printers, value, onChange, allowSame, emptyLabel }
 }
 
 export function Printing({ settings, role, notify, onSaved }: { settings: S; role: string; notify: (m: string) => void; onSaved: () => void }) {
-  const keys = ['print_bill_printer', 'print_bill_width', 'print_bill_copies', 'print_bill_format', 'print_kot_printer', 'print_kot_width', 'print_kot_copies', 'print_kot_big', 'print_auto_bill', 'print_auto_kot', 'print_cut', 'print_drawer', 'print_gst_breakup', 'print_show_cashier', 'print_upi_qr', 'upi_id', 'print_header', 'print_footer', 'token_on', 'popup_kot', 'popup_qr', 'sound_off', 'kot_stations'] as const
+  const keys = ['print_bill_printer', 'print_bill_width', 'print_bill_copies', 'print_bill_format', 'print_kot_printer', 'print_kot_width', 'print_kot_copies', 'print_kot_big', 'print_auto_bill', 'print_auto_kot', 'print_cut', 'print_drawer', 'print_gst_breakup', 'print_show_cashier', 'print_upi_qr', 'upi_id', 'print_header', 'print_footer', 'token_on', 'popup_kot', 'popup_qr', 'sound_off', 'kot_stations', 'idle_on', 'idle_min', 'idle_menu'] as const
   type K = (typeof keys)[number]
   const defaults: Record<K, string> = {
     print_bill_printer: '', print_bill_width: '80', print_bill_copies: '1', print_bill_format: 'thermal', print_kot_printer: '', print_kot_width: '80', print_kot_copies: '1', print_kot_big: '1',
-    print_auto_bill: '0', print_auto_kot: '0', print_cut: '1', print_drawer: '0', print_gst_breakup: '1', print_show_cashier: '1', print_upi_qr: '0', upi_id: '', print_header: '', print_footer: 'Thank you! Please visit again.', token_on: '0', popup_kot: '1', popup_qr: '1', sound_off: '0', kot_stations: '',
+    print_auto_bill: '0', print_auto_kot: '0', print_cut: '1', print_drawer: '0', print_gst_breakup: '1', print_show_cashier: '1', print_upi_qr: '0', upi_id: '', print_header: '', print_footer: 'Thank you! Please visit again.', token_on: '0', popup_kot: '1', popup_qr: '1', sound_off: '0', kot_stations: '', idle_on: '1', idle_min: '3', idle_menu: '1',
   }
   const [f, setF] = useState<Record<K, string>>(() => Object.fromEntries(keys.map((k) => [k, settings[k] ?? defaults[k]])) as Record<K, string>)
   const [printers, setPrinters] = useState<PrinterT[]>([])
@@ -193,6 +193,15 @@ export function Printing({ settings, role, notify, onSaved }: { settings: S; rol
             <Toggle checked={on('print_drawer')} onChange={(v) => set('print_drawer', v ? '1' : '0')} label="Open cash drawer on cash bills" hint="Drawer connected to the printer" />
             <Toggle checked={on('print_show_cashier')} onChange={(v) => set('print_show_cashier', v ? '1' : '0')} label="Show cashier name" />
             <Toggle checked={on('print_upi_qr')} onChange={(v) => set('print_upi_qr', v ? '1' : '0')} label="UPI QR on UPI bills" hint="Customer scans; the amount is filled in" />
+          </div>
+          <div className="flex flex-col gap-2 rounded-2xl bg-muted/60 p-4">
+            <Toggle checked={on('idle_on')} onChange={(v) => set('idle_on', v ? '1' : '0')} label="Idle screen" hint="When nobody uses this PC for a while: a puppy with the clock and festival wishes. Any touch, click or key brings back the same screen" />
+            {on('idle_on') && (
+              <div className="flex flex-wrap items-end gap-x-6 gap-y-2 pl-[52px]">
+                <Field label="Comes after"><Segmented options={['1 min', '3 min', '5 min', '10 min'] as const} value={(`${['1', '3', '5', '10'].includes(f.idle_min) ? f.idle_min : '3'} min`) as '3 min'} onChange={(v) => set('idle_min', v.split(' ')[0])} /></Field>
+                {settings.edition !== 'retail' && <Toggle checked={on('idle_menu')} onChange={(v) => set('idle_menu', v ? '1' : '0')} label="Show the menu" hint="Dishes and prices take turns with the puppy" />}
+              </div>
+            )}
           </div>
           {on('print_upi_qr') && <Field label="Your UPI ID"><Input value={f.upi_id} placeholder="shopname@okaxis" onChange={(e) => set('upi_id', e.target.value.trim())} /></Field>}
           <div className="grid gap-3 sm:grid-cols-2">

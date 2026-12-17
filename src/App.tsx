@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Toast } from './components/Toast'
 import { LiveAlerts } from './components/LiveAlerts'
+import { IdleScreen } from './components/IdleScreen'
 import { HelpDialog, HELPLINE_TEXT } from './components/HelpDialog'
 import { play, setSoundMuted } from './lib/sound'
 import { TopNav, type Page, type Tab } from './components/TopNav'
@@ -306,6 +307,7 @@ function MainApp() {
       <Footer onHelp={() => go('help')} />
       {help && <HelpDialog title={help.title} message={help.message} tone={help.tone} onClose={() => setHelp(null)} />}
       {isDesktop && horeca && <LiveAlerts settings={settings} notify={notify} showKot={settings.popup_kot !== '0'} showQr={has('qr') && settings.popup_qr !== '0'} />}
+      <IdleScreen settings={settings} items={items} horeca={horeca} />
       <Toast message={toast} />
     </div>
   )
