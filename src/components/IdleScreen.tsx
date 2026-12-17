@@ -4,7 +4,7 @@ import { v3, type Settings as S, type Token } from '../lib/api'
 import type { Item } from '../data/sample'
 import { has } from '../lib/perms'
 import { cn, inr } from '../lib/utils'
-import { Puppy, type PuppyLook } from './Puppy'
+import { Puppy, type PuppyLook } from '../assets/Puppy'
 
 /**
  * Idle screen (DESIGN.md §9): after a few minutes with no mouse, keyboard or touch, a full-screen puppy with the clock

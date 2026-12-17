@@ -1,5 +1,5 @@
 /**
- * The HoReCa One puppy: our own illustration for the idle screen (DESIGN.md §9, "Idle screen").
+ * The HoReCa One puppy: our own illustration (an asset, like an image) for the idle screen (DESIGN.md §9, "Idle screen").
  * Its fur, ear and accessory colours are the drawing's own colours, not UI colours, so they are fixed here.
  * Motion: tail wag, head tilt, blink, flame / steam / rain / confetti; all stop under "reduce motion".
  */
@@ -121,7 +121,7 @@ export function Puppy({ look = {}, size = 420, label }: { look?: PuppyLook; size
         </g>
       )}
       {sleep && (
-        <g className="pup-float" fill="#64A8FF" fontFamily="inherit" fontWeight="800">
+        <g className="pup-float" fill="#64A8FF" fontWeight="800">
           <text x="225" y="80" fontSize="26">z</text><text x="250" y="52" fontSize="34">z</text><text x="282" y="20" fontSize="42">Z</text>
         </g>
       )}

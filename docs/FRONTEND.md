@@ -11,7 +11,7 @@ Last updated: 11 Dec 2026
 | `src/lib/perms.ts` | `usePerms()` / `myRole()` to hide what a role may not do |
 | `src/lib/print.ts` | Bill / A4 / PDF layouts (jsPDF), register PDF |
 | `src/lib/reportCatalog.ts`, `sound.ts`, `utils.ts` | Report list, alert sounds, `cn`, `inr` |
-| `src/components/` | Shared parts: `ui.tsx` (locked), `TopNav` (locked), `Toast`, `Clickable`, `OrderPanel`, `PayBox`, `FinishDialog`, `BillView`, `DateRange`, `RunningStrip`, `LiveAlerts`, `HelpDialog`, `IdleScreen` + `Puppy` (idle screen after 1–10 min with no use; settings `idle_on`, `idle_min`, `idle_menu`; festival dates in `FESTIVALS`, add each year) |
+| `src/components/` | Shared parts: `ui.tsx` (locked), `TopNav` (locked), `Toast`, `Clickable`, `OrderPanel`, `PayBox`, `FinishDialog`, `BillView`, `DateRange`, `RunningStrip`, `LiveAlerts`, `HelpDialog`, `IdleScreen` + the `src/assets/Puppy.tsx` drawing (idle screen after 1–10 min with no use; settings `idle_on`, `idle_min`, `idle_menu`; festival dates in `FESTIVALS`, add each year) |
 | `src/pages/` | Screens: `Dashboard` (Overview), `Tables`, `Rooms`, `Billing` (Counter), `Kitchen` (KOT), `Bookings`, `Reports`, `Menu`, `Inventory`, `Customers`, `Accounts`, `Staff`, `Outlets`, `TokenTv`, `Login`, `Setup`, `Help`, `Settings` (+ `SettingsBusiness`, `SettingsMore`, `SettingsLogs`, `SettingsPhone`) |
 | `src/lib/extras.ts`, `src/components/OptionPicker.tsx` | Sizes / add-ons / combos shared by Menu, Counter and table orders; the picker opens before an item with options goes on the bill |
 
