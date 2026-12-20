@@ -342,6 +342,11 @@ pub fn phone_on(conn: &Connection) -> bool {
 fn forward(item: &Value) -> (u16, String, String) {
     let path = item["path"].as_str().unwrap_or("");
     let method = item["method"].as_str().unwrap_or("GET");
+    // remote support commands (Setu Pro Admin, only inside a session this shop opened)
+    if let Some(cmd) = path.strip_prefix("/support/") {
+        let (status, body) = crate::support::handle(item["token"].as_str().unwrap_or(""), cmd, item["body"].as_str().unwrap_or("{}"));
+        return (status, body, "application/json".into());
+    }
     // only the phone app's own page and calls, never anything else on this PC
     if !(path == "/m" || path.starts_with("/m/api/")) || path.contains("..") {
         return (404, r#"{"error":"not found"}"#.into(), "application/json".into());
@@ -378,45 +383,48 @@ pub fn start_phone(db_path: std::path::PathBuf) {
                 std::thread::sleep(std::time::Duration::from_secs(30));
                 continue;
             }
-            let cfg = cloud::config(&conn);
-            let r = ureq::post(&format!("{}/api/relay/rpc/wait", cfg.url))
-                .set("X-Setu-Hotel", &cfg.hotel)
-                .set("X-Setu-Sync", &cfg.key)
-                .set("User-Agent", "HoReCa-One-Desktop/1.0")
-                .timeout(std::time::Duration::from_secs(35))
-                .send_json(json!({}));
-            let items = match r {
-                Ok(resp) => {
-                    last_err.clear();
-                    resp.into_json::<Value>().map(|v| v["items"].as_array().cloned().unwrap_or_default()).unwrap_or_default()
-                }
-                Err(err) => {
-                    let m = match err {
-                        ureq::Error::Status(code, _) => format!("Phone app over the internet: cloud answered {code}"),
-                        _ => "No internet".to_string(),
-                    };
+            match wait_once(&conn) {
+                Ok(()) => last_err.clear(),
+                Err(m) => {
                     if m != last_err && m != "No internet" {
                         db::log_error(&conn, "phone over internet", &m, "");
                     }
                     last_err = m;
                     std::thread::sleep(std::time::Duration::from_secs(15));
-                    continue;
                 }
-            };
-            for item in items {
-                let cfg = cloud::config(&conn);
-                std::thread::spawn(move || {
-                    let (status, body, ctype) = forward(&item);
-                    let _ = ureq::post(&format!("{}/api/relay/rpc/reply", cfg.url))
-                        .set("X-Setu-Hotel", &cfg.hotel)
-                        .set("X-Setu-Sync", &cfg.key)
-                        .set("User-Agent", "HoReCa-One-Desktop/1.0")
-                        .timeout(std::time::Duration::from_secs(20))
-                        .send_json(json!({ "id": item["id"], "status": status, "body": body, "ctype": ctype }));
-                });
             }
         }
     });
+}
+
+/// Waits once (up to ~20 s) on the cloud for requests for this PC (phone app over the internet, remote support)
+/// and answers each on its own thread.
+pub fn wait_once(conn: &Connection) -> Res<()> {
+    let cfg = cloud::config(conn);
+    let r = ureq::post(&format!("{}/api/relay/rpc/wait", cfg.url))
+        .set("X-Setu-Hotel", &cfg.hotel)
+        .set("X-Setu-Sync", &cfg.key)
+        .set("User-Agent", "HoReCa-One-Desktop/1.0")
+        .timeout(std::time::Duration::from_secs(35))
+        .send_json(json!({}));
+    let items = match r {
+        Ok(resp) => resp.into_json::<Value>().map(|v| v["items"].as_array().cloned().unwrap_or_default()).unwrap_or_default(),
+        Err(ureq::Error::Status(code, _)) => return Err(format!("Phone app over the internet: cloud answered {code}")),
+        Err(_) => return Err("No internet".into()),
+    };
+    for item in items {
+        let cfg = cloud::config(conn);
+        std::thread::spawn(move || {
+            let (status, body, ctype) = forward(&item);
+            let _ = ureq::post(&format!("{}/api/relay/rpc/reply", cfg.url))
+                .set("X-Setu-Hotel", &cfg.hotel)
+                .set("X-Setu-Sync", &cfg.key)
+                .set("User-Agent", "HoReCa-One-Desktop/1.0")
+                .timeout(std::time::Duration::from_secs(20))
+                .send_json(json!({ "id": item["id"], "status": status, "body": body, "ctype": ctype }));
+        });
+    }
+    Ok(())
 }
 
 /// Background thread: every 8 seconds while the cloud is connected.

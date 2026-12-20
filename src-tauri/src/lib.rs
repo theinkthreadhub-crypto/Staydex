@@ -21,6 +21,7 @@ pub mod mobile;
 pub mod fullbackup;
 pub mod reports;
 pub mod wa;
+pub mod support;
 mod loadtest;
 
 use rusqlite::{Connection, OptionalExtension};
@@ -1347,6 +1348,39 @@ fn open_link(url: String) -> Res<()> {
     Ok(())
 }
 
+// ---------------------------------------------------------------- remote support
+
+/// "Allow remote support": a 6-digit code for HoReCa One support, valid 30 minutes (owner or manager).
+#[tauri::command]
+async fn support_start(db: State<'_, Db>) -> Res<String> {
+    let c = lock(&db)?;
+    auth::can(&c, "settings")?;
+    support::start(&c)
+}
+
+#[tauri::command]
+fn support_stop(db: State<Db>) -> Res<()> {
+    support::stop(&*lock(&db)?)
+}
+
+#[tauri::command]
+fn support_state(db: State<Db>) -> Res<support::State> {
+    Ok(support::state(&*lock(&db)?))
+}
+
+/// Full-screen help: opens RustDesk when it is installed (the shop then reads its ID and one-time password to
+/// support); otherwise its official download page.
+#[tauri::command]
+fn remote_help() -> Res<String> {
+    let paths = [r"C:\Program Files\RustDesk\rustdesk.exe", r"C:\Program Files (x86)\RustDesk\rustdesk.exe"];
+    if let Some(p) = paths.iter().find(|p| std::path::Path::new(p).exists()) {
+        std::process::Command::new(p).spawn().map_err(db::e)?;
+        return Ok("opened".into());
+    }
+    open_file(std::path::Path::new("https://rustdesk.com/download"));
+    Ok("download".into())
+}
+
 /// Installs a new version from an installer file the owner picked (pen drive, WhatsApp download…).
 #[tauri::command]
 fn install_update_file(app: tauri::AppHandle, path: String) -> Res<()> {
@@ -2143,6 +2177,7 @@ pub fn run() {
             // Backups and the automatic Day Book run on their own thread and connection, so billing never waits
             relay::start(db_path.clone());
             relay::start_phone(db_path.clone());
+            support::start_thread(db_path.clone(), dir.join("backups"));
             start_scheduler(db_path, dir.join("backups"));
             // a second copy was started: bring this window to the front
             let handle = app.handle().clone();
@@ -2180,7 +2215,7 @@ pub fn run() {
             save_reservation, list_reservations, set_reservation_status,
             add_cash, list_cash, delete_cash,
             list_employees, save_employee, get_attendance, mark_attendance, add_advance, salary_sheet, pay_salary,
-            import_items, import_bills, import_customers, import_stock,
+            import_items, import_bills, import_customers, import_stock, support_start, support_stop, support_state, remote_help,
             backup_info, backup_now, set_backup_dir, restore_backup, cloud_full_backup, cloud_full_info, cloud_full_restore, pick_path
         ])
         .run(tauri::generate_context!())

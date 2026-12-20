@@ -20,6 +20,7 @@ Last updated: 11 Dec 2026
   them at the next update (≈ 24 s). Wrong keys and too many calls are limited per IP.
 - **Licence / features:** a vendor-signed plan key (ECDSA P-256, `licence.rs`; features + business type, basic only without one); the private key never leaves the
   vendor and is never in git.
+- **Remote support:** nothing without the shop: it presses Help → Allow remote support and reads out a 6-digit code (the cloud keeps only its hash; 30 minutes; 5 wrong codes close it; Stop ends it at once). A blue band shows on every screen while it is open. Support reaches only `support.rs` commands, never the PC's files or screen: no passwords, PINs, keys, tokens, plan, business type, permissions or counters, no bill amounts beyond today's count. Every change is written to the PC's audit log (shown to the shop on the Help card) and the Super Admin activity log. Full-screen help is RustDesk, started by the shop itself, with its own ID and one-time password.
 - **Setu Pro Admin app (vendor):** signs in with the Super Admin Key (+ authenticator code when that is on), the same
   lock-out after wrong keys as the web page. The key and the 30-day authenticator session are stored encrypted with an
   Android Keystore key (cannot be copied off the phone), no backup, screenshots blocked, and the phone's own screen

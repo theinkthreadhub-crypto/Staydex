@@ -21,6 +21,7 @@ import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.Chat
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Headset
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Payments
@@ -114,6 +115,19 @@ fun ClientScreen(app: AppState, code: String) {
                             val n = plan?.optJSONArray("features")?.length() ?: 0
                             Text(if (plan == null) "No plan key yet: basic only" else "$ed · ${if (n == 0) "basic only" else plural(n.toLong(), "feature")}",
                                 style = MaterialTheme.typography.bodySmall, color = T.sub)
+                        }
+                        Icon(Icons.Rounded.ChevronRight, null, tint = T.sub)
+                    }
+                }
+            }
+            item {
+                SCard(onClick = { app.go(Screen.Remote(code)) }) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconTile(Icons.Rounded.Headset, Tile.blue)
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text("Remote support", style = MaterialTheme.typography.titleMedium, color = T.text)
+                            Text("Check and fix their PC with the shop's 6-digit code", style = MaterialTheme.typography.bodySmall, color = T.sub)
                         }
                         Icon(Icons.Rounded.ChevronRight, null, tint = T.sub)
                     }

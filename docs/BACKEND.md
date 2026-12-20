@@ -30,6 +30,7 @@ modules below. One SQLite connection behind a mutex for commands; background thr
 | `mobile.rs` | Phone app API `/m/api/*`, sessions, owner snapshot builder |
 | `guestx.rs` | Guest calls, table status for guests, attendance codes and punches |
 | `importer.rs` | Bulk upload from Excel / CSV (menu, old bills, customers with their due, opening stock) |
+| `support.rs` | Remote support: session code, the band on screen, commands from Setu Pro Admin over the cloud relay |
 | `loadtest.rs` | 10-year load test (tests only, run by hand) |
 | `wa.rs` | WhatsApp bridge process and outbox worker (text and documents) |
 

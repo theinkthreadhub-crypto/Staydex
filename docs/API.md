@@ -12,6 +12,7 @@ Called only through `src/lib/api.ts` (`call(cmd, args)`); defined in `src-tauri/
 | Area | Commands |
 | --- | --- |
 | Setup, sign-in, users and permissions | `get_settings`, `save_settings`, `setup_business`, `has_users`, `login`, `logout`, `list_users`, `add_user`, `remove_user`, `permissions`, `set_role_perms`, `set_edition`, `pick_path`, `open_link` |
+| Remote support (`support.rs`) | `support_start` (owner / manager: 6-digit code, 30 min; only its hash goes to the cloud), `support_stop`, `support_state` (minutes left, support's message, what support did), `remote_help` (opens RustDesk, or its download page) |
 | Menu and items | `list_items`, `save_item`, `delete_item`, `set_item_off`, `import_items`, `list_item_extras`, `save_item_extras` (sizes, add-ons, combo parts), `import_stock` (Excel/CSV opening stock of items and raw materials; change logged as `opening` in `stock_moves`) |
 | Counter billing and bills | `list_bills`, `next_bill_no`, `save_bill`, `stats`, `mark_all_synced`, `cancel_bill`, `delete_bill`, `edit_bill`, `bill_history`, `bill_detail`, `open_counter_order`, `list_running`, `counter_kot`, `fy_sessions`, `import_bills` |
 | Tables, orders, KOT and QR | `list_tables`, `add_table`, `open_table`, `get_order`, `add_order_item`, `set_line_qty`, `set_order_customer`, `send_kot`, `bill_order`, `cancel_order`, `list_qr_requests`, `accept_qr_request`, `reject_qr_request`, `lan_info`, `list_kots`, `kots_after`, `latest_kot_no`, `kitchen_display`, `set_kot_status` (ready / served per station), `list_calls`, `done_call`, `qr_links` |
@@ -90,6 +91,8 @@ PC calls carry `X-Setu-Hotel` + `X-Setu-Sync` (sync key). Public calls carry `X-
 | `GET /r/<HOTEL>`, `/api/relay/r/snap` | owner browser | Owner read-only page (`X-Remote-Key`) |
 | `POST /api/admin/planKey` | Super Admin | `{code}` → current plan + feature list · `{code, edition, features[], business}` → signs a kind-9 plan key and keeps it for that hotel |
 | `POST /api/relay/plan` | PC (every 10 min) | The plan key made for this hotel; the PC applies it when it is new and genuine |
+| `POST /api/relay/support/open` · `/support/close` | PC | The shop pressed Allow remote support (`{h}` = SHA-256 of `support|<code>`, 30 min) / Stop |
+| `POST /api/admin/support` | Super Admin (Setu Pro Admin app) | `{code, pin, cmd, args}` → handed to the shop PC over the relay queue (`/support/<cmd>`) only while its session is open and the code matches (5 wrong codes close it). Commands: `overview`, `errors`, `settings`, `set_setting` (never secrets, plan, business type, permissions, counters), `sync_now`, `backup_now`, `test_print`, `message`, `end`. Changes are in both audit logs |
 | `POST /api/relay/phones` | PC | Mobile numbers of active users (hashed by the cloud, never stored as numbers) so the phone app finds the hotel from a number |
 | `POST /api/app/find` | phone app (public, 20 per IP per hour) | Mobile number → the hotels where it is the owner's number or a user's number (code and name only) |
 | `POST /api/relay/c/owner-login` | owner phone | PC-off sign-in: the owner's mobile number + cloud password → a 90-day token (lock after 5 wrong tries; cleared when the owner password changes) |

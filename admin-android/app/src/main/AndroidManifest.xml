@@ -23,6 +23,7 @@
         </activity>
     </application>
     <queries>
+        <package android:name="com.carriez.flutter_hbb" />
         <intent><action android:name="android.intent.action.DIAL" /></intent>
         <intent><action android:name="android.intent.action.VIEW" /><data android:scheme="https" /></intent>
     </queries>

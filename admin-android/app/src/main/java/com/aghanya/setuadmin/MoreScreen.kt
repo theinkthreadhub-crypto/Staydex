@@ -43,7 +43,7 @@ fun MoreScreen(app: AppState) {
                     Spacer(Modifier.width(14.dp))
                     Column {
                         Text("Setu Pro Admin", style = MaterialTheme.typography.titleLarge, color = T.text)
-                        Text("Aghanya Devanya Enterprises · v1.0.0", style = MaterialTheme.typography.bodySmall, color = T.sub)
+                        Text("Aghanya Devanya Enterprises · v" + BuildConfig.VERSION_NAME, style = MaterialTheme.typography.bodySmall, color = T.sub)
                     }
                 }
             }
