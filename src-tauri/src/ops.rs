@@ -76,7 +76,7 @@ pub fn delete_material(conn: &Connection, id: i64) -> Res<()> {
     Ok(())
 }
 
-fn move_log(conn: &Connection, material: Option<i64>, item: Option<i64>, qty: f64, kind: &str, reference: &str, note: &str) -> Res<()> {
+pub(crate) fn move_log(conn: &Connection, material: Option<i64>, item: Option<i64>, qty: f64, kind: &str, reference: &str, note: &str) -> Res<()> {
     conn.execute(
         "INSERT INTO stock_moves(material_id, item_id, qty, kind, ref, note, user, at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
         params![material, item, qty, kind, reference, note, db::current_user(), now_iso()],

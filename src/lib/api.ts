@@ -418,6 +418,8 @@ export const v3 = {
 
   importItems: (path: string, kind: 'menu' | 'goods', priceInclGst: boolean): Promise<ImportResult> => call('import_items', { path, kind, priceInclGst }),
   importBills: (path: string, ratesInclGst: boolean): Promise<ImportResult> => call('import_bills', { path, ratesInclGst }),
+  importCustomers: (path: string): Promise<ImportResult> => call('import_customers', { path }),
+  importStock: (path: string): Promise<ImportResult> => call('import_stock', { path }),
 
   backupInfo: (): Promise<BackupInfo> => call('backup_info'),
   backupNow: (): Promise<string[]> => call('backup_now'),

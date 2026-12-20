@@ -21,6 +21,7 @@ pub mod mobile;
 pub mod fullbackup;
 pub mod reports;
 pub mod wa;
+mod loadtest;
 
 use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -1839,6 +1840,26 @@ async fn import_bills(db: State<'_, Db>, path: String, rates_incl_gst: bool) -> 
     importer::import_bills(&mut c, rows, rates_incl_gst)
 }
 
+/// Customers with mobile, address, GSTIN, birthday and their due today (udhaar) from another software.
+#[tauri::command]
+async fn import_customers(db: State<'_, Db>, path: String) -> Res<importer::ImportResult> {
+    require_owner()?;
+    let bytes = std::fs::read(&path).map_err(|err| format!("Cannot read the file: {err}"))?;
+    let rows = importer::read_table(&bytes, &path)?;
+    let mut c = lock(&db)?;
+    importer::import_customers(&mut c, rows)
+}
+
+/// Opening stock of items and raw materials.
+#[tauri::command]
+async fn import_stock(db: State<'_, Db>, path: String) -> Res<importer::ImportResult> {
+    auth::can(&*lock(&db)?, "menu")?;
+    let bytes = std::fs::read(&path).map_err(|err| format!("Cannot read the file: {err}"))?;
+    let rows = importer::read_table(&bytes, &path)?;
+    let mut c = lock(&db)?;
+    importer::import_stock(&mut c, rows)
+}
+
 // ---------------------------------------------------------------- backup and restore
 
 #[derive(Serialize)]
@@ -2029,7 +2050,16 @@ fn start_scheduler(db_path: std::path::PathBuf, backup_dir: std::path::PathBuf) 
             // full backup of the whole database to the cloud, once a day (retry hourly after a failure)
             let cfg = cloud::config(&conn);
             let sent_today = s.get("full_bk_at").map(|x| x.starts_with(&today)).unwrap_or(false);
-            if cfg.on && !cfg.hotel.is_empty() && !cfg.key.is_empty() && !sent_today && full_try.elapsed().as_secs() >= 3600 {
+            // a very big database goes once a week (bills keep syncing all day); a small one every day
+            let big = s.get("full_bk_size").and_then(|x| x.parse::<u64>().ok()).unwrap_or(0) > fullbackup::WEEKLY_ABOVE;
+            let days_since = s
+                .get("full_bk_at")
+                .and_then(|x| chrono::NaiveDate::parse_from_str(x.get(..10).unwrap_or(""), "%Y-%m-%d").ok())
+                .zip(chrono::NaiveDate::parse_from_str(&today, "%Y-%m-%d").ok())
+                .map(|(a, b)| (b - a).num_days())
+                .unwrap_or(999);
+            let due = !sent_today && (!big || days_since >= 7);
+            if cfg.on && !cfg.hotel.is_empty() && !cfg.key.is_empty() && due && full_try.elapsed().as_secs() >= 3600 {
                 full_try = std::time::Instant::now();
                 let res = fullbackup::copy_db(&conn, &backup_dir).and_then(|tmp| fullbackup::send_copy(&conn, &tmp));
                 if let Err(m) = res {
@@ -2039,6 +2069,9 @@ fn start_scheduler(db_path: std::path::PathBuf, backup_dir: std::path::PathBuf) 
                 }
             }
             if backed_up_on != today {
+                if let Err(err) = db::housekeeping(&conn) {
+                    eprintln!("housekeeping failed: {err}");
+                }
                 if let Err(err) = db::daily_backup(&conn, &backup_dir) {
                     eprintln!("backup failed: {err}");
                 }
@@ -2147,7 +2180,7 @@ pub fn run() {
             save_reservation, list_reservations, set_reservation_status,
             add_cash, list_cash, delete_cash,
             list_employees, save_employee, get_attendance, mark_attendance, add_advance, salary_sheet, pay_salary,
-            import_items, import_bills,
+            import_items, import_bills, import_customers, import_stock,
             backup_info, backup_now, set_backup_dir, restore_backup, cloud_full_backup, cloud_full_info, cloud_full_restore, pick_path
         ])
         .run(tauri::generate_context!())

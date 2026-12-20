@@ -218,11 +218,11 @@ pub fn day_book(conn: &Connection, from: &str, to: &str) -> Res<DayBook> {
         .map_err(e)?;
     d.first_bill = times.0.map(|t| t[11..16].to_string());
     d.last_bill = times.1.map(|t| t[11..16].to_string());
-    d.kots = one("SELECT COUNT(*) FROM hrc_kots WHERE substr(created_at,1,10) BETWEEN ?1 AND ?2")?;
-    d.cancelled_items = one("SELECT COUNT(*) FROM audit_log WHERE action='kot_item_cancelled' AND substr(at,1,10) BETWEEN ?1 AND ?2")?;
-    d.cancelled_orders = one("SELECT COUNT(*) FROM audit_log WHERE action='order_cancelled' AND substr(at,1,10) BETWEEN ?1 AND ?2")?;
-    d.qr_accepted = one("SELECT COUNT(*) FROM hrc_qr_requests WHERE status='accepted' AND substr(created_at,1,10) BETWEEN ?1 AND ?2")?;
-    d.qr_rejected = one("SELECT COUNT(*) FROM hrc_qr_requests WHERE status='rejected' AND substr(created_at,1,10) BETWEEN ?1 AND ?2")?;
+    d.kots = one("SELECT COUNT(*) FROM hrc_kots WHERE created_at >= ?1 AND created_at < date(?2, '+1 day')")?;
+    d.cancelled_items = one("SELECT COUNT(*) FROM audit_log WHERE action='kot_item_cancelled' AND at >= ?1 AND at < date(?2, '+1 day')")?;
+    d.cancelled_orders = one("SELECT COUNT(*) FROM audit_log WHERE action='order_cancelled' AND at >= ?1 AND at < date(?2, '+1 day')")?;
+    d.qr_accepted = one("SELECT COUNT(*) FROM hrc_qr_requests WHERE status='accepted' AND created_at >= ?1 AND created_at < date(?2, '+1 day')")?;
+    d.qr_rejected = one("SELECT COUNT(*) FROM hrc_qr_requests WHERE status='rejected' AND created_at >= ?1 AND created_at < date(?2, '+1 day')")?;
     d.check_ins = one("SELECT COUNT(*) FROM hrc_stays WHERE substr(check_in,1,10) BETWEEN ?1 AND ?2")?;
     d.check_outs = one("SELECT COUNT(*) FROM hrc_stays WHERE substr(check_out,1,10) BETWEEN ?1 AND ?2")?;
     d.open_tables = conn.query_row("SELECT COUNT(*) FROM hrc_orders WHERE status='open' AND table_id IS NOT NULL", [], |r| r.get(0)).map_err(e)?;
@@ -317,10 +317,18 @@ pub struct BillListRow {
 /// Cash / UPI / Card / Credit = valid bills paid that way (parts of split bills too);
 /// 'Cancelled' = cancelled and deleted bills, by bill date or by the day they were cancelled.
 /// `source` is counter / table / room ('' = all).
-const REGISTER_WHERE: &str = "(CASE WHEN ?4 = 'Cancelled' THEN deleted_at IS NOT NULL AND (day BETWEEN ?1 AND ?2 OR substr(deleted_at,1,10) BETWEEN ?1 AND ?2)
-         ELSE day BETWEEN ?1 AND ?2 AND (?4 = '' OR (deleted_at IS NULL AND hidden = 0 AND (?4 = 'Bills' OR mode = ?4
-              OR (split = 1 AND EXISTS (SELECT 1 FROM bill_payments p WHERE p.bill_id = bills.id AND p.mode = ?4))))) END)
-     AND (no LIKE ?3 OR customer LIKE ?3 OR phone LIKE ?3) AND (?5 = '' OR source = ?5)";
+/// The bill register's filter. Written so the date range can use an index (fast on millions of bills):
+/// "Cancelled" lists bills dated in the range or cancelled in it; every other choice lists bills dated in the range.
+fn register_where(mode: &str) -> &'static str {
+    if mode == "Cancelled" {
+        "deleted_at IS NOT NULL AND (day BETWEEN ?1 AND ?2 OR substr(deleted_at,1,10) BETWEEN ?1 AND ?2) AND ?4 = 'Cancelled'
+         AND (no LIKE ?3 OR customer LIKE ?3 OR phone LIKE ?3) AND (?5 = '' OR source = ?5)"
+    } else {
+        "day BETWEEN ?1 AND ?2 AND (?4 = '' OR (deleted_at IS NULL AND hidden = 0 AND (?4 = 'Bills' OR mode = ?4
+              OR (split = 1 AND EXISTS (SELECT 1 FROM bill_payments p WHERE p.bill_id = bills.id AND p.mode = ?4)))))
+         AND (no LIKE ?3 OR customer LIKE ?3 OR phone LIKE ?3) AND (?5 = '' OR source = ?5)"
+    }
+}
 
 fn register_args(from: &str, to: &str, search: &str, mode: &str, source: &str) -> Res<[String; 5]> {
     if !valid_date(from) || !valid_date(to) || from > to {
@@ -337,7 +345,8 @@ pub fn bill_register(conn: &Connection, from: &str, to: &str, search: &str, mode
         "SELECT no, created_at, customer, phone,
                 CASE WHEN hidden=1 THEN 'Deleted' WHEN deleted_at IS NOT NULL THEN 'Cancelled' WHEN split=1 THEN (SELECT group_concat(p.mode || ' ' || printf('%.2f', p.amount/100.0), ' + ') FROM bill_payments p WHERE p.bill_id=bills.id) ELSE mode END,
                 source, user, discount, gst, total FROM bills
-         WHERE {REGISTER_WHERE} ORDER BY id DESC LIMIT ?6 OFFSET ?7"
+         WHERE {} ORDER BY id DESC LIMIT ?6 OFFSET ?7",
+        register_where(&a4)
     );
     let mut st = conn.prepare(&sql).map_err(e)?;
     let rows = st
@@ -380,7 +389,8 @@ pub fn register_summary(conn: &Connection, from: &str, to: &str, search: &str, m
                 COALESCE(SUM(CASE WHEN deleted_at IS NULL THEN gst END),0), COALESCE(SUM(CASE WHEN deleted_at IS NULL THEN discount END),0),
                 COALESCE(SUM(deleted_at IS NOT NULL AND hidden=0),0), COALESCE(SUM(CASE WHEN deleted_at IS NOT NULL AND hidden=0 THEN total END),0),
                 COALESCE(SUM(hidden=1),0), COALESCE(SUM(CASE WHEN hidden=1 THEN total END),0)
-         FROM bills WHERE {REGISTER_WHERE}"
+         FROM bills WHERE {}",
+        register_where(&a4)
     );
     conn.query_row(&sql, rusqlite::params![a1, a2, a3, a4, a5], |r| {
         Ok(RegisterSummary { bills: r.get(0)?, total: r.get(1)?, gst: r.get(2)?, discount: r.get(3)?, cancelled: (r.get(4)?, r.get(5)?), deleted: (r.get(6)?, r.get(7)?) })

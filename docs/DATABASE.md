@@ -1,6 +1,6 @@
 # Database — the store room
 
-Last updated: 16 Dec 2026 (migrations up to v23)
+Last updated: 20 Dec 2026 (migrations up to v24)
 
 SQLite, one file: `%APPDATA%\in.setu.business\` (Windows). Bundled inside the app; no server.
 
@@ -54,6 +54,7 @@ SQLite, one file: `%APPDATA%\in.setu.business\` (Windows). Bundled inside the ap
 | v21 | Hotel PMS: `hrc_rooms.floor`, `capacity`; `hrc_stays.id_type`, `address`, `rate`, `resv_id`, `group_name`; `reservations.group_name`, `source`, `rate`; `room_moves` |
 | v22 | Hotel PMS 2–5: `folio_items`, `folio_payments`, `hrc_stays.company`, `company_gstin`, `company_pays`, `company_bill_id`, `hrc_rooms.hk_by`, `maint_tickets`, `lost_found`, `night_audits` |
 | v23 | Banquet, agents, guest ID: `halls`, `events`, `event_payments`, `agents`, `reservations.agent_id`, `hrc_stays.agent_id`, `agent_commissions` (unique per stay), `guest_ids` (ID photo blob per stay) |
+| v24 | 10-year speed (indexes only): `idx_bills_phone_day` (phone, day, total where not cancelled: customer visits, spend, last visit without reading bills), `idx_bills_day_all` (register incl. cancelled), `idx_bills_deleted`, `idx_hrc_kots_at`, `idx_audit_action_at`, `idx_wa_created`, `idx_qr_req_at`. Every connection runs `PRAGMA optimize=0x10002` after opening. `db::housekeeping` (daily) deletes delivered / failed WhatsApp messages older than 90 days and print / error logs older than a year; bills, KOTs, stock, cash and audit are never removed |
 
 ## Backups
 

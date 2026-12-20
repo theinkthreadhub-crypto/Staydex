@@ -25,6 +25,8 @@ pub fn open(path: &Path) -> Res<Connection> {
     )
     .map_err(e)?;
     migrate(&conn)?;
+    // keeps the query planner's statistics fresh as the data grows (cheap; SQLite's advice for every new connection)
+    let _ = conn.execute_batch("PRAGMA optimize=0x10002;");
     Ok(conn)
 }
 
@@ -703,6 +705,14 @@ const MIGRATIONS: &[&str] = &[
         data    BLOB NOT NULL,
         at      TEXT NOT NULL
      );",
+    // v24 — 10-year speed: indexes the busy screens need once there are millions of bills
+    "CREATE INDEX IF NOT EXISTS idx_bills_phone_day ON bills(phone, day, total) WHERE deleted_at IS NULL; -- customer visits, spend, last visit (index only)
+     CREATE INDEX IF NOT EXISTS idx_bills_day_all   ON bills(day);                  -- bill register incl. cancelled bills
+     CREATE INDEX IF NOT EXISTS idx_bills_deleted   ON bills(deleted_at) WHERE deleted_at IS NOT NULL;
+     CREATE INDEX IF NOT EXISTS idx_hrc_kots_at     ON hrc_kots(created_at);
+     CREATE INDEX IF NOT EXISTS idx_audit_action_at ON audit_log(action, at);
+     CREATE INDEX IF NOT EXISTS idx_wa_created      ON wa_outbox(created_at);
+     CREATE INDEX IF NOT EXISTS idx_qr_req_at       ON hrc_qr_requests(created_at);",
 ];
 
 #[cfg(test)]
@@ -1707,6 +1717,19 @@ pub fn mark_all_synced(conn: &Connection) -> Res<i64> {
 
 /// Number of daily backups kept. Limited so large data (1 crore bills ≈ 4 GB) does not fill the disk.
 pub const KEEP_BACKUPS: usize = 7;
+/// Above this size (bytes) only the newest KEEP_BACKUPS_BIG daily copies are kept.
+pub const BIG_DB: u64 = 500 * 1024 * 1024;
+pub const KEEP_BACKUPS_BIG: usize = 4;
+
+/// Once a day: removes old delivery and print logs that nobody reads again, so the file grows only with real data.
+/// Bills, KOTs, stock, cash and the audit log are never removed.
+pub fn housekeeping(conn: &Connection) -> Res<i64> {
+    let mut n = 0;
+    n += conn.execute("DELETE FROM wa_outbox WHERE status != 'pending' AND created_at < datetime('now', '-90 days')", []).map_err(e)? as i64;
+    n += conn.execute("DELETE FROM print_log WHERE at < datetime('now', '-365 days')", []).map_err(e)? as i64;
+    n += conn.execute("DELETE FROM error_log WHERE at < datetime('now', '-365 days')", []).map_err(e)? as i64;
+    Ok(n)
+}
 
 /// Daily backup while the app runs (SQLite online backup API). Runs on a background thread.
 pub fn daily_backup(conn: &Connection, dir: &Path) -> Res<Option<String>> {
@@ -1736,7 +1759,10 @@ pub fn daily_backup(conn: &Connection, dir: &Path) -> Res<Option<String>> {
         })
         .collect();
     files.sort_by_key(|f| f.file_name());
-    while files.len() > KEEP_BACKUPS {
+    // a very large database (many years of a busy shop) keeps fewer daily copies so the disk does not fill up
+    let big = std::fs::metadata(&target).map(|m| m.len() > BIG_DB).unwrap_or(false);
+    let keep = if big { KEEP_BACKUPS_BIG } else { KEEP_BACKUPS };
+    while files.len() > keep {
         let old = files.remove(0);
         let _ = std::fs::remove_file(old.path());
     }

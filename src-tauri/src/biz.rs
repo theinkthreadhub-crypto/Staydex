@@ -69,7 +69,12 @@ fn customer_row(r: &rusqlite::Row) -> rusqlite::Result<Customer> {
 pub fn list_customers(conn: &Connection, search: &str, limit: i64, offset: i64) -> Res<Vec<Customer>> {
     let mut st = conn
         .prepare(&format!(
-            "{CUSTOMER_SQL} WHERE c.deleted_at IS NULL AND (c.name LIKE ?1 OR c.phone LIKE ?1) ORDER BY c.updated_at DESC LIMIT ?2 OFFSET ?3"
+            // the page of customers is picked first, then visits and spend are counted for those rows only
+            "{} ORDER BY c.updated_at DESC",
+            CUSTOMER_SQL.replace(
+                "FROM customers c",
+                "FROM (SELECT * FROM customers WHERE deleted_at IS NULL AND (name LIKE ?1 OR phone LIKE ?1) ORDER BY updated_at DESC LIMIT ?2 OFFSET ?3) c"
+            )
         ))
         .map_err(e)?;
     let rows = st
@@ -147,9 +152,15 @@ pub fn customer_bills(conn: &Connection, phone: &str, name: &str) -> Res<Vec<Cus
         return Ok(vec![]);
     }
     // with a mobile number: bills on that number; without: bills with this name and no number
+    // two plain queries (not one with CASE) so each uses its index on a 10-year database
     let mut st = conn
-        .prepare("SELECT no, day, total, CASE WHEN split=1 THEN 'Split' ELSE mode END FROM bills
-                  WHERE (CASE WHEN ?1 != '' THEN phone=?1 ELSE phone='' AND customer=?2 END) AND deleted_at IS NULL ORDER BY id DESC LIMIT 30")
+        .prepare(if p.is_empty() {
+            "SELECT no, day, total, CASE WHEN split=1 THEN 'Split' ELSE mode END FROM bills
+             WHERE phone='' AND customer=?2 AND ?1='' AND deleted_at IS NULL ORDER BY id DESC LIMIT 30"
+        } else {
+            "SELECT no, day, total, CASE WHEN split=1 THEN 'Split' ELSE mode END FROM bills
+             WHERE phone=?1 AND ?2=?2 AND deleted_at IS NULL ORDER BY id DESC LIMIT 30"
+        })
         .map_err(e)?;
     let rows = st
         .query_map(params![p, name.trim()], |r| Ok(CustomerBill { no: r.get(0)?, day: r.get(1)?, total: r.get(2)?, mode: r.get(3)? }))

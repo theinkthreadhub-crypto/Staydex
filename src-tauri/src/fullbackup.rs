@@ -64,30 +64,63 @@ pub fn send_copy(conn_for_settings: &Connection, tmp: &Path) -> Res<String> {
         let shop: String = c.query_row("SELECT COALESCE((SELECT value FROM settings WHERE key='shop_name'),'')", [], |r| r.get(0)).map_err(db::e)?;
         (bills, last, shop)
     };
-    let raw = std::fs::read(tmp).map_err(db::e)?;
+    // compress and hash file to file, so even a many-GB database never has to fit in memory
+    let raw_len = std::fs::metadata(tmp).map_err(db::e)?.len();
+    let gz_path = tmp.with_extension("db.gz");
+    {
+        let mut src = std::io::BufReader::new(std::fs::File::open(tmp).map_err(db::e)?);
+        let out = std::io::BufWriter::new(std::fs::File::create(&gz_path).map_err(db::e)?);
+        let mut gz = flate2::write::GzEncoder::new(out, flate2::Compression::default());
+        std::io::copy(&mut src, &mut gz).map_err(db::e)?;
+        gz.finish().map_err(db::e)?.flush().map_err(db::e)?;
+    }
     let _ = std::fs::remove_file(tmp);
-    let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
-    gz.write_all(&raw).map_err(db::e)?;
-    let bytes = gz.finish().map_err(db::e)?;
-    let sha = hex::encode(Sha256::digest(&bytes));
+    let res = send_gz(conn_for_settings, &cfg, &gz_path, raw_len, bills, &last_bill, &shop);
+    let _ = std::fs::remove_file(&gz_path);
+    res
+}
+
+/// Sends a compressed copy in 1 MB parts. Each part carries its own SHA-256 and the cloud checks the list of part
+/// hashes ("tree"), so neither side ever holds the whole copy in memory.
+fn send_gz(conn_for_settings: &Connection, cfg: &cloud::Config, gz_path: &Path, raw_len: u64, bills: i64, last_bill: &str, shop: &str) -> Res<String> {
+    let part: usize = 1 << 20;
+    let size = std::fs::metadata(gz_path).map_err(db::e)?.len() as usize;
+    let (sha, part_shas) = {
+        let mut f = std::io::BufReader::new(std::fs::File::open(gz_path).map_err(db::e)?);
+        let mut whole = Sha256::new();
+        let mut shas = vec![];
+        let mut buf = vec![0u8; part];
+        loop {
+            let n = read_full(&mut f, &mut buf)?;
+            if n == 0 {
+                break;
+            }
+            whole.update(&buf[..n]);
+            shas.push(hex::encode(Sha256::digest(&buf[..n])));
+        }
+        (hex::encode(whole.finalize()), shas)
+    };
     // same data as the last copy sent: nothing to do
     let old_sha: String = conn_for_settings.query_row("SELECT value FROM settings WHERE key='full_bk_sha'", [], |r| r.get(0)).unwrap_or_default();
     if old_sha == sha {
         put(conn_for_settings, "full_bk_at", &db::now_iso())?;
         return Ok("Cloud already has this data".into());
     }
-    let part: usize = 1 << 20;
-    let parts = bytes.len().div_ceil(part);
-    let start = post(&cfg, "/api/relay/full/start", &json!({
-        "size": bytes.len(), "parts": parts, "sha": sha, "raw": raw.len(), "bills": bills, "last_bill": last_bill,
+    let tree = hex::encode(Sha256::digest(part_shas.concat().as_bytes()));
+    let parts = part_shas.len();
+    let start = post(cfg, "/api/relay/full/start", &json!({
+        "size": size, "parts": parts, "sha": sha, "tree": tree, "raw": raw_len, "bills": bills, "last_bill": last_bill,
         "shop": shop, "version": env!("CARGO_PKG_VERSION"),
     }))?;
     let id = start["id"].as_str().ok_or("Cloud did not start the backup")?.to_string();
-    for (n, chunk) in bytes.chunks(part).enumerate() {
-        let body = json!({ "id": id, "n": n, "data": base64::engine::general_purpose::STANDARD.encode(chunk) });
+    let mut f = std::io::BufReader::new(std::fs::File::open(gz_path).map_err(db::e)?);
+    let mut buf = vec![0u8; part];
+    for (n, psha) in part_shas.iter().enumerate() {
+        let len = read_full(&mut f, &mut buf)?;
+        let body = json!({ "id": id, "n": n, "psha": psha, "data": base64::engine::general_purpose::STANDARD.encode(&buf[..len]) });
         let mut tries = 0;
         loop {
-            match post(&cfg, "/api/relay/full/part", &body) {
+            match post(cfg, "/api/relay/full/part", &body) {
                 Ok(_) => break,
                 Err(m) if tries < 3 => {
                     tries += 1;
@@ -98,12 +131,30 @@ pub fn send_copy(conn_for_settings: &Connection, tmp: &Path) -> Res<String> {
             }
         }
     }
-    post(&cfg, "/api/relay/full/finish", &json!({ "id": id }))?;
+    post(cfg, "/api/relay/full/finish", &json!({ "id": id }))?;
+    let bytes_len = size;
     put(conn_for_settings, "full_bk_sha", &sha)?;
     put(conn_for_settings, "full_bk_at", &db::now_iso())?;
-    put(conn_for_settings, "full_bk_size", &bytes.len().to_string())?;
-    Ok(format!("Full backup sent: {bills} bills, {:.1} MB", bytes.len() as f64 / 1_048_576.0))
+    put(conn_for_settings, "full_bk_size", &bytes_len.to_string())?;
+    Ok(format!("Full backup sent: {bills} bills, {:.1} MB", bytes_len as f64 / 1_048_576.0))
 }
+
+/// Reads until `buf` is full or the file ends; returns the bytes read.
+fn read_full(f: &mut impl Read, buf: &mut [u8]) -> Res<usize> {
+    let mut at = 0;
+    while at < buf.len() {
+        let n = f.read(&mut buf[at..]).map_err(db::e)?;
+        if n == 0 {
+            break;
+        }
+        at += n;
+    }
+    Ok(at)
+}
+
+/// A compressed copy above this size (bytes) goes to the cloud once a week instead of daily (bills still sync
+/// all day); the PC keeps its own daily copies.
+pub const WEEKLY_ABOVE: u64 = 64 * 1024 * 1024;
 
 fn put(conn: &Connection, key: &str, value: &str) -> Res<()> {
     conn.execute("INSERT INTO settings(key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value", rusqlite::params![key, value]).map_err(db::e)?;
@@ -148,19 +199,34 @@ pub fn download(cfg: &cloud::Config, dir: &Path) -> Res<PathBuf> {
     let id = v["id"].as_str().ok_or("There is no full backup of this hotel on the cloud yet")?.to_string();
     let parts = v["parts"].as_u64().unwrap_or(0) as usize;
     let sha = v["sha"].as_str().unwrap_or("").to_string();
-    let mut bytes = Vec::with_capacity(v["size"].as_u64().unwrap_or(0) as usize);
-    for n in 0..parts {
-        let p = post(cfg, "/api/relay/full/get", &json!({ "id": id, "n": n }))?;
-        let chunk = base64::engine::general_purpose::STANDARD.decode(p["data"].as_str().unwrap_or("")).map_err(|_| "The backup came damaged, try again")?;
-        bytes.extend_from_slice(&chunk);
+    // parts go straight to a file and are hashed as they come; then the copy is unpacked file to file
+    let gz_path = dir.join("cloud-restore.tmp.db.gz");
+    let mut whole = Sha256::new();
+    {
+        let mut out = std::io::BufWriter::new(std::fs::File::create(&gz_path).map_err(db::e)?);
+        for n in 0..parts {
+            let p = post(cfg, "/api/relay/full/get", &json!({ "id": id, "n": n }))?;
+            let chunk = base64::engine::general_purpose::STANDARD.decode(p["data"].as_str().unwrap_or("")).map_err(|_| "The backup came damaged, try again")?;
+            whole.update(&chunk);
+            out.write_all(&chunk).map_err(db::e)?;
+        }
+        out.flush().map_err(db::e)?;
     }
-    if hex::encode(Sha256::digest(&bytes)) != sha {
+    if hex::encode(whole.finalize()) != sha {
+        let _ = std::fs::remove_file(&gz_path);
         return Err("The backup did not arrive whole. Check the internet and try again.".into());
     }
-    let mut raw = Vec::new();
-    flate2::read::GzDecoder::new(&bytes[..]).read_to_end(&mut raw).map_err(|_| "The backup came damaged, try again")?;
     let file = dir.join("cloud-restore.tmp.db");
-    std::fs::write(&file, raw).map_err(db::e)?;
+    {
+        let mut src = flate2::read::GzDecoder::new(std::io::BufReader::new(std::fs::File::open(&gz_path).map_err(db::e)?));
+        let mut out = std::io::BufWriter::new(std::fs::File::create(&file).map_err(db::e)?);
+        let ok = std::io::copy(&mut src, &mut out).is_ok() && out.flush().is_ok();
+        let _ = std::fs::remove_file(&gz_path);
+        if !ok {
+            let _ = std::fs::remove_file(&file);
+            return Err("The backup came damaged, try again".into());
+        }
+    }
     Ok(file)
 }
 

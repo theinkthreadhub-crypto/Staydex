@@ -1,4 +1,4 @@
-import { Download, FileSpreadsheet, FolderOpen, HardDrive, History, Printer, RefreshCw, ScanSearch, Upload } from 'lucide-react'
+import { Boxes, Download, FileSpreadsheet, FolderOpen, HardDrive, History, Printer, RefreshCw, ScanSearch, Upload, Users } from 'lucide-react'
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { Badge, Button, Card, Input, Segmented } from '../components/ui'
 import { api, chooseHotels, pickFile, v2, v3, type BackupInfo, type Edition, type ImportResult, type Printer as PrinterT, type CloudStatus, type CloudCopy, type LicenceInfo, type Settings as S, type Station, type UpdateInfo } from '../lib/api'
@@ -318,6 +318,8 @@ export function Backup({ role, notify }: { role: string; notify: (m: string) => 
 
 const MENU_TEMPLATE = 'Code,Item Name,Category,Price,GST %,Veg/Non-veg,Stock,HSN\nC01,Masala Chai,Beverages,20,5,Veg,,\nS01,Paneer Tikka,Starters,240,5,Veg,,\nM01,Butter Chicken,Main Course,320,5,Non-veg,,\n'
 const GOODS_TEMPLATE = 'Code,Item Name,Category,Price,GST %,Stock,HSN\nR101,Basmati Rice 5kg,Grocery,540,5,40,1006\nG201,Ghee 1L,Dairy,620,12,20,0405\n'
+const CUSTOMERS_TEMPLATE = 'Name,Mobile,Address,GSTIN,Birthday,Anniversary,Due\nAsha Verma,9000000001,Station Road,,15-08-1990,,1250\nRavi Kumar,9000000002,,,,20-11-2015,0\nShyam Traders,9000000003,Main Market,09ABCDE1234F1Z5,,,4800\n'
+const STOCK_TEMPLATE = 'Code,Name,Stock,Unit,Min Stock,Cost\nR101,Basmati Rice 5kg,40,,,\n,Paneer,5,kg,2,320\n,Milk,20,ltr,5,56\n'
 const BILLS_TEMPLATE = 'Bill No,Date,Time,Customer,Mobile,Payment,Item,Qty,Rate,GST %\n1001,15-03-2025,13:30,Asha,9000000001,UPI,Masala Chai,2,20,5\n1001,15-03-2025,13:30,Asha,9000000001,UPI,Samosa,3,15,5\n1002,15-03-2025,14:05,,,Cash,Veg Thali,1,180,5\n'
 
 export function Import({ edition, role, notify, onChanged }: { edition: Edition; role: string; notify: (m: string) => void; onChanged: () => void }) {
@@ -361,6 +363,19 @@ export function Import({ edition, role, notify, onChanged }: { edition: Edition;
           <Button variant="secondary" onClick={() => template('Old bills template', BILLS_TEMPLATE)}><Download className="size-4" aria-hidden /> Template</Button>
         </div>
         {role !== 'owner' && <p className="text-xs text-muted-foreground">Only the owner can upload old bills.</p>}
+      </Block>
+      <Block icon={<Users className="size-5" aria-hidden />} title="Customers and their due (udhaar)" text="Name and Mobile; Address, GSTIN, Birthday, Anniversary and Due are optional. Customers are matched by mobile and updated. Due is what the customer owes today: it replaces their balance, so uploading the same file again changes nothing. A row with a name and a due but no mobile only sets the due.">
+        <div className="flex flex-wrap gap-2">
+          <Button disabled={role !== 'owner' || busy} onClick={() => run('Customers', (p) => v3.importCustomers(p))}><Upload className="size-4" aria-hidden /> Choose file and upload</Button>
+          <Button variant="secondary" onClick={() => template('Customers template', CUSTOMERS_TEMPLATE)}><Download className="size-4" aria-hidden /> Template</Button>
+        </div>
+        {role !== 'owner' && <p className="text-xs text-muted-foreground">Only the owner can upload customers and dues.</p>}
+      </Block>
+      <Block icon={<Boxes className="size-5" aria-hidden />} title="Opening stock" text="Name (or Code) and Stock. The quantity becomes the stock of that item or raw material, and the change is kept in the stock history. A new name with a Unit (kg, ltr, pcs) is added as a raw material; Min Stock and Cost are optional. Uploading the same file again changes nothing.">
+        <div className="flex flex-wrap gap-2">
+          <Button disabled={!can || busy} onClick={() => run('Opening stock', (p) => v3.importStock(p))}><Upload className="size-4" aria-hidden /> Choose file and upload</Button>
+          <Button variant="secondary" onClick={() => template('Opening stock template', STOCK_TEMPLATE)}><Download className="size-4" aria-hidden /> Template</Button>
+        </div>
       </Block>
       {result && (
         <Card className="w-full p-6">

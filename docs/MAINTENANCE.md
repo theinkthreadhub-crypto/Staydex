@@ -4,9 +4,11 @@ Last updated: 11 Dec 2026
 
 ## Data safety
 
-- **Daily backup** on the PC (newest 7) and an optional second folder (Settings → Backup); restore there.
+- **Daily backup** on the PC (newest 7; newest 4 once the database is over 500 MB) and an optional second folder (Settings → Backup); restore there.
 - **Full cloud copy:** whole database once a day (newest 3 on the cloud, weekly/monthly to Drive). New PC: Setup → connect cloud → Restore all data; or Settings → Cloud sync → Restore from cloud.
 - **Cloud:** bills sync every few minutes; Google Drive backup (vendor's Drive, `drive.file`) once connected.
+- **Full copy to the cloud:** daily; once the compressed copy is over 64 MB (a busy shop after a few years), weekly. It is compressed and sent file to file (never the whole copy in memory), and the Drive copy is streamed.
+- **10-year load test** (`src-tauri/src/loadtest.rs`, run by hand: `LOADTEST_YEARS=10 LOADTEST_PER_DAY=300 cargo test --release --lib loadtest -- --ignored --nocapture`). Result on 20 Dec 2026 for 300 bills a day for 10 years (1.1 million bills, 3.8 million bill lines, 20,000 customers): database 1.74 GB (about 175 MB a year; 100 bills a day ≈ 60 MB a year); a new bill 0.9 ms; app open 7 ms (the first open after an update builds statistics once, about 2 s); today's screens, bill register, day book and customer list under 25 ms; a year's item report 0.6 s; an all-10-years item report 8 s; daily backup copy 2 s.
 - The data folder survives installs and updates.
 
 ## Health checks (what to look at when a client calls)

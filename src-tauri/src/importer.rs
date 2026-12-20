@@ -1,4 +1,4 @@
-//! Bulk upload from Excel (.xlsx / .xls / .ods) or CSV: menu / items and old bills.
+//! Bulk upload from Excel (.xlsx / .xls / .ods) or CSV: menu / items, old bills, customers with their due, opening stock.
 //! Columns are matched by their heading, in any order ("Item Name", "Rate", "GST %" …).
 
 use crate::db::{self, e, now_iso, phone10, uid, Res};
@@ -382,6 +382,211 @@ pub fn import_bills(conn: &mut Connection, rows: Vec<Vec<String>>, rates_incl_gs
     Ok(res)
 }
 
+// ================================================================ customers and their due (udhaar)
+
+/// Adds or updates customers (matched by mobile). A "Due" column sets what the customer owes today:
+/// the amount in the file becomes their balance (uploading the same file again changes nothing).
+/// A row with a name and a due but no mobile only sets the due.
+pub fn import_customers(conn: &mut Connection, rows: Vec<Vec<String>>) -> Res<ImportResult> {
+    let heads: Vec<String> = rows[0].iter().map(|h| key(h)).collect();
+    let c_name = col(&heads, &["name", "customer", "customername", "party", "partyname", "guest", "guestname"]);
+    let c_phone = col(&heads, &["mobile", "phone", "mobileno", "phoneno", "contact", "whatsapp", "mobilenumber", "phonenumber"]);
+    if c_name.is_none() && c_phone.is_none() {
+        return Err("No \"Name\" or \"Mobile\" column found".into());
+    }
+    let c_addr = col(&heads, &["address", "addr", "city", "area"]);
+    let c_gstin = col(&heads, &["gstin", "gst", "gstno", "gstnumber"]);
+    let c_bday = col(&heads, &["birthday", "dob", "dateofbirth", "birthdate"]);
+    let c_anniv = col(&heads, &["anniversary", "anniversarydate", "marriageanniversary"]);
+    let c_notes = col(&heads, &["notes", "note", "remarks", "remark"]);
+    let c_due = col(&heads, &["due", "balance", "outstanding", "credit", "udhar", "udhaar", "receivable", "dueamount", "closingbalance", "pending"]);
+    let mut res = ImportResult::default();
+    let tx = conn.transaction().map_err(e)?;
+    let now = now_iso();
+    let mut due_total = 0i64;
+    for (i, row) in rows.iter().enumerate().skip(1) {
+        let n = i + 1;
+        let raw_phone = get(row, c_phone);
+        let phone = phone10(raw_phone);
+        let mut name: String = get(row, c_name).chars().take(80).collect();
+        let due_text = get(row, c_due);
+        let due = if due_text.is_empty() {
+            None
+        } else {
+            match money(due_text) {
+                Some(d) => Some(d),
+                None => {
+                    res.err(n, format!("due \"{due_text}\" is not a number (no minus: enter what the customer owes)"));
+                    continue;
+                }
+            }
+        };
+        if !raw_phone.is_empty() && phone.is_empty() {
+            res.err(n, format!("mobile \"{raw_phone}\" needs 10 digits"));
+            continue;
+        }
+        if phone.is_empty() && (name.is_empty() || due.is_none()) {
+            res.err(n, if name.is_empty() { "name and mobile are empty".to_string() } else { "mobile is empty (needed unless the row only sets a due)".to_string() });
+            continue;
+        }
+        let gstin = get(row, c_gstin).to_uppercase();
+        if !gstin.is_empty() && gstin.len() != 15 {
+            res.err(n, format!("GSTIN \"{gstin}\" must have 15 characters"));
+            continue;
+        }
+        if !phone.is_empty() {
+            let existing: Option<(i64, String)> = tx
+                .query_row("SELECT id, name FROM customers WHERE phone=?1", params![phone], |r| Ok((r.get(0)?, r.get(1)?)))
+                .optional()
+                .map_err(e)?;
+            let md = |s: &str| parse_day(s).map(|d| d[5..].to_string()).unwrap_or_default();
+            let (addr, bday, anniv, notes) = (get(row, c_addr), md(get(row, c_bday)), md(get(row, c_anniv)), get(row, c_notes));
+            match existing {
+                Some((id, old)) => {
+                    tx.execute(
+                        "UPDATE customers SET name=CASE WHEN ?1='' THEN name ELSE ?1 END, address=CASE WHEN ?2='' THEN address ELSE ?2 END,
+                                gstin=CASE WHEN ?3='' THEN gstin ELSE ?3 END, birthday=CASE WHEN ?4='' THEN birthday ELSE ?4 END,
+                                anniversary=CASE WHEN ?5='' THEN anniversary ELSE ?5 END, notes=CASE WHEN ?6='' THEN notes ELSE ?6 END,
+                                updated_at=?7, deleted_at=NULL WHERE id=?8",
+                        params![name, addr, gstin, bday, anniv, notes, now, id],
+                    )
+                    .map_err(e)?;
+                    if name.is_empty() {
+                        name = old;
+                    }
+                    res.updated += 1;
+                }
+                None => {
+                    tx.execute(
+                        "INSERT INTO customers(uid, phone, name, address, gstin, birthday, anniversary, notes, created_at, updated_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?9)",
+                        params![uid(), phone, name, addr, gstin, bday, anniv, notes, now],
+                    )
+                    .map_err(e)?;
+                    res.added += 1;
+                }
+            }
+        }
+        if let Some(d) = due {
+            // the bill screen keeps dues by the customer's name (or the mobile when there is no name)
+            let who = if name.is_empty() { phone.clone() } else { name.clone() };
+            tx.execute(
+                "INSERT INTO credit_balances(customer, amount, updated_at) VALUES (?1,?2,?3)
+                 ON CONFLICT(customer) DO UPDATE SET amount=excluded.amount, updated_at=excluded.updated_at",
+                params![who, d, now],
+            )
+            .map_err(e)?;
+            due_total += d;
+            if phone.is_empty() {
+                res.added += 1;
+            }
+        }
+    }
+    db::audit(&tx, "customers_imported", &format!("{} added, {} updated, dues set ₹{}", res.added, res.updated, due_total / 100))?;
+    tx.commit().map_err(e)?;
+    Ok(res)
+}
+
+// ================================================================ opening stock
+
+/// Sets the stock count of items and raw materials (matched by code, then name). The quantity in the file becomes
+/// the stock; the change is kept in the stock history as "opening". A new name with a Unit is added as a raw material
+/// (Stock & recipes feature). Uploading the same file again changes nothing.
+pub fn import_stock(conn: &mut Connection, rows: Vec<Vec<String>>) -> Res<ImportResult> {
+    let heads: Vec<String> = rows[0].iter().map(|h| key(h)).collect();
+    let c_name = col(&heads, &["name", "itemname", "item", "product", "productname", "material", "materialname", "rawmaterial", "particulars"]);
+    let c_code = col(&heads, &["code", "itemcode", "sku", "barcode"]);
+    if c_name.is_none() && c_code.is_none() {
+        return Err("No \"Name\" or \"Code\" column found".into());
+    }
+    let c_qty = col(&heads, &["stock", "qty", "quantity", "openingstock", "balance", "closingstock", "closingqty", "inhand", "instock"]).ok_or("No \"Stock\" (quantity) column found")?;
+    let c_unit = col(&heads, &["unit", "uom", "units"]);
+    let c_min = col(&heads, &["minstock", "minimumstock", "reorderlevel", "reorder", "minqty", "alertat"]);
+    let c_cost = col(&heads, &["cost", "costprice", "purchaserate", "purchaseprice", "buyrate"]);
+    let inventory = crate::licence::on(conn, "inventory");
+    let mut res = ImportResult::default();
+    let tx = conn.transaction().map_err(e)?;
+    let now = now_iso();
+    for (i, row) in rows.iter().enumerate().skip(1) {
+        let n = i + 1;
+        let name = get(row, c_name);
+        let code = get(row, c_code);
+        if name.is_empty() && code.is_empty() {
+            res.err(n, "name is empty");
+            continue;
+        }
+        let qtext = get(row, Some(c_qty));
+        let Some(qty) = qtext.replace(',', "").parse::<f64>().ok().filter(|q| q.is_finite() && *q >= 0.0 && *q < 1e9) else {
+            res.err(n, format!("stock \"{qtext}\" is not a number (0 or more)"));
+            continue;
+        };
+        let item: Option<(i64, i64)> = if !code.is_empty() {
+            tx.query_row("SELECT id, stock FROM items WHERE code=?1 AND deleted_at IS NULL AND kind != 'service'", params![code], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(e)?
+        } else {
+            None
+        }
+        .or(if name.is_empty() {
+            None
+        } else {
+            tx.query_row("SELECT id, stock FROM items WHERE lower(name)=lower(?1) AND deleted_at IS NULL AND kind != 'service'", params![name], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(e)?
+        });
+        if let Some((id, old)) = item {
+            let q = qty.round() as i64;
+            tx.execute("UPDATE items SET stock=?1, track_stock=1, updated_at=?2 WHERE id=?3", params![q, now, id]).map_err(e)?;
+            if q != old {
+                crate::ops::move_log(&tx, None, Some(id), (q - old) as f64, "opening", "import", "Opening stock upload")?;
+            }
+            res.updated += 1;
+            continue;
+        }
+        if name.is_empty() {
+            res.err(n, format!("no item with code \"{code}\""));
+            continue;
+        }
+        if !inventory {
+            res.err(n, format!("\"{name}\" is not in your items. Add it first (raw materials need the Stock & recipes feature)"));
+            continue;
+        }
+        let unit = get(row, c_unit);
+        let min = get(row, c_min).parse::<f64>().ok().filter(|v| *v >= 0.0);
+        let cost = money(get(row, c_cost));
+        let mat: Option<(i64, f64)> = tx
+            .query_row("SELECT id, stock FROM materials WHERE lower(name)=lower(?1) AND deleted_at IS NULL", params![name], |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional()
+            .map_err(e)?;
+        match mat {
+            Some((id, old)) => {
+                tx.execute(
+                    "UPDATE materials SET stock=?1, unit=CASE WHEN ?2='' THEN unit ELSE ?2 END, min_stock=COALESCE(?3, min_stock), cost=COALESCE(?4, cost), updated_at=?5 WHERE id=?6",
+                    params![qty, unit, min, cost, now, id],
+                )
+                .map_err(e)?;
+                if (qty - old).abs() > 1e-9 {
+                    crate::ops::move_log(&tx, Some(id), None, qty - old, "opening", "import", "Opening stock upload")?;
+                }
+                res.updated += 1;
+            }
+            None if unit.is_empty() => {
+                res.err(n, format!("\"{name}\" is not in your items or raw materials. Add a Unit (kg, ltr, pcs) to add it as a raw material"));
+            }
+            None => {
+                tx.execute(
+                    "INSERT INTO materials(name, unit, stock, min_stock, cost, updated_at) VALUES (?1,?2,?3,?4,?5,?6)",
+                    params![name.chars().take(80).collect::<String>(), unit, qty, min.unwrap_or(0.0), cost.unwrap_or(0), now],
+                )
+                .map_err(e)?;
+                let id = tx.last_insert_rowid();
+                if qty > 0.0 {
+                    crate::ops::move_log(&tx, Some(id), None, qty, "opening", "import", "Opening stock upload")?;
+                }
+                res.added += 1;
+            }
+        }
+    }
+    db::audit(&tx, "stock_imported", &format!("{} updated, {} raw materials added", res.updated, res.added))?;
+    tx.commit().map_err(e)?;
+    Ok(res)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -422,5 +627,55 @@ mod tests {
         let totals_only = import_bills(&mut c, rows("Invoice No,Invoice Date,Amount\nA-1,45366,1500.50\n"), false).unwrap();
         assert_eq!(totals_only.added, 1);
         assert_eq!(parse_day("45366").as_deref(), Some("2024-03-15"));
+    }
+
+    #[test]
+    fn customers_with_due_import_and_reimport() {
+        let mut c = Connection::open_in_memory().unwrap();
+        db::migrate_for_tests(&c);
+        let file = "Customer Name,Mobile No,Address,Birthday,Balance\nAsha Verma,+91 98765 43210,Orai,15-08-1990,\"1,250.50\"\nRavi,9000000002,,,\nShyam Traders,,,,500\n,,,,\nBad,12345,,,10\nNeg,9000000003,,,-40\n";
+        let r = import_customers(&mut c, rows(file)).unwrap();
+        assert_eq!((r.added, r.updated, r.skipped), (3, 0, 2), "{:?}", r.errors);
+        let (name, bday, addr): (String, String, String) = c.query_row("SELECT name, birthday, address FROM customers WHERE phone='9876543210'", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap();
+        assert_eq!((name.as_str(), bday.as_str(), addr.as_str()), ("Asha Verma", "08-15", "Orai"));
+        let due = |c: &Connection, who: &str| -> i64 { c.query_row("SELECT amount FROM credit_balances WHERE customer=?1", [who], |r| r.get(0)).unwrap_or(-1) };
+        assert_eq!(due(&c, "Asha Verma"), 125050);
+        assert_eq!(due(&c, "Shyam Traders"), 50000);
+        assert_eq!(due(&c, "Ravi"), -1, "no due column value: no balance row");
+        // the same file again: nothing doubles
+        let r = import_customers(&mut c, rows(file)).unwrap();
+        assert_eq!(r.updated, 2);
+        assert_eq!(due(&c, "Asha Verma"), 125050);
+        let n: i64 = c.query_row("SELECT COUNT(*) FROM customers", [], |r| r.get(0)).unwrap();
+        assert_eq!(n, 2);
+        // a later file with a smaller due replaces it; an empty name keeps the old one
+        import_customers(&mut c, rows("Mobile,Due\n9876543210,200\n")).unwrap();
+        assert_eq!(due(&c, "Asha Verma"), 20000);
+        let name: String = c.query_row("SELECT name FROM customers WHERE phone='9876543210'", [], |r| r.get(0)).unwrap();
+        assert_eq!(name, "Asha Verma");
+    }
+
+    #[test]
+    fn opening_stock_for_items_and_materials() {
+        let mut c = Connection::open_in_memory().unwrap();
+        db::migrate_for_tests(&c);
+        import_items(&mut c, rows("Code,Item Name,Price,Stock\nR1,Rice 5kg,540,3\n"), "goods", false).unwrap();
+        c.execute("INSERT INTO materials(name, unit, stock, min_stock, cost, updated_at) VALUES ('Paneer','kg',1.5,0,0,'x')", []).unwrap();
+        let file = "Item,Code,Opening Stock,Unit,Reorder Level,Cost\nRice 5kg,,40,,,\n,R1,42,,,\nPaneer,,12.5,,2,320\nTomato,,8,kg,1,30\nOnion,,5,,,\nSalt,,-2,kg,,\n";
+        let r = import_stock(&mut c, rows(file)).unwrap();
+        assert_eq!((r.added, r.updated, r.skipped), (1, 3, 2), "{:?}", r.errors);
+        let rice: i64 = c.query_row("SELECT stock FROM items WHERE code='R1'", [], |r| r.get(0)).unwrap();
+        assert_eq!(rice, 42);
+        let (p, pmin, pcost): (f64, f64, i64) = c.query_row("SELECT stock, min_stock, cost FROM materials WHERE name='Paneer'", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap();
+        assert_eq!((p, pmin, pcost), (12.5, 2.0, 32000));
+        let tomato: f64 = c.query_row("SELECT stock FROM materials WHERE name='Tomato'", [], |r| r.get(0)).unwrap();
+        assert_eq!(tomato, 8.0);
+        let moves: f64 = c.query_row("SELECT SUM(qty) FROM stock_moves WHERE kind='opening'", [], |r| r.get(0)).unwrap();
+        assert_eq!(moves, (40.0 - 3.0) + 2.0 + 11.0 + 8.0);
+        // the same file again changes nothing
+        import_stock(&mut c, rows(file)).unwrap();
+        let moves2: f64 = c.query_row("SELECT SUM(qty) FROM stock_moves WHERE kind='opening'", [], |r| r.get(0)).unwrap();
+        let n: i64 = c.query_row("SELECT COUNT(*) FROM materials", [], |r| r.get(0)).unwrap();
+        assert_eq!((moves2, n), (moves, 2));
     }
 }
