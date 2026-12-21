@@ -1372,6 +1372,13 @@ fn support_state(db: State<Db>) -> Res<support::State> {
 /// support); otherwise its official download page.
 #[tauri::command]
 fn remote_help() -> Res<String> {
+    // Built in: RustDesk (unmodified, AGPL-3.0) ships with the installer as remote-help.exe next to HoReCa One.
+    // It runs only while the shop has it open (no service, no unattended access); the shop reads out its ID and password.
+    let name = if cfg!(windows) { "remote-help.exe" } else { "remote-help" };
+    if let Some(p) = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join(name))).filter(|p| p.exists()) {
+        std::process::Command::new(p).spawn().map_err(db::e)?;
+        return Ok("opened".into());
+    }
     let paths = [r"C:\Program Files\RustDesk\rustdesk.exe", r"C:\Program Files (x86)\RustDesk\rustdesk.exe"];
     if let Some(p) = paths.iter().find(|p| std::path::Path::new(p).exists()) {
         std::process::Command::new(p).spawn().map_err(db::e)?;

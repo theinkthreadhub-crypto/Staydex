@@ -6,7 +6,7 @@ import { Button } from './ui'
 /**
  * Remote support (DESIGN.md §9). Help → "Allow remote support" makes a 6-digit code for 30 minutes; HoReCa One
  * support types it in Setu Pro Admin. While it is open a blue band shows on every screen with Stop, and messages
- * from support pop up. "Full-screen help" opens RustDesk (or its download page) for work outside HoReCa One.
+ * from support pop up. "Full-screen help" opens the built-in screen sharing (RustDesk, installed with HoReCa One) for work outside HoReCa One.
  */
 
 const OFF: SupportState = { on: false, minutes_left: 0, message: '', message_at: '', actions: [] }
@@ -100,8 +100,8 @@ export function RemoteSupportCard() {
         </div>
       )}
       <div className="flex flex-col gap-2 border-t pt-3">
-        <p className="text-sm text-muted-foreground">Full-screen help (for Windows, printer drivers and other programs): opens RustDesk. Read its ID and one-time password to support.</p>
-        <Button variant="secondary" disabled={!isDesktop} onClick={() => v3.remoteHelp().then((r) => setNote(r === 'opened' ? 'RustDesk is open. Read its ID and password to support.' : 'Install RustDesk from the page that opened, then press this button again.')).catch((e) => setErr(String(e)))}>
+        <p className="text-sm text-muted-foreground">Full-screen help (for Windows, printer drivers and other programs): shares this screen only while it is open. Read its ID and one-time password to support; close it to end.</p>
+        <Button variant="secondary" disabled={!isDesktop} onClick={() => v3.remoteHelp().then((r) => setNote(r === 'opened' ? 'Screen sharing is open. Read its ID and one-time password to support. Close that window to end.' : 'Screen sharing is not on this PC. Install it from the page that opened, then press this button again.')).catch((e) => setErr(String(e)))}>
           <MonitorSmartphone className="size-4" aria-hidden /> Full-screen help
         </Button>
         {note && <p className="text-xs font-semibold text-primary">{note}</p>}

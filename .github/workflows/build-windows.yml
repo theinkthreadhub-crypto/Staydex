@@ -44,6 +44,29 @@ jobs:
           bun build --compile --minify --target=bun-windows-x64 index.mjs --outfile ../src-tauri/binaries/wa-bridge-x86_64-pc-windows-msvc.exe
           Get-ChildItem ../src-tauri/binaries | Format-Table Name, Length
 
+      # Full-screen help: the official signed RustDesk build, unmodified (AGPL-3.0, see THIRD-PARTY-NOTICES.md),
+      # shipped as remote-help.exe next to HoReCa One. Must exist before cargo builds (externalBin).
+      - name: Add full-screen help (RustDesk)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUSTDESK_VERSION: '1.5.4'
+        run: |
+          $out = 'src-tauri/binaries/remote-help-x86_64-pc-windows-msvc.exe'
+          New-Item -ItemType Directory -Force src-tauri/binaries | Out-Null
+          $v = $env:RUSTDESK_VERSION
+          try {
+            Invoke-WebRequest "https://github.com/rustdesk/rustdesk/releases/download/$v/rustdesk-$v-x86_64.exe" -OutFile $out
+          } catch {
+            Write-Host "::warning::RustDesk $v not found, taking the newest release"
+            gh release download --repo rustdesk/rustdesk --pattern 'rustdesk-*-x86_64.exe' --output $out --clobber
+          }
+          if ((Get-Item $out).Length -lt 5MB) { throw 'RustDesk download is too small' }
+          $sig = Get-AuthenticodeSignature $out
+          if ($sig.Status -ne 'Valid') { throw "RustDesk download is not properly signed: $($sig.Status)" }
+          Write-Host "Signed by: $($sig.SignerCertificate.Subject)"
+          Write-Host "SHA-256: $((Get-FileHash $out).Hash)  Size: $((Get-Item $out).Length)"
+
       - name: Rust tests (bill totals + database)
         working-directory: src-tauri
         run: cargo test --lib --release

@@ -13,7 +13,7 @@ Last updated: 11 Dec 2026
 
 ## Health checks (what to look at when a client calls)
 
-- **Remote support first:** ask the shop for Help → Allow remote support and the 6-digit code; in Setu Pro Admin open the client → Remote support. Overview shows version, sync, backups, printers, errors; Settings lets you fix an ordinary setting; Sync now / Back up now / Test print / Message. For Windows or drivers: Help → Full-screen help (RustDesk) on the PC and the RustDesk app on your phone.
+- **Remote support first:** ask the shop for Help → Allow remote support and the 6-digit code; in Setu Pro Admin open the client → Remote support. Overview shows version, sync, backups, printers, errors; Settings lets you fix an ordinary setting; Sync now / Back up now / Test print / Message. For Windows or drivers: Help → Full-screen help on the PC (RustDesk comes with HoReCa One, nothing to download) and RustDesk on your phone or PC. RustDesk version: `RUSTDESK_VERSION` in `build-windows.yml`.
 
 | Where | Shows |
 | --- | --- |
