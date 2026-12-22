@@ -2,7 +2,7 @@ import { Download, FileText, Pencil, Printer, ShieldCheck } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import { DateRange, PRESETS } from '../components/DateRange'
 import { Badge, Button, Card, Input } from '../components/ui'
-import { isDesktop, v2, type ForeignDoc, type GuestReg, type RegRow, type Settings } from '../lib/api'
+import { isDesktop, v2, v3, type ForeignDoc, type GuestReg, type RegRow, type Settings } from '../lib/api'
 import { Field } from './Setup'
 
 const ID_TYPES = ['Aadhaar', 'Passport', 'Driving licence', 'Voter ID', 'PAN', 'Other']
@@ -130,7 +130,7 @@ export function GuestRegister({ settings, notify }: { settings: Settings; notify
   const foreign = rows.filter((r) => isForeign(r.reg.nationality))
   const incomplete = rows.filter((r) => r.missing.length).length
   const pdf = async () => {
-    try { notify(`Register saved: ${await v2.saveDownload(`Guest register ${fileDay(range.from)}-${fileDay(range.to)}.pdf`, await registerPdf(shop, range.from, range.to, rows))}`) } catch (e) { notify(String(e)) }
+    try { notify(`Register saved: ${await v3.saveDownload(`Guest register ${fileDay(range.from)}-${fileDay(range.to)}.pdf`, await registerPdf(shop, range.from, range.to, rows))}`) } catch (e) { notify(String(e)) }
   }
   const csv = async () => {
     const q = (s: string | number) => `"${String(s ?? '').replace(/"/g, '""')}"`
@@ -139,7 +139,7 @@ export function GuestRegister({ settings, notify }: { settings: Settings; notify
     try { notify(`Saved: ${await v2.exportCsv(`Guest register ${range.from} to ${range.to}`, [head.join(','), ...lines].join('\n'))}`) } catch (e) { notify(String(e)) }
   }
   const formC = async (r: RegRow) => {
-    try { notify(`Form C saved: ${await v2.saveDownload(`Form C ${r.guest.replace(/[^A-Za-z0-9 ]+/g, '')} ${fileDay(r.check_in.slice(0, 10))}.pdf`, await formCPdf(shop, settings.address ?? '', r))}`) } catch (e) { notify(String(e)) }
+    try { notify(`Form C saved: ${await v3.saveDownload(`Form C ${r.guest.replace(/[^A-Za-z0-9 ]+/g, '')} ${fileDay(r.check_in.slice(0, 10))}.pdf`, await formCPdf(shop, settings.address ?? '', r))}`) } catch (e) { notify(String(e)) }
   }
   return (
     <div className="flex flex-col gap-5">
