@@ -31,6 +31,8 @@ modules below. One SQLite connection behind a mutex for commands; background thr
 | `guestx.rs` | Guest calls, table status for guests, attendance codes and punches |
 | `importer.rs` | Bulk upload from Excel / CSV (menu, old bills, customers with their due, opening stock) |
 | `support.rs` | Remote support: session code, the band on screen, commands from Setu Pro Admin over the cloud relay |
+| `register.rs` | Police guest register and Form C details: `clean` (limits, gender, nationality, foreign fields only for foreign guests), `check` (passport needed), `save` on a stay, `edit`, `register` (rows + missing details) |
+| `precheck.rs` | Online check-in: link token (cloud keeps its hash), WhatsApp message, `pull` from the cloud with `clean` of untrusted input (JPEG only, ≤ 3 MB), `view` for the check-in form |
 | `loadtest.rs` | 10-year load test (tests only, run by hand) |
 | `wa.rs` | WhatsApp bridge process and outbox worker (text and documents) |
 

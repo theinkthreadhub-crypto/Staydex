@@ -486,7 +486,7 @@ mod tests {
     }
 
     fn checkin(c: &mut Connection, room: i64, guest: &str) -> i64 {
-        crate::horeca::check_in(c, crate::horeca::CheckIn { room_id: room, guest: guest.into(), phone: String::new(), id_proof: String::new(), guests: 1, nights: 2, advance: 0, id_type: String::new(), address: String::new(), resv_id: None, rate: 0 }).unwrap()
+        crate::horeca::check_in(c, crate::horeca::CheckIn { room_id: room, guest: guest.into(), phone: String::new(), id_proof: String::new(), guests: 1, nights: 2, advance: 0, id_type: String::new(), address: String::new(), resv_id: None, rate: 0, reg: None }).unwrap()
     }
 
     #[test]

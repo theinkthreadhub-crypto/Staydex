@@ -713,6 +713,24 @@ const MIGRATIONS: &[&str] = &[
      CREATE INDEX IF NOT EXISTS idx_audit_action_at ON audit_log(action, at);
      CREATE INDEX IF NOT EXISTS idx_wa_created      ON wa_outbox(created_at);
      CREATE INDEX IF NOT EXISTS idx_qr_req_at       ON hrc_qr_requests(created_at);",
+    // v25 — police guest register and Form C details on each stay; online check-in (link sent with the booking)
+    "ALTER TABLE hrc_stays ADD COLUMN gender TEXT NOT NULL DEFAULT '';
+     ALTER TABLE hrc_stays ADD COLUMN age INTEGER NOT NULL DEFAULT 0;
+     ALTER TABLE hrc_stays ADD COLUMN nationality TEXT NOT NULL DEFAULT '';     -- '' = Indian
+     ALTER TABLE hrc_stays ADD COLUMN coming_from TEXT NOT NULL DEFAULT '';
+     ALTER TABLE hrc_stays ADD COLUMN going_to TEXT NOT NULL DEFAULT '';
+     ALTER TABLE hrc_stays ADD COLUMN purpose TEXT NOT NULL DEFAULT '';
+     ALTER TABLE hrc_stays ADD COLUMN foreign_doc TEXT NOT NULL DEFAULT '';     -- foreign guest: passport, visa, arrival in India (JSON, Form C)
+     ALTER TABLE reservations ADD COLUMN ci_token TEXT NOT NULL DEFAULT '';     -- online check-in link (the cloud keeps only its hash)
+     ALTER TABLE reservations ADD COLUMN ci_data TEXT NOT NULL DEFAULT '';      -- what the guest filled (JSON)
+     ALTER TABLE reservations ADD COLUMN ci_at TEXT NOT NULL DEFAULT '';
+     CREATE TABLE precheck_ids (
+        resv_id INTEGER PRIMARY KEY REFERENCES reservations(id),
+        file    TEXT NOT NULL,
+        data    BLOB NOT NULL,
+        at      TEXT NOT NULL
+     );
+     CREATE INDEX IF NOT EXISTS idx_stays_check_in ON hrc_stays(check_in);",
 ];
 
 #[cfg(test)]

@@ -1009,6 +1009,9 @@ pub struct CheckIn {
     /// agreed rate per night (0 = room rate)
     #[serde(default)]
     pub rate: i64,
+    /// police register / Form C details
+    #[serde(default)]
+    pub reg: Option<crate::register::GuestReg>,
 }
 
 pub fn check_in(conn: &mut Connection, c: CheckIn) -> Res<i64> {
@@ -1017,6 +1020,10 @@ pub fn check_in(conn: &mut Connection, c: CheckIn) -> Res<i64> {
     }
     if c.nights < 1 || c.nights > 365 {
         return Err("Nights must be between 1 and 365".into());
+    }
+    let reg = c.reg.as_ref().map(crate::register::clean);
+    if let Some(r) = &reg {
+        crate::register::check(r)?;
     }
     let tx = conn.transaction().map_err(e)?;
     let status: String = tx
@@ -1061,6 +1068,14 @@ pub fn check_in(conn: &mut Connection, c: CheckIn) -> Res<i64> {
     let id = tx.last_insert_rowid();
     if agent.is_some() {
         tx.execute("UPDATE hrc_stays SET agent_id=?1 WHERE id=?2", params![agent, id]).map_err(e)?;
+    }
+    if let Some(r) = &reg {
+        crate::register::save(&tx, id, r)?;
+    }
+    // the ID photo the guest sent with online check-in goes with the stay
+    if let Some(rid) = c.resv_id {
+        tx.execute("INSERT OR REPLACE INTO guest_ids(stay_id, file, data, at) SELECT ?1, 'id-' || ?1 || '.jpg', data, at FROM precheck_ids WHERE resv_id=?2", params![id, rid]).map_err(e)?;
+        tx.execute("DELETE FROM precheck_ids WHERE resv_id=?1", params![rid]).map_err(e)?;
     }
     if !c.phone.trim().is_empty() {
         db::upsert_customer(&tx, &db::phone10(&c.phone), c.guest.trim())?;
@@ -1234,8 +1249,8 @@ mod tests {
     fn hotel_stay_with_room_service() {
         let mut c = setup();
         let r101: i64 = c.query_row("SELECT id FROM hrc_rooms WHERE no='101'", [], |r| r.get(0)).unwrap();
-        let s = check_in(&mut c, CheckIn { room_id: r101, guest: "Dr. Saxena".into(), phone: "9415033671".into(), id_proof: "Aadhaar 4821".into(), guests: 2, nights: 2, advance: 300000, id_type: String::new(), address: String::new(), resv_id: None, rate: 0 }).unwrap();
-        assert!(check_in(&mut c, CheckIn { room_id: r101, guest: "X".into(), phone: "".into(), id_proof: "".into(), guests: 1, nights: 1, advance: 0, id_type: String::new(), address: String::new(), resv_id: None, rate: 0 }).is_err());
+        let s = check_in(&mut c, CheckIn { room_id: r101, guest: "Dr. Saxena".into(), phone: "9415033671".into(), id_proof: "Aadhaar 4821".into(), guests: 2, nights: 2, advance: 300000, id_type: String::new(), address: String::new(), resv_id: None, rate: 0, reg: None }).unwrap();
+        assert!(check_in(&mut c, CheckIn { room_id: r101, guest: "X".into(), phone: "".into(), id_proof: "".into(), guests: 1, nights: 1, advance: 0, id_type: String::new(), address: String::new(), resv_id: None, rate: 0, reg: None }).is_err());
         let o = room_service_order(&mut c, s).unwrap();
         let it_c02 = item(&c, "C02"); add_item(&mut c, o, it_c02, 2, "", &[]).unwrap();
         let bill = check_out(&mut c, CheckOut { stay_id: s, nights: 2, mode: "Card".into(), discount: 0, split: vec![] }).unwrap();

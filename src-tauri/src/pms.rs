@@ -621,7 +621,7 @@ mod tests {
         assert_eq!(before + 2, c.query_row::<i64, _, _>("SELECT COUNT(*) FROM reservations", [], |r| r.get(0)).unwrap());
         // walk-in to room 1 today is refused: Chetan has it
         let walk = |c: &mut Connection, room: i64, resv_id: Option<i64>| {
-            crate::horeca::check_in(c, crate::horeca::CheckIn { room_id: room, guest: "Walk In".into(), phone: String::new(), id_proof: "1234".into(), guests: 1, nights: 1, advance: 0, id_type: "Aadhaar".into(), address: String::new(), resv_id, rate: 0 })
+            crate::horeca::check_in(c, crate::horeca::CheckIn { room_id: room, guest: "Walk In".into(), phone: String::new(), id_proof: "1234".into(), guests: 1, nights: 1, advance: 0, id_type: "Aadhaar".into(), address: String::new(), resv_id, rate: 0, reg: None })
         };
         assert!(walk(&mut c, r1, None).unwrap_err().contains("Chetan"));
         // room 6 is free: walk-in, then extend into nobody's booking

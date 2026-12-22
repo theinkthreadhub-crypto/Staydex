@@ -1,7 +1,7 @@
 {
   "note": "Design lock. Changed only in a commit approved by the owner ([design-approved]). See DESIGN.md §10.",
   "files": {
-    "DESIGN.md": "8ca700a24f06af15a4d49fac5bfcab4ebd707c11e8a328ce777cbe31700f6744",
+    "DESIGN.md": "4473a5a9143925f4ed7f44d2222acf58337a7eab93fcf01fee17ecde04842757",
     "android/app/src/main/java/com/aghanya/horecaone/Theme.kt": "93c66a57ec861f65015838872c77c54166d409f220767c19aad2c9dd303c074f",
     "android/app/src/main/java/com/aghanya/horecaone/Ui.kt": "59b51c890a0e8d5d918f0c0f7a8beeabd27852fca104352b179dff783170b7ed",
     "android/app/src/main/res/values-night/themes.xml": "463cac3b600a3a8247bd19a09d223377ca9cc9162b2c958b4ef3a44b8f8e30e6",

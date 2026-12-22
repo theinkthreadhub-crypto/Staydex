@@ -165,7 +165,15 @@ export type HotelReport = { days: { day: string; occupied: number; rooms: number
 export type RateRules = { weekend_pct: number; busy_at: number; busy_pct: number; seasons: { name: string; from: string; to: string; pct: number }[] }
 export type WebBooking = { on: boolean; cloud: boolean; link: string; note: string; checkin: string }
 export type RoomInput = { id?: number; no: string; type: string; floor: string; rate: number; gst: number; capacity: number }
-export type CheckInInput = { room_id: number; guest: string; phone: string; id_proof: string; guests: number; nights: number; advance: number; id_type?: string; address?: string; resv_id?: number | null; rate?: number }
+export type CheckInInput = { room_id: number; guest: string; phone: string; id_proof: string; guests: number; nights: number; advance: number; id_type?: string; address?: string; resv_id?: number | null; rate?: number; reg?: GuestReg | null }
+/** Police register / Form C details of a guest (Rooms → Guest register). */
+export type ForeignDoc = { dob: string; passport_no: string; passport_place: string; passport_issued: string; passport_expiry: string; visa_no: string; visa_type: string; visa_place: string; visa_issued: string; visa_expiry: string; arrived_india: string; arrived_from: string; contact_abroad: string }
+export type GuestReg = { gender: string; age: number; nationality: string; coming_from: string; going_to: string; purpose: string; foreign: ForeignDoc }
+export type RegRow = { stay_id: number; room: string; guest: string; phone: string; address: string; id_type: string; id_proof: string; guests: number; check_in: string; check_out: string | null; status: 'in' | 'out'; reg: GuestReg; has_photo: boolean; missing: string[] }
+export type GuestEdit = { stay_id: number; guest: string; phone: string; id_type: string; id_proof: string; address: string; reg: GuestReg }
+export type PreCheck = { guest: string; phone: string; address: string; id_type: string; id_proof: string; guests: number; eta: string; reg: GuestReg }
+export type PreCheckView = { data: PreCheck | null; at: string; has_photo: boolean; link_sent: boolean }
+export type LinkSent = { url: string; message: string; queued: boolean }
 export type GroupInput = { guest: string; phone: string; start_at: string; nights: number; rooms: number[]; advance: number; note: string; group?: string; source?: string; rate?: number; agent_id?: number | null }
 export type ReportQuery = { level: 'bill' | 'line'; dim: string; from: string; to: string; mode?: string; source?: string }
 export type ReportRow = { key: string; bills: number; qty: number; sales: number; avg: number; discount: number; gst: number }
@@ -217,6 +225,10 @@ export const v2 = {
 
   listRooms: (): Promise<RoomView[]> => call('list_rooms'),
   checkIn: (input: CheckInInput): Promise<number> => call('check_in', { input }),
+  guestRegister: (from: string, to: string): Promise<RegRow[]> => call('guest_register', { from, to }),
+  editGuest: (input: GuestEdit): Promise<void> => call('edit_guest', { input }),
+  sendCheckinLink: (resvId: number, whatsapp: boolean): Promise<LinkSent> => call('send_checkin_link', { resvId, whatsapp }),
+  onlineCheckin: (resvId: number): Promise<PreCheckView> => call('online_checkin', { resvId }),
   saveRoom: (input: RoomInput): Promise<number> => call('save_room', { input }),
   deleteRoom: (id: number): Promise<void> => call('delete_room', { id }),
   roomCalendar: (from: string, days: number): Promise<RoomCalendar> => call('room_calendar', { from, days }),
@@ -290,7 +302,7 @@ export type BillDetail = {
 }
 export type Customer = { id: number; phone: string; name: string; address: string; gstin: string; birthday: string; anniversary: string; notes: string; visits: number; spent: number; last_visit: string | null; due: number; points?: number }
 export type CustomerInput = { phone: string; name: string; address: string; gstin: string; birthday: string; anniversary: string; notes: string }
-export type Reservation = { id: number; kind: 'table' | 'room'; guest: string; phone: string; party: number; table_id: number | null; room_id: number | null; place: string; start_at: string; nights: number; advance: number; note: string; status: 'booked' | 'arrived' | 'cancelled' | 'no_show'; group?: string; source?: string; rate?: number; agent_id?: number | null }
+export type Reservation = { id: number; kind: 'table' | 'room'; guest: string; phone: string; party: number; table_id: number | null; room_id: number | null; place: string; start_at: string; nights: number; advance: number; note: string; status: 'booked' | 'arrived' | 'cancelled' | 'no_show'; group?: string; source?: string; rate?: number; agent_id?: number | null; ci_sent?: boolean; ci_at?: string }
 export type ResvInput = { id?: number; kind: 'table' | 'room'; guest: string; phone: string; party: number; table_id: number | null; room_id: number | null; start_at: string; nights: number; advance: number; note: string; group?: string; source?: string; rate?: number; agent_id?: number | null }
 export type CashMode = 'Cash' | 'UPI' | 'Card' | 'Bank'
 export type CashEntry = { id: number; day: string; kind: 'income' | 'expense'; category: string; amount: number; mode: CashMode; note: string; user: string; created_at: string; auto: boolean }

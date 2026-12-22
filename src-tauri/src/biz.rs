@@ -247,6 +247,9 @@ pub struct Reservation {
     pub source: String,
     pub rate: i64,
     pub agent_id: Option<i64>,
+    /// online check-in: link sent, and when the guest's details came in ('' = not yet)
+    pub ci_sent: bool,
+    pub ci_at: String,
 }
 
 fn day_of(start: &str) -> Res<NaiveDate> {
@@ -330,7 +333,7 @@ pub fn list_reservations(conn: &Connection, from: &str, to: &str) -> Res<Vec<Res
     let mut st = conn
         .prepare(
             "SELECT r.id, r.kind, r.guest, r.phone, r.party, r.table_id, r.room_id,
-                    COALESCE('Table ' || t.name, 'Room ' || m.no, 'Any table'), r.start_at, r.nights, r.advance, r.note, r.status, r.group_name, r.source, r.rate, r.agent_id
+                    COALESCE('Table ' || t.name, 'Room ' || m.no, 'Any table'), r.start_at, r.nights, r.advance, r.note, r.status, r.group_name, r.source, r.rate, r.agent_id, r.ci_token != '', r.ci_at
              FROM reservations r LEFT JOIN hrc_tables t ON t.id=r.table_id LEFT JOIN hrc_rooms m ON m.id=r.room_id
              WHERE substr(r.start_at,1,10) BETWEEN ?1 AND ?2 ORDER BY r.start_at",
         )
@@ -355,6 +358,8 @@ pub fn list_reservations(conn: &Connection, from: &str, to: &str) -> Res<Vec<Res
                 source: r.get(14)?,
                 rate: r.get(15)?,
                 agent_id: r.get(16)?,
+                ci_sent: r.get(17)?,
+                ci_at: r.get(18)?,
             })
         })
         .map_err(e)?

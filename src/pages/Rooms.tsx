@@ -7,10 +7,11 @@ import { useFeatures } from '../lib/perms'
 import { Housekeeping, LostFound, Maintenance, NightAudit, OnlineAndRates } from './HotelOps'
 import { Badge, Button, Card, Input, Segmented } from '../components/ui'
 import type { Item } from '../data/sample'
-import { computeTotals, v2, type OrderView, type RoomInput, type RoomView, type Settings } from '../lib/api'
+import { computeTotals, v2, type GuestReg, type OrderView, type PreCheckView, type RoomInput, type RoomView, type Settings } from '../lib/api'
 import { cn, inr } from '../lib/utils'
 import { Toggle } from './SettingsMore'
 import { Field } from './Setup'
+import { emptyForeign, emptyReg, GuestRegister, RegFields } from './GuestRegister'
 
 /** What the front desk sees: a free room with a booking today is Reserved; `blocked` is shown as Maintenance. */
 type Board = 'ready' | 'occupied' | 'reserved' | 'cleaning' | 'blocked'
@@ -35,7 +36,7 @@ export function Rooms({ items, settings, prefill, notify, onChanged }: { items: 
   const [floor, setFloor] = useState('All')
   const [show, setShow] = useState<'All' | Board | 'due'>('All')
   const [admin, setAdmin] = useState(false)
-  const [view, setView] = useState<'Front desk' | 'Housekeeping' | 'Maintenance' | 'Lost & found' | 'Night audit'>('Front desk')
+  const [view, setView] = useState<'Front desk' | 'Housekeeping' | 'Maintenance' | 'Lost & found' | 'Night audit' | 'Guest register'>('Front desk')
 
   const refresh = useCallback(async () => {
     try {
@@ -92,13 +93,14 @@ export function Rooms({ items, settings, prefill, notify, onChanged }: { items: 
           <p className="text-sm font-semibold text-muted-foreground">{occ} of {rooms.length} rooms occupied · {count('cleaning')} cleaning · {count('blocked')} maintenance</p>
           <h1 className="mt-1 text-[34px] leading-tight font-extrabold tracking-[-0.035em]">{view}</h1>
         </div>
-        <Segmented options={['Front desk', 'Housekeeping', 'Maintenance', 'Lost & found', 'Night audit'] as const} value={view} onChange={setView} className="ml-auto min-w-[560px]" />
+        <Segmented options={['Front desk', 'Housekeeping', 'Maintenance', 'Lost & found', 'Night audit', 'Guest register'] as const} value={view} onChange={setView} className="ml-auto min-w-[680px]" />
         {view === 'Front desk' && <Button variant="secondary" onClick={() => { setAdmin(true); setSel(null) }}><Settings2 className="size-4" aria-hidden /> Manage rooms</Button>}
       </header>
       {view === 'Housekeeping' && <Housekeeping notify={notify} />}
       {view === 'Maintenance' && <Maintenance rooms={rooms} notify={notify} />}
       {view === 'Lost & found' && <LostFound rooms={rooms} notify={notify} />}
       {view === 'Night audit' && <NightAudit notify={notify} />}
+      {view === 'Guest register' && <GuestRegister settings={settings} notify={notify} />}
       {view === 'Night audit' && has('agents') && <Commissions notify={notify} />}
       {view === 'Front desk' && <>
       <div className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-3">
@@ -194,16 +196,30 @@ function CheckInForm({ room, prefill, notify, onDone }: { room: RoomView; prefil
     nights: String(prefill?.nights ?? 1), advance: prefill?.advance ? String(prefill.advance / 100) : '', rate: '',
   })
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF((s) => ({ ...s, [k]: e.target.value }))
+  const [reg, setReg] = useState<GuestReg>(emptyReg)
+  // online check-in: what the guest sent from the link fills the form
+  const [pre, setPre] = useState<PreCheckView | null>(null)
+  useEffect(() => {
+    if (!prefill?.resv_id) return
+    v2.onlineCheckin(prefill.resv_id).then((p) => {
+      setPre(p)
+      const d = p.data
+      if (!d) return
+      setF((s) => ({ ...s, guest: d.guest || s.guest, phone: d.phone || s.phone, id_type: d.id_type || s.id_type, id_proof: d.id_proof || s.id_proof, address: d.address || s.address, guests: d.guests ? String(d.guests) : s.guests }))
+      setReg({ ...emptyReg(), ...d.reg, foreign: { ...emptyForeign(), ...d.reg.foreign } })
+    }).catch(() => {})
+  }, [prefill?.resv_id])
   // rate rules (weekend, season, busy nights) give the suggested rate for these nights
   const [suggest, setSuggest] = useState(room.rate)
   useEffect(() => { v2.suggestRate(room.id, new Date().toLocaleDateString('en-CA'), Number(f.nights) || 1).then(([avg]) => setSuggest(avg)).catch(() => {}) }, [room.id, f.nights])
   const rate = f.rate ? Math.round((parseFloat(f.rate) || 0) * 100) : suggest
   const est = computeTotals([{ price: rate, qty: Number(f.nights) || 1, gst: room.gst }], 0)
   const submit = async () => {
+    if (reg.nationality === '') return notify('Enter the guest\'s country')
     try {
       await v2.checkIn({
         room_id: room.id, guest: f.guest, phone: f.phone, id_type: f.id_type, id_proof: f.id_proof, address: f.address, guests: Number(f.guests) || 1, nights: Number(f.nights) || 1,
-        advance: Math.round((parseFloat(f.advance) || 0) * 100), resv_id: prefill?.resv_id ?? null, rate: f.rate || suggest !== room.rate ? rate : 0,
+        advance: Math.round((parseFloat(f.advance) || 0) * 100), resv_id: prefill?.resv_id ?? null, rate: f.rate || suggest !== room.rate ? rate : 0, reg,
       })
       notify(`${f.guest} checked in to room ${room.no}`)
       onDone()
@@ -224,6 +240,8 @@ function CheckInForm({ room, prefill, notify, onDone }: { room: RoomView; prefil
         <Field label="ID number"><Input value={f.id_proof} onChange={set('id_proof')} placeholder={f.id_type === 'Aadhaar' ? 'Last 4 digits' : ''} /></Field>
       </div>
       <Field label="Address"><Input value={f.address} onChange={set('address')} placeholder="City, state" /></Field>
+      {pre?.data && <Badge tone="success" className="self-start">Online check-in received {new Date(pre.at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}{pre.has_photo ? ' · ID photo saved with the stay' : ''}{pre.data.eta ? ` · arriving ${pre.data.eta}` : ''}</Badge>}
+      <RegFields reg={reg} onChange={setReg} />
       <div className="grid grid-cols-3 gap-3">
         <Field label="Nights"><Input value={f.nights} onChange={set('nights')} inputMode="numeric" /></Field>
         <Field label="Rate/night (₹)"><Input value={f.rate} onChange={(e) => setF({ ...f, rate: e.target.value.replace(/[^\d.]/g, '') })} inputMode="decimal" placeholder={String(Math.round(suggest / 100))} /></Field>

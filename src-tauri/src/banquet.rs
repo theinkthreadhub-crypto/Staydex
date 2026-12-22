@@ -692,7 +692,7 @@ mod tests {
         let mut c = setup();
         let ag = save_agent(&c, Agent { id: 0, name: "Yatra Travels".into(), phone: "9000000077".into(), gstin: String::new(), pct: 10, due: 0 }).unwrap();
         let room: i64 = c.query_row("SELECT id FROM hrc_rooms WHERE no='101'", [], |r| r.get(0)).unwrap();
-        let s = crate::horeca::check_in(&mut c, crate::horeca::CheckIn { room_id: room, guest: "Agent Guest".into(), phone: String::new(), id_proof: String::new(), guests: 1, nights: 2, advance: 0, id_type: String::new(), address: String::new(), resv_id: None, rate: 200000 }).unwrap();
+        let s = crate::horeca::check_in(&mut c, crate::horeca::CheckIn { room_id: room, guest: "Agent Guest".into(), phone: String::new(), id_proof: String::new(), guests: 1, nights: 2, advance: 0, id_type: String::new(), address: String::new(), resv_id: None, rate: 200000, reg: None }).unwrap();
         set_agent(&c, "stay", s, Some(ag)).unwrap();
         crate::folio::post_charge(&c, crate::folio::ChargeInput { stay_id: s, kind: "laundry".into(), name: "Laundry".into(), qty: 1, price: 10000, gst: 18, gst_incl: false, folio: String::new() }).unwrap();
         crate::folio::check_out(&mut c, crate::folio::CheckOutInput { stay_id: s, nights: 2, mode: "Cash".into(), split: vec![], discount: 0, company_mode: String::new() }).unwrap();

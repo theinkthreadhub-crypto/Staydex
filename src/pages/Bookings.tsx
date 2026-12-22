@@ -1,4 +1,4 @@
-import { BedDouble, CalendarPlus, Check, ChevronLeft, ChevronRight, Phone, UtensilsCrossed, X } from 'lucide-react'
+import { BedDouble, CalendarPlus, Check, ChevronLeft, ChevronRight, Link2, Phone, UtensilsCrossed, X } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import { shift, today } from '../components/DateRange'
 import { Badge, Button, Card, Input, Segmented } from '../components/ui'
@@ -78,6 +78,20 @@ export function Bookings({ edition, notify, onCheckIn, onOpenTable }: { edition:
       notify(String(err))
     }
   }
+  // online check-in: WhatsApp the link (with WhatsApp on), else copy it for the front desk to send
+  const checkinLink = async (r: Reservation) => {
+    try {
+      const s = await v2.sendCheckinLink(r.id, true)
+      if (s.queued) notify(`Check-in link sent to ${r.guest} on WhatsApp`)
+      else {
+        await navigator.clipboard.writeText(s.message).catch(() => {})
+        notify('Check-in link copied. Paste it to the guest on WhatsApp or SMS.')
+      }
+      load()
+    } catch (err) {
+      notify(String(err))
+    }
+  }
   const arrive = (r: Reservation) => {
     if (r.kind === 'room' && r.room_id) return onCheckIn({ room_id: r.room_id, guest: r.guest, phone: r.phone, nights: r.nights, advance: r.advance, resv_id: r.id })
     status(r, 'arrived')
@@ -112,12 +126,13 @@ export function Bookings({ edition, notify, onCheckIn, onOpenTable }: { edition:
                   <div className="min-w-0 flex-1">
                     <p className="font-semibold">{r.guest} <span className="font-normal text-muted-foreground">· {r.kind === 'room' ? `${r.nights} night${r.nights === 1 ? '' : 's'}` : `${r.party} people`}</span></p>
                     <p className="text-xs text-muted-foreground">
-                      {r.start_at.slice(11)} · {r.place}{r.group && r.group !== r.guest ? ` · group ${r.group}` : r.group ? ' · group' : ''}{r.phone && <> · <Phone className="inline size-3" aria-hidden /> {r.phone}</>}{r.advance > 0 && ` · advance ${inr(r.advance)}`}{(r.rate ?? 0) > 0 && ` · ${inr(r.rate!)}/night`}{r.source && ` · ${r.source}`}{r.note && ` · ${r.note}`}
+                      {r.start_at.slice(11)} · {r.place}{r.group && r.group !== r.guest ? ` · group ${r.group}` : r.group ? ' · group' : ''}{r.phone && <> · <Phone className="inline size-3" aria-hidden /> {r.phone}</>}{r.advance > 0 && ` · advance ${inr(r.advance)}`}{(r.rate ?? 0) > 0 && ` · ${inr(r.rate!)}/night`}{r.source && ` · ${r.source}`}{r.note && ` · ${r.note}`}{r.ci_at ? ' · online check-in received' : r.ci_sent ? ' · check-in link sent' : ''}
                     </p>
                   </div>
                   <Badge tone={tone[r.status]}>{label[r.status]}</Badge>
                   {r.status === 'booked' && (
                     <div className="flex gap-1">
+                      {r.kind === 'room' && !r.ci_at && <Button size="sm" variant="secondary" title="Send the guest a link to fill check-in details and ID before arriving" onClick={() => checkinLink(r)}><Link2 className="size-4" aria-hidden /> Check-in link</Button>}
                       <Button size="sm" onClick={() => arrive(r)}><Check className="size-4" aria-hidden /> {r.kind === 'room' ? 'Check in' : 'Arrived'}</Button>
                       <Button size="sm" variant="ghost" onClick={() => status(r, 'no_show')}>No-show</Button>
                       <Button size="icon" variant="ghost" aria-label="Cancel booking" onClick={() => confirm(`Cancel ${r.guest}'s booking?`) && status(r, 'cancelled')}><X className="size-4" /></Button>

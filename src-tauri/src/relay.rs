@@ -154,6 +154,12 @@ pub fn owner_tick(conn: &mut Connection, last: &mut std::time::Instant) -> Res<(
             db::log_error(conn, "online booking", &m, "");
         }
     }
+    // hotel: online check-in details guests sent from their phones (only while a link is waiting)
+    if let Err(m) = crate::precheck::pull(conn) {
+        if m != "No internet" {
+            db::log_error(conn, "online check-in", &m, "");
+        }
+    }
     // staff mobile numbers, so the phone app finds this shop from the number alone (sent when they change)
     let anywhere = crate::licence::on(conn, "phone");
     let phones = if anywhere { staff_phones(conn) } else { vec![] };

@@ -573,7 +573,7 @@ mod tests {
         let room: i64 = c.query_row("SELECT id FROM hrc_rooms WHERE no='101'", [], |r| r.get(0)).unwrap();
         let s = crate::horeca::check_in(
             &mut c,
-            crate::horeca::CheckIn { room_id: room, guest: "Ravi Kumar".into(), phone: "9000000055".into(), id_proof: "4821".into(), guests: 1, nights: 2, advance: 100000, id_type: "Aadhaar".into(), address: "Kanpur".into(), resv_id: None, rate: 200000 },
+            crate::horeca::CheckIn { room_id: room, guest: "Ravi Kumar".into(), phone: "9000000055".into(), id_proof: "4821".into(), guests: 1, nights: 2, advance: 100000, id_type: "Aadhaar".into(), address: "Kanpur".into(), resv_id: None, rate: 200000, reg: None },
         )
         .unwrap();
         (c, room, s)
