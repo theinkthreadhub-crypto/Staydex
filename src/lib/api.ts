@@ -166,6 +166,31 @@ export type RateRules = { weekend_pct: number; busy_at: number; busy_pct: number
 export type WebBooking = { on: boolean; cloud: boolean; link: string; note: string; checkin: string }
 export type RoomInput = { id?: number; no: string; type: string; floor: string; rate: number; gst: number; capacity: number }
 export type CheckInInput = { room_id: number; guest: string; phone: string; id_proof: string; guests: number; nights: number; advance: number; id_type?: string; address?: string; resv_id?: number | null; rate?: number; reg?: GuestReg | null }
+/** Reports → Owner reports (owner.rs). Money in paise. */
+export type OwnerReportKind = 'cancellations' | 'purchases' | 'consumption' | 'item_profit' | 'dues' | 'pnl'
+export type Cancellations = {
+  bills: { no: string; day: string; total: number; cashier: string; by: string; at: string; reason: string; deleted: boolean }[]
+  edits: { no: string; total: number; by: string; at: string; reason: string }[]
+  items: { at: string; place: string; item: string; qty: number; amount: number; by: string }[]
+  orders: { at: string; by: string; detail: string }[]
+  by_user: { user: string; bills: number; bill_amount: number; items: number; item_amount: number; edits: number }[]
+}
+export type PurchaseSummary = {
+  suppliers: { supplier: string; invoices: number; taxable: number; gst: number; total: number; paid: number; due: number }[]
+  items: { name: string; unit: string; qty: number; amount: number; avg_rate: number; min_rate: number; max_rate: number; last_rate: number }[]
+}
+export type Consumption = {
+  materials: { name: string; unit: string; cost: number; opening: number; purchased: number; used: number; wasted: number; adjusted: number; closing: number; used_value: number; wasted_value: number; adjusted_value: number }[]
+  waste: { at: string; material: string; unit: string; qty: number; value: number; note: string; by: string }[]
+  used_value: number; wasted_value: number; missing_value: number
+}
+export type ItemProfits = {
+  items: { item_id: number; name: string; category: string; qty: number; sales: number; unit_cost: number; cost: number; profit: number; cost_pct: number; cost_from: '' | 'recipe' | 'purchase' }[]
+  sales: number; cost: number; profit: number; unknown_sales: number
+}
+export type Ageing = { name: string; phone: string; due: number; d0_30: number; d31_60: number; d61_90: number; d90: number; oldest: string }
+export type DuesAgeing = { customers: Ageing[]; suppliers: Ageing[]; customer_total: Ageing; supplier_total: Ageing }
+export type ProfitLoss = { sales: number; gst_collected: number; other_income: { name: string; amount: number }[]; purchases: number; purchase_gst: number; expenses: { name: string; amount: number }[]; total_income: number; total_cost: number; profit: number; recipe_cost: number }
 /** Police register / Form C details of a guest (Rooms → Guest register). */
 export type ForeignDoc = { dob: string; passport_no: string; passport_place: string; passport_issued: string; passport_expiry: string; visa_no: string; visa_type: string; visa_place: string; visa_issued: string; visa_expiry: string; arrived_india: string; arrived_from: string; contact_abroad: string }
 export type GuestReg = { gender: string; age: number; nationality: string; coming_from: string; going_to: string; purpose: string; foreign: ForeignDoc }
@@ -226,6 +251,7 @@ export const v2 = {
   listRooms: (): Promise<RoomView[]> => call('list_rooms'),
   checkIn: (input: CheckInInput): Promise<number> => call('check_in', { input }),
   guestRegister: (from: string, to: string): Promise<RegRow[]> => call('guest_register', { from, to }),
+  ownerReport: <T,>(kind: OwnerReportKind, from: string, to: string): Promise<T> => call('owner_report', { kind, from, to }),
   editGuest: (input: GuestEdit): Promise<void> => call('edit_guest', { input }),
   sendCheckinLink: (resvId: number, whatsapp: boolean): Promise<LinkSent> => call('send_checkin_link', { resvId, whatsapp }),
   onlineCheckin: (resvId: number): Promise<PreCheckView> => call('online_checkin', { resvId }),

@@ -11,8 +11,9 @@ import { cn, inr } from '../lib/utils'
 
 import { DateRange, PRESETS, type Range } from '../components/DateRange'
 import type { Go, NavOpts } from '../lib/nav'
+import { OwnerReports } from './OwnerReports'
 
-const TABS = ['Day Book', 'Reports', 'Bill register', 'KOT register'] as const
+const TABS = ['Day Book', 'Reports', 'Owner reports', 'Bill register', 'KOT register'] as const
 
 export function Reports({ edition, role, settings, notify, initial = {}, go }: { edition: Edition; role: string; settings: Settings; notify: (m: string) => void; initial?: NavOpts; go: Go }) {
   const [tab, setTab] = useState<(typeof TABS)[number]>(TABS.find((t) => t === initial.tab) ?? 'Day Book')
@@ -29,11 +30,12 @@ export function Reports({ edition, role, settings, notify, initial = {}, go }: {
           <p className="text-sm font-semibold text-muted-foreground">{catalog.length} reports + Day Book + Bill register · any date range</p>
           <h1 className="mt-1 text-[34px] leading-tight font-extrabold tracking-[-0.035em]">Reports</h1>
         </div>
-        <Segmented options={TABS} value={tab} onChange={setTab} className="ml-auto min-w-[480px]" />
+        <Segmented options={TABS} value={tab} onChange={setTab} className="ml-auto min-w-[600px]" />
       </header>
       <DateRange value={range} onChange={setRange} />
       {tab === 'Day Book' && <DayBookView range={range} role={role} notify={notify} open={open} go={(p, o) => go(p, { range, ...o })} />}
       {tab === 'Reports' && <ReportView key={filter.report} range={range} catalog={catalog} role={role} notify={notify} initial={filter.report} settings={settings} go={go} />}
+      {tab === 'Owner reports' && <OwnerReports range={range} role={role} notify={notify} />}
       {tab === 'Bill register' && <BillRegister key={`${filter.search}|${filter.mode}|${filter.source}`} range={range} settings={settings} notify={notify} initial={filter} go={go} />}
       {tab === 'KOT register' && <KotRegister range={range} notify={notify} />}
     </div>
