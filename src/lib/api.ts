@@ -128,7 +128,7 @@ export type User = { id: number; phone: string; name: string; role: Role }
 export type Edition = 'retail' | 'restaurant' | 'hotel'
 export type RunningView = { order_id: number; kind: 'table' | 'counter' | 'room'; table_id: number | null; name: string; amount: number; unsent: number; opened_at: string; pending_qr: number }
 export type KotEvent = { id: number; no: number; place: string; items: string; qty: number; user: string; created_at: string }
-export type TableView = { id: number; name: string; area: string; seats: number; qr_token: string; order_id: number | null; guests: number; amount: number; unsent: number; opened_at: string | null; pending_qr: number }
+export type TableView = { id: number; name: string; area: string; seats: number; qr_token: string; order_id: number | null; guests: number; amount: number; unsent: number; opened_at: string | null; pending_qr: number; booking?: string | null }
 export type OrderLine = { id: number; item_id: number; name: string; qty: number; price: number; gst: number; note: string; source: 'pos' | 'qr'; kot_no: number | null; opts?: string }
 /** A size (its price replaces the item price) or an add-on (price added); paise before GST. */
 export type ItemOption = { id: number; item_id: number; kind: 'size' | 'addon'; name: string; price: number }

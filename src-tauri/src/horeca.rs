@@ -101,6 +101,8 @@ pub struct TableView {
     pub unsent: i64,       // lines not yet sent to kitchen
     pub opened_at: Option<String>,
     pub pending_qr: i64,
+    /// the next table booking from 30 minutes ago to 3 hours ahead: "8:00 PM · Ravi (4)"
+    pub booking: Option<String>,
 }
 
 pub fn list_tables(conn: &Connection) -> Res<Vec<TableView>> {
@@ -129,11 +131,27 @@ pub fn list_tables(conn: &Connection) -> Res<Vec<TableView>> {
                 unsent: r.get(8)?,
                 opened_at: r.get(9)?,
                 pending_qr: r.get(10)?,
+                booking: None,
             })
         })
         .map_err(e)?
         .collect::<Result<Vec<_>, _>>()
         .map_err(e)?;
+    // table bookings coming up (shown on the table tile)
+    let now = chrono::Local::now().naive_local();
+    let (from, to) = ((now - chrono::Duration::minutes(30)).format("%Y-%m-%dT%H:%M").to_string(), (now + chrono::Duration::hours(3)).format("%Y-%m-%dT%H:%M").to_string());
+    let mut st = conn
+        .prepare("SELECT table_id, start_at, guest, party FROM reservations WHERE kind='table' AND status='booked' AND table_id IS NOT NULL AND start_at BETWEEN ?1 AND ?2 ORDER BY start_at")
+        .map_err(e)?;
+    let next: Vec<(i64, String, String, i64)> = st.query_map(params![from, to], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).map_err(e)?.collect::<Result<Vec<_>, _>>().map_err(e)?;
+    let mut rows = rows;
+    for t in rows.iter_mut() {
+        if let Some((_, at, guest, party)) = next.iter().find(|n| n.0 == t.id) {
+            let time = chrono::NaiveDateTime::parse_from_str(at, "%Y-%m-%dT%H:%M").map(|d| d.format("%-I:%M %p").to_string()).unwrap_or_default();
+            let first = guest.split_whitespace().next().unwrap_or("").to_string();
+            t.booking = Some(format!("{time} · {first} ({party})"));
+        }
+    }
     Ok(rows)
 }
 

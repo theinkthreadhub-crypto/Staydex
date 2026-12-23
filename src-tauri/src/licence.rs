@@ -83,8 +83,8 @@ pub fn mask(conn: &Connection) -> Res<u16> {
 }
 
 pub fn on(conn: &Connection, feature: &str) -> bool {
-    // a hotel needs bookings for its rooms: part of the hotel plan
-    if feature == "bookings" && setting(conn, "edition").ok().flatten().as_deref() == Some("hotel") {
+    // bookings are part of every hotel and restaurant plan (rooms and table reservations)
+    if feature == "bookings" && matches!(setting(conn, "edition").ok().flatten().as_deref(), Some("hotel") | Some("restaurant")) {
         return true;
     }
     let bit = FEATURES.iter().position(|f| f.0 == feature).map(|i| 1u16 << i).unwrap_or(0);
@@ -93,6 +93,12 @@ pub fn on(conn: &Connection, feature: &str) -> bool {
 
 /// Business type changes are only through the vendor's key once one was applied (the plan is for one business type).
 pub fn edition_locked(conn: &Connection) -> bool {
+    // owner rule: once the business is set up, only HoReCa One (Super Admin plan key) changes the business type
+    key_applied(conn) || conn.query_row("SELECT EXISTS(SELECT 1 FROM users)", [], |r| r.get::<_, bool>(0)).unwrap_or(false)
+}
+
+/// The vendor's plan key is on this PC.
+pub fn key_applied(conn: &Connection) -> bool {
     setting(conn, "feature_key").ok().flatten().is_some_and(|k| !k.is_empty())
 }
 
@@ -110,7 +116,7 @@ pub fn info(conn: &Connection) -> Res<LicenceInfo> {
     Ok(LicenceInfo {
         business_id: business_id(conn)?,
         features: FEATURES.iter().enumerate().map(|(i, f)| (f.0.to_string(), f.1.to_string(), m & (1 << i) != 0 || on(conn, f.0))).collect(),
-        key_applied: edition_locked(conn),
+        key_applied: key_applied(conn),
         edition: setting(conn, "feature_edition")?.unwrap_or_default(),
         edition_locked: edition_locked(conn),
     })

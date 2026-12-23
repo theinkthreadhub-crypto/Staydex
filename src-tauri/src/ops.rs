@@ -441,7 +441,8 @@ pub fn set_token(conn: &Connection, no: i64, status: &str) -> Res<()> {
 // ---------------------------------------------------------------- business type
 
 /// Changes Retail / Restaurant / Hotel. Data stays; tables and rooms are added when missing.
-/// The owner's "Change business type": refused once the vendor's plan key is on this PC (the plan sets it).
+/// The owner's "Change business type": only before the business is set up. After that the business type comes
+/// only with the vendor's plan key from Super Admin (owner rule), so staff or the owner cannot switch it.
 pub fn set_edition(conn: &mut Connection, edition: &str) -> Res<()> {
     if licence::edition_locked(conn) {
         return Err("The business type comes with your HoReCa One plan. To change it, contact HoReCa One support (92772 08955).".into());

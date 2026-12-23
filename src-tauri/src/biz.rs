@@ -1105,6 +1105,20 @@ mod table_booking_tests {
     }
 
     #[test]
+    fn a_table_booked_soon_shows_on_the_tables_screen() {
+        let c = setup();
+        let soon = (chrono::Local::now().naive_local() + chrono::Duration::minutes(60)).format("%Y-%m-%dT%H:%M").to_string();
+        let later = (chrono::Local::now().naive_local() + chrono::Duration::hours(5)).format("%Y-%m-%dT%H:%M").to_string();
+        save_reservation(&c, ResvInput { id: None, kind: "table".into(), guest: "Ravi Kumar".into(), phone: String::new(), party: 4, table_id: Some(2), room_id: None, start_at: soon.clone(), nights: 1, advance: 0, note: String::new(), group: String::new(), source: "Phone".into(), rate: 0, agent_id: None }).unwrap();
+        save_reservation(&c, ResvInput { id: None, kind: "table".into(), guest: "Late".into(), phone: String::new(), party: 2, table_id: Some(1), room_id: None, start_at: later, nights: 1, advance: 0, note: String::new(), group: String::new(), source: "Phone".into(), rate: 0, agent_id: None }).unwrap();
+        let t = crate::horeca::list_tables(&c).unwrap();
+        let b = |n: &str| t.iter().find(|x| x.name == n).unwrap().booking.clone();
+        let time = chrono::NaiveDateTime::parse_from_str(&soon, "%Y-%m-%dT%H:%M").unwrap().format("%-I:%M %p").to_string();
+        assert_eq!(b("T2"), Some(format!("{time} · Ravi (4)")));
+        assert_eq!((b("T1"), b("T3")), (None, None));
+    }
+
+    #[test]
     fn reminders_go_once_and_not_right_after_booking() {
         let c = setup();
         c.execute("INSERT INTO settings(key,value) VALUES ('feature_mask','32767') ON CONFLICT(key) DO UPDATE SET value=excluded.value", []).unwrap();

@@ -3527,7 +3527,7 @@ dependencies = [
 
 [[package]]
 name = "setu"
-version = "0.9.12"
+version = "0.9.13"
 dependencies = [
  "argon2",
  "axum",

@@ -135,6 +135,7 @@ export function Tables({ items, settings, notify, onChanged, onQrCount }: Props)
               )}
             >
               {t.pending_qr > 0 && <span className="absolute top-3 right-3 rounded-full bg-[var(--c-pink)] px-2 py-0.5 text-[11px] font-bold text-white">QR {t.pending_qr}</span>}
+              {t.booking && <span className="absolute top-3 left-3 rounded-full bg-warning-soft px-2 py-0.5 text-[11px] font-bold text-warning" title={`Booked: ${t.booking}`}>Booked</span>}
               <b className="text-[26px] tracking-tight">{t.name}</b>
               {occupied ? (
                 <>
@@ -145,7 +146,9 @@ export function Tables({ items, settings, notify, onChanged, onQrCount }: Props)
                   </span>
                 </>
               ) : (
-                <span className="text-xs font-semibold text-muted-foreground">{t.area === 'Parcel' ? 'Parcel' : `Free · ${t.seats} seats`}</span>
+                t.booking
+                  ? <span className="px-2 text-center text-xs font-semibold text-warning">Booked {t.booking}</span>
+                  : <span className="text-xs font-semibold text-muted-foreground">{t.area === 'Parcel' ? 'Parcel' : `Free · ${t.seats} seats`}</span>
               )}
             </button>
           )
