@@ -166,7 +166,7 @@ function MainApp() {
 
   // QR order badge on the Tables tab, even when another page is open
   useEffect(() => {
-    if (phase !== 'app' || !horeca || !isDesktop) return
+    if (phase !== 'app' || !horeca || !isDesktop || !has('qr')) return
     const poll = () => v2.listQrRequests().then((q) => setQrCount(q.length)).catch(() => {})
     poll()
     const t = setInterval(poll, 5000)

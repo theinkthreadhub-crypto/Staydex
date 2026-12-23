@@ -1077,6 +1077,9 @@ pub fn check_in(conn: &mut Connection, c: CheckIn) -> Res<i64> {
         tx.execute("INSERT OR REPLACE INTO guest_ids(stay_id, file, data, at) SELECT ?1, 'id-' || ?1 || '.jpg', data, at FROM precheck_ids WHERE resv_id=?2", params![id, rid]).map_err(e)?;
         tx.execute("DELETE FROM precheck_ids WHERE resv_id=?1", params![rid]).map_err(e)?;
     }
+    // welcome on WhatsApp (Wi-Fi, checkout time), when turned on; never stops the check-in
+    let room_no: String = tx.query_row("SELECT no FROM hrc_rooms WHERE id=?1", params![c.room_id], |r| r.get(0)).unwrap_or_default();
+    let _ = crate::auto::welcome(&tx, &c.guest, &c.phone, &room_no, c.nights.max(1));
     if !c.phone.trim().is_empty() {
         db::upsert_customer(&tx, &db::phone10(&c.phone), c.guest.trim())?;
     }

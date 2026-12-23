@@ -10,6 +10,7 @@ import { loadPerms, useFeatures, type PermInfo } from '../lib/perms'
 import { BusinessDetails, DocumentsCard, LogoCard } from './SettingsBusiness'
 import { Logs, PrinterHealth } from './SettingsLogs'
 import { PhoneApp } from './SettingsPhone'
+import { AutoMessages } from './AutoMessages'
 
 const SECTIONS = [
   { id: 'Printing', icon: Printer, color: 'var(--c-indigo)' },
@@ -50,6 +51,7 @@ export function Settings({ settings, edition, role, notify, onSaved, onChanged, 
         <div className="min-w-0 flex-1">
           {sec === 'Printing' && <Printing settings={settings} role={role} notify={notify} onSaved={onSaved} />}
           {sec === 'WhatsApp' && <WhatsApp settings={settings} role={role} notify={notify} onSaved={onSaved} />}
+          {sec === 'WhatsApp' && <AutoMessages edition={edition} notify={notify} />}
           {sec === 'Backup' && <Backup role={role} notify={notify} />}
           {sec === 'Bulk upload' && <Import edition={edition} role={role} notify={notify} onChanged={onChanged} />}
           {sec === 'QR ordering' && <QrOrdering notify={notify} settings={settings} onSaved={onSaved} />}

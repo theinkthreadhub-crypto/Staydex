@@ -7,8 +7,9 @@ import { Field } from './Setup'
 import type { Go, NavOpts } from '../lib/nav'
 import { BillView } from '../components/BillView'
 import { downloadPdf } from '../lib/print'
+import { FeedbackView } from './AutoMessages'
 
-const TABS = ['Customers', 'Dues', 'Offers'] as const
+const TABS = ['Customers', 'Dues', 'Offers', 'Feedback'] as const
 const empty: CustomerInput = { phone: '', name: '', address: '', gstin: '', birthday: '', anniversary: '', notes: '' }
 const todayMD = () => { const d = new Date(); return `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }
 
@@ -22,11 +23,12 @@ export function Customers({ notify, initial, settings, go }: { notify: (m: strin
           <p className="text-sm font-semibold text-muted-foreground">Saved automatically when a bill has a customer name or mobile number</p>
           <h1 className="mt-1 text-[34px] leading-tight font-extrabold tracking-[-0.035em]">Customers</h1>
         </div>
-        <Segmented options={TABS} value={tab} onChange={setTab} className="ml-auto min-w-[340px]" />
+        <Segmented options={TABS} value={tab} onChange={setTab} className="ml-auto min-w-[440px]" />
       </header>
       {tab === 'Customers' && <CustomerList notify={notify} settings={settings} go={go} />}
       {tab === 'Dues' && <Dues notify={notify} />}
       {tab === 'Offers' && <Offers notify={notify} settings={settings} />}
+      {tab === 'Feedback' && <FeedbackView notify={notify} />}
     </div>
   )
 }

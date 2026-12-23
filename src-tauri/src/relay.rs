@@ -160,6 +160,12 @@ pub fn owner_tick(conn: &mut Connection, last: &mut std::time::Instant) -> Res<(
             db::log_error(conn, "online table booking", &m, "");
         }
     }
+    // ratings customers gave on the feedback page (only while a link waits)
+    if let Err(m) = crate::auto::pull_feedback(conn) {
+        if m != "No internet" {
+            db::log_error(conn, "feedback", &m, "");
+        }
+    }
     // hotel: online check-in details guests sent from their phones (only while a link is waiting)
     if let Err(m) = crate::precheck::pull(conn) {
         if m != "No internet" {

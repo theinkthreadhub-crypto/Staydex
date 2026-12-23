@@ -1,6 +1,6 @@
 # Database — the store room
 
-Last updated: 22 Dec 2026 (migrations up to v26)
+Last updated: 22 Dec 2026 (migrations up to v27)
 
 SQLite, one file: `%APPDATA%\in.setu.business\` (Windows). Bundled inside the app; no server.
 
@@ -57,6 +57,7 @@ SQLite, one file: `%APPDATA%\in.setu.business\` (Windows). Bundled inside the ap
 | v24 | 10-year speed (indexes only): `idx_bills_phone_day` (phone, day, total where not cancelled: customer visits, spend, last visit without reading bills), `idx_bills_day_all` (register incl. cancelled), `idx_bills_deleted`, `idx_hrc_kots_at`, `idx_audit_action_at`, `idx_wa_created`, `idx_qr_req_at`. Every connection runs `PRAGMA optimize=0x10002` after opening. `db::housekeeping` (daily) deletes delivered / failed WhatsApp messages older than 90 days and print / error logs older than a year; bills, KOTs, stock, cash and audit are never removed |
 | v25 | Police guest register and online check-in: `hrc_stays` gets `gender`, `age`, `nationality` ('' = Indian), `coming_from`, `going_to`, `purpose`, `foreign_doc` (JSON: passport, visa, arrival in India, date of birth, address abroad — Form C); `reservations` gets `ci_token` (online check-in link; the cloud keeps only SHA-256 of `checkin|token`), `ci_data` (what the guest filled, JSON, cleaned by `precheck::clean`), `ci_at`; new `precheck_ids` (ID photo the guest sent, moved to `guest_ids` at check-in); index `idx_stays_check_in` |
 | v26 | `reservations.reminded` (WhatsApp reminder sent once: table about 2 hours before, room on the morning of arrival; set back to 0 when the time changes) |
+| v27 | `feedback` (one row per feedback link: kind bill / stay, bill number, token — the cloud keeps only SHA-256 of `feedback|token` —, phone, name, stars, comment, due / sent / answered times) and `auto_sent` (which greeting went to which mobile on which day: birthday, anniversary, miss) |
 
 ## Backups
 

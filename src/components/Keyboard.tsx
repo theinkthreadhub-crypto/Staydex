@@ -82,7 +82,7 @@ export function KeyboardLayer({ pages, go, onNewBill }: { pages: Tab[]; go: Go; 
     const list: Cmd[] = pages.map((p, i) => ({ label: p.label, group: i < 9 ? `Screen · Alt+${i + 1}` : 'Screen', run: () => go(p.id) }))
     list.push({ label: 'New bill', group: 'Action · F2', run: onNewBill })
     if (has('reports')) REPORT_TABS.forEach((t) => list.push({ label: t, group: 'Reports', run: () => go('reports', { tab: t }) }))
-    if (has('customers')) ['Customers', 'Dues'].forEach((t) => list.push({ label: t === 'Dues' ? 'Customer dues' : 'Customer list', group: 'Customers', run: () => go('customers', { tab: t }) }))
+    if (has('customers')) [['Customers', 'Customer list'], ['Dues', 'Customer dues'], ['Offers', 'Offers on WhatsApp'], ['Feedback', 'Customer feedback']].forEach(([t, l]) => list.push({ label: l, group: 'Customers', run: () => go('customers', { tab: t }) }))
     if (has('accounts')) { list.push({ label: 'Add expense', group: 'Income & expenses', run: () => go('accounts', { tab: 'expense' }) }); list.push({ label: 'Add income', group: 'Income & expenses', run: () => go('accounts', { tab: 'income' }) }) }
     if (has('settings')) SETTINGS.forEach((t) => list.push({ label: t, group: 'Settings', run: () => go('settings', { tab: t }) }))
     list.push({ label: 'Keyboard shortcuts', group: 'Help · F1', run: () => setHelp(true) })

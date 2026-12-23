@@ -168,6 +168,9 @@ export type WebBooking = { on: boolean; cloud: boolean; link: string; note: stri
 export type TableBooking = { on: boolean; cloud: boolean; link: string; note: string; open: string; close: string; slot: number; reminders: boolean }
 export type RoomInput = { id?: number; no: string; type: string; floor: string; rate: number; gst: number; capacity: number }
 export type CheckInInput = { room_id: number; guest: string; phone: string; id_proof: string; guests: number; nights: number; advance: number; id_type?: string; address?: string; resv_id?: number | null; rate?: number; reg?: GuestReg | null }
+/** Settings → WhatsApp → Automatic messages (auto.rs). */
+export type AutoSettings = { alerts_on: boolean; alert_phone: string; alert_discount_pct: number; fb_on: boolean; fb_delay_min: number; google_review_url: string; auto_bday: boolean; auto_bday_msg: string; auto_anniv_msg: string; auto_miss: boolean; miss_days: number; auto_miss_msg: string; welcome_on: boolean; wifi_name: string; wifi_password: string; checkout_time: string }
+export type FeedbackList = { items: { at: string; kind: string; bill: string; name: string; phone: string; stars: number; comment: string }[]; sent: number; answered: number; average: number }
 /** Reports → Owner reports (owner.rs). Money in paise. */
 export type OwnerReportKind = 'cancellations' | 'purchases' | 'consumption' | 'item_profit' | 'dues' | 'pnl'
 export type Cancellations = {
@@ -253,6 +256,9 @@ export const v2 = {
   listRooms: (): Promise<RoomView[]> => call('list_rooms'),
   checkIn: (input: CheckInInput): Promise<number> => call('check_in', { input }),
   guestRegister: (from: string, to: string): Promise<RegRow[]> => call('guest_register', { from, to }),
+  autoSettings: (): Promise<AutoSettings> => call('auto_settings'),
+  saveAutoSettings: (input: AutoSettings): Promise<void> => call('save_auto_settings', { input }),
+  feedbackList: (from: string, to: string): Promise<FeedbackList> => call('feedback_list', { from, to }),
   ownerReport: <T,>(kind: OwnerReportKind, from: string, to: string): Promise<T> => call('owner_report', { kind, from, to }),
   editGuest: (input: GuestEdit): Promise<void> => call('edit_guest', { input }),
   sendCheckinLink: (resvId: number, whatsapp: boolean): Promise<LinkSent> => call('send_checkin_link', { resvId, whatsapp }),

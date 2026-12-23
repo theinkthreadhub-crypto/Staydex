@@ -25,6 +25,7 @@ pub mod support;
 pub mod register;
 pub mod precheck;
 pub mod owner;
+pub mod auto;
 mod loadtest;
 
 use rusqlite::{Connection, OptionalExtension};
@@ -331,7 +332,10 @@ fn cancel_order(db: State<Db>, order_id: i64, reason: String) -> Res<()> {
 #[tauri::command]
 fn list_qr_requests(db: State<Db>) -> Res<Vec<horeca::QrRequest>> {
     let c = lock(&db)?;
-    licence::need(&c, "qr")?;
+    // asked every few seconds (Tables, badge, pop-up): without QR ordering in the plan there are none, not an error
+    if !licence::on(&c, "qr") {
+        return Ok(vec![]);
+    }
     horeca::list_qr_requests(&c)
 }
 
@@ -413,6 +417,25 @@ fn owner_report(db: State<Db>, kind: String, from: String, to: String) -> Res<se
         _ => return Err("Unknown report".into()),
     };
     v.map_err(db::e)
+}
+
+#[tauri::command]
+fn auto_settings(db: State<Db>) -> Res<auto::AutoSettings> {
+    let c = lock(&db)?;
+    Ok(auto::get_settings(&c))
+}
+
+#[tauri::command]
+fn save_auto_settings(db: State<Db>, input: auto::AutoSettings) -> Res<()> {
+    let c = lock(&db)?;
+    auto::save_settings(&c, &input)
+}
+
+#[tauri::command]
+fn feedback_list(db: State<Db>, from: String, to: String) -> Res<auto::FeedbackList> {
+    let c = lock(&db)?;
+    auth::can(&c, "customers")?;
+    auto::feedback_list(&c, &from, &to)
 }
 
 #[tauri::command]
@@ -1202,7 +1225,10 @@ fn cancel_purchase(db: State<Db>, id: i64) -> Res<()> {
 #[tauri::command]
 fn list_tokens(db: State<Db>) -> Res<Vec<ops::Token>> {
     let c = lock(&db)?;
-    licence::need(&c, "tokens")?;
+    // asked every few seconds (KOT screen, idle screen, token TV): without tokens in the plan there are none
+    if !licence::on(&c, "tokens") {
+        return Ok(vec![]);
+    }
     ops::list_tokens(&c)
 }
 
@@ -2312,7 +2338,7 @@ pub fn run() {
             list_items, save_item, delete_item, list_bills, next_bill_no, save_bill, stats, mark_all_synced,
             list_tables, add_table, open_table, get_order, add_order_item, set_line_qty, set_order_customer, send_kot,
             bill_order, cancel_order, list_qr_requests, accept_qr_request, reject_qr_request, lan_info,
-            list_rooms, check_in, owner_report, table_booking_info, save_table_booking, guest_register, edit_guest, send_checkin_link, online_checkin, room_service_order, check_out, set_room_status, save_room, delete_room, room_calendar, move_booking, save_group_booking, extend_stay, transfer_room, get_folio, post_charge, void_charge, folio_payment, set_folio_company, post_to_room, check_out_folio, housekeeping, hk_assign, hk_clean, maint_tickets, add_maint_ticket, close_maint_ticket, lost_found, add_lost_found, close_lost_found, night_audit, night_audits, hotel_report, rate_rules, save_rate_rules, suggest_rate, web_booking_info, save_web_booking, list_halls, save_hall, delete_hall, list_events, save_event, set_event_status, event_payment, bill_event, list_agents, save_agent, delete_agent, set_agent, agent_commissions, pay_agent, save_id_photo, open_id_photo,
+            list_rooms, check_in, auto_settings, save_auto_settings, feedback_list, owner_report, table_booking_info, save_table_booking, guest_register, edit_guest, send_checkin_link, online_checkin, room_service_order, check_out, set_room_status, save_room, delete_room, room_calendar, move_booking, save_group_booking, extend_stay, transfer_room, get_folio, post_charge, void_charge, folio_payment, set_folio_company, post_to_room, check_out_folio, housekeeping, hk_assign, hk_clean, maint_tickets, add_maint_ticket, close_maint_ticket, lost_found, add_lost_found, close_lost_found, night_audit, night_audits, hotel_report, rate_rules, save_rate_rules, suggest_rate, web_booking_info, save_web_booking, list_halls, save_hall, delete_hall, list_events, save_event, set_event_status, event_payment, bill_event, list_agents, save_agent, delete_agent, set_agent, agent_commissions, pay_agent, save_id_photo, open_id_photo,
             run_report, day_book, send_day_book, bill_register, register_summary, set_item_off, list_item_extras, save_item_extras, tally_export, einvoice_export, kitchen_display, set_kot_status, mobile_info, mobile_sign_out, send_report_whatsapp, export_csv, save_download, fy_sessions, licence_info, apply_feature_key, set_edition, list_materials, save_material, delete_material, adjust_stock, list_moves, get_recipe, recipe_items, save_recipe, list_suppliers, save_supplier, pay_supplier, save_purchase, list_purchases, cancel_purchase, list_tokens, set_token, open_token_tv, outlet_links, set_outlet_links, outlets, check_update, install_update, install_update_file, open_link, list_calls, done_call, attendance_link, set_att_pin, att_punches, crm_audience, send_offer, qr_links, printer_health, clear_print_queue, set_printing_paused, print_history, audit_log, error_log, log_error, clear_error_log, list_documents, add_document, open_document, remove_document, cancel_bill, delete_bill, open_counter_order, list_running, kots_after, edit_bill, bill_history, cloud_status, cloud_link, cloud_save, cloud_test, cloud_sync_now, list_kots, report_bills, permissions, set_role_perms,
             wa_status, wa_start, wa_stop, wa_logout, wa_recent, wa_retry, wa_test, wa_send_text,
             list_printers, print_bill, print_kot, print_order, latest_kot_no, counter_kot, print_test, print_preview, bill_detail,

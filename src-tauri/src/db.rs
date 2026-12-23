@@ -733,6 +733,28 @@ const MIGRATIONS: &[&str] = &[
      CREATE INDEX IF NOT EXISTS idx_stays_check_in ON hrc_stays(check_in);",
     // v26 — WhatsApp reminder before a booking (sent once)
     "ALTER TABLE reservations ADD COLUMN reminded INTEGER NOT NULL DEFAULT 0;",
+    // v27 — automatic messages: feedback links and ratings, and which greetings went to whom
+    "CREATE TABLE feedback (
+        id          INTEGER PRIMARY KEY,
+        kind        TEXT NOT NULL,                -- bill | stay
+        ref         TEXT NOT NULL,                -- bill number
+        token       TEXT NOT NULL UNIQUE,         -- link token (the cloud keeps only its hash)
+        phone       TEXT NOT NULL,
+        name        TEXT NOT NULL DEFAULT '',
+        stars       INTEGER NOT NULL DEFAULT 0,
+        comment     TEXT NOT NULL DEFAULT '',
+        created_at  TEXT NOT NULL,
+        due_at      TEXT NOT NULL,
+        sent_at     TEXT NOT NULL DEFAULT '',
+        answered_at TEXT NOT NULL DEFAULT ''
+     );
+     CREATE INDEX idx_feedback_phone ON feedback(phone, created_at);
+     CREATE TABLE auto_sent (
+        phone TEXT NOT NULL,
+        kind  TEXT NOT NULL,                      -- birthday | anniversary | miss
+        day   TEXT NOT NULL,
+        PRIMARY KEY (phone, kind, day)
+     );",
 ];
 
 #[cfg(test)]
@@ -1257,6 +1279,9 @@ pub fn insert_bill(
     .map_err(e)?;
     let bill_id = tx.last_insert_rowid();
     write_bill_body(tx, bill_id, &customer, &phone, mode, &parts, lines, t.total, &now)?;
+    // automatic messages: big-discount alert to the owner, feedback link to the customer later (never stop the bill)
+    let _ = crate::auto::on_bill(tx, &no, t.subtotal, t.discount, &current_user());
+    let _ = crate::auto::queue_feedback(tx, &no, &phone, &customer, source);
     Ok((bill_id, BillSummary { no, customer, mode: if parts.is_empty() { mode.to_string() } else { "Split".into() }, total: t.total, created_at: now, synced: false, token: 0 }))
 }
 
@@ -1868,6 +1893,8 @@ pub fn restore_from(conn: &mut Connection, file: &Path, safety_dir: &Path) -> Re
 pub fn audit(conn: &Connection, action: &str, detail: &str) -> Res<()> {
     let user = current_user();
     conn.execute("INSERT INTO audit_log(at, action, detail, user) VALUES (?1,?2,?3,?4)", params![now_iso(), action, detail, user]).map_err(e)?;
+    // owner alert on WhatsApp for cancels and voids (never stops the action itself)
+    let _ = crate::auto::on_audit(conn, action, detail, &user);
     Ok(())
 }
 

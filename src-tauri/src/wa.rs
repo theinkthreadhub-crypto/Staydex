@@ -224,6 +224,14 @@ pub fn start_outbox_worker(db: Arc<Mutex<Connection>>, wa: Arc<WaBridge>) {
                 if let Err(m) = crate::biz::queue_reminders(&c) {
                     db::log_error(&c, "booking reminder", &m, "");
                 }
+                if let Err(m) = crate::auto::daily(&c) {
+                    db::log_error(&c, "greetings", &m, "");
+                }
+                if let Err(m) = crate::auto::send_due_feedback(&c) {
+                    if m != "No internet" && m != "cloud off" {
+                        db::log_error(&c, "feedback link", &m, "");
+                    }
+                }
             }
         }
         let batch = match db.lock() {
