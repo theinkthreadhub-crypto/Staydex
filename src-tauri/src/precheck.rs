@@ -147,11 +147,20 @@ pub fn clean(v: &Value) -> PreCheck {
 
 /// Collects the details guests sent (only while some link is waiting), then tells the cloud to forget them.
 pub fn pull(conn: &Connection) -> Res<usize> {
+    // only links still waiting for the guest; at most every 2 minutes (a link can wait weeks before arrival)
     let waiting: i64 = conn
-        .query_row("SELECT COUNT(*) FROM reservations WHERE ci_token != '' AND status = 'booked'", [], |r| r.get(0))
+        .query_row("SELECT COUNT(*) FROM reservations WHERE ci_token != '' AND ci_data = '' AND status = 'booked'", [], |r| r.get(0))
         .map_err(e)?;
     if waiting == 0 {
         return Ok(0);
+    }
+    {
+        static LAST: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+        let mut last = LAST.lock().map_err(|_| "busy".to_string())?;
+        if cfg!(not(test)) && last.is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(120)) {
+            return Ok(0);
+        }
+        *last = Some(std::time::Instant::now());
     }
     let got = post(conn, "/api/relay/ci/pending", &json!({}))?;
     let items = got["items"].as_array().cloned().unwrap_or_default();

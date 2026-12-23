@@ -50,8 +50,9 @@ fn main() {
     };
     let item_id: i64 = conn.query_row("SELECT id FROM items LIMIT 1", [], |r| r.get(0)).unwrap();
     time("Save new bill (bill + 3 lines + stock)", &mut || {
-        db::save_bill(&mut conn, db::NewBill { customer: "Test".into(), mode: "UPI".into(), discount: 0,
-            lines: vec![db::NewLine { item_id, qty: 1 }, db::NewLine { item_id: item_id + 1, qty: 2 }, db::NewLine { item_id: item_id + 2, qty: 1 }] }).unwrap();
+        let bill: db::NewBill = serde_json::from_value(serde_json::json!({ "customer": "Test", "mode": "UPI", "discount": 0,
+            "lines": [{ "item_id": item_id, "qty": 1 }, { "item_id": item_id + 1, "qty": 2 }, { "item_id": item_id + 2, "qty": 1 }] })).unwrap();
+        db::save_bill(&mut conn, bill).unwrap();
     });
     time("Dashboard stats (today, week, credit, mix)", &mut || { db::stats(&conn).unwrap(); });
     time("Recent 50 bills (page 1)", &mut || { db::list_bills(&conn, 50, 0).unwrap(); });
