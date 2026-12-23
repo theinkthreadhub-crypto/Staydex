@@ -211,10 +211,20 @@ impl WaBridge {
 
 /// Background worker: every few seconds sends pending outbox messages when WhatsApp is connected.
 pub fn start_outbox_worker(db: Arc<Mutex<Connection>>, wa: Arc<WaBridge>) {
+    let mut tick = 0u32;
     std::thread::spawn(move || loop {
         std::thread::sleep(Duration::from_secs(6));
         if wa.status().state != "open" {
             continue;
+        }
+        // booking reminders, about once a minute (10 rounds of 6 s)
+        tick = (tick + 1) % 10;
+        if tick == 1 {
+            if let Ok(c) = db.lock() {
+                if let Err(m) = crate::biz::queue_reminders(&c) {
+                    db::log_error(&c, "booking reminder", &m, "");
+                }
+            }
         }
         let batch = match db.lock() {
             Ok(c) => db::wa_pending(&c, 10).unwrap_or_default(),

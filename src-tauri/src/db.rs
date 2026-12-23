@@ -731,6 +731,8 @@ const MIGRATIONS: &[&str] = &[
         at      TEXT NOT NULL
      );
      CREATE INDEX IF NOT EXISTS idx_stays_check_in ON hrc_stays(check_in);",
+    // v26 — WhatsApp reminder before a booking (sent once)
+    "ALTER TABLE reservations ADD COLUMN reminded INTEGER NOT NULL DEFAULT 0;",
 ];
 
 #[cfg(test)]

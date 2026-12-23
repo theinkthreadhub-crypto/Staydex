@@ -46,9 +46,10 @@ export function TopNav({ shopName, logo, userName, role, tabs, more, page, onNav
         </button>
 
         <nav aria-label="Main" className="flex max-w-full overflow-x-auto rounded-full bg-muted p-1">
-          {tabs.map((t) => (
+          {tabs.map((t, i) => (
             <button
               key={t.id}
+              title={i < 9 ? `${t.label} · Alt+${i + 1}` : t.label}
               onClick={() => onNavigate(t.id)}
               className={cn(
                 'relative flex h-8 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 text-[13px] font-semibold transition-all duration-200',
@@ -128,7 +129,7 @@ function More({ items, page, onNavigate }: { items: Tab[]; page: Page; onNavigat
       {open && (
         <div className="fixed z-50 mt-2 flex min-w-[180px] flex-col rounded-2xl bg-card p-1.5 shadow-[0_12px_40px_-8px_rgba(0,0,0,.3)]">
           {items.map((i) => (
-            <button key={i.id} onClick={() => { onNavigate(i.id); setOpen(false) }} className={cn('cursor-pointer rounded-xl px-3 py-2 text-left text-sm font-semibold hover:bg-muted', i.id === page && 'text-primary')}>{i.label}</button>
+            <button key={i.id} title={i.label} onClick={() => { onNavigate(i.id); setOpen(false) }} className={cn('cursor-pointer rounded-xl px-3 py-2 text-left text-sm font-semibold hover:bg-muted', i.id === page && 'text-primary')}>{i.label}</button>
           ))}
         </div>
       )}

@@ -81,12 +81,27 @@ export function IconTile({ color, children, className }: { color: string; childr
 /** iOS segmented control */
 export function Segmented<T extends string>({ options, value, onChange, className }: { options: readonly T[]; value: T; onChange: (v: T) => void; className?: string }) {
   return (
-    <div role="radiogroup" className={cn('flex rounded-full bg-muted p-1', className)}>
+    <div
+      role="radiogroup"
+      className={cn('flex rounded-full bg-muted p-1', className)}
+      onKeyDown={(e) => {
+        // ← → (and Home / End) move between the options, like tabs
+        const i = options.indexOf(value)
+        const n = e.key === 'ArrowRight' ? i + 1 : e.key === 'ArrowLeft' ? i - 1 : e.key === 'Home' ? 0 : e.key === 'End' ? options.length - 1 : -2
+        if (n === -2) return
+        e.preventDefault()
+        const next = options[(n + options.length) % options.length]
+        onChange(next)
+        const btn = e.currentTarget.querySelectorAll<HTMLButtonElement>('[role=radio]')[options.indexOf(next)]
+        btn?.focus()
+      }}
+    >
       {options.map((o) => (
         <button
           key={o}
           role="radio"
           aria-checked={o === value}
+          tabIndex={o === value ? 0 : -1}
           onClick={() => onChange(o)}
           className={cn(
             'h-9 flex-1 cursor-pointer whitespace-nowrap rounded-full px-4 text-[13px] font-semibold transition-all duration-200',

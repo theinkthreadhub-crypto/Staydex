@@ -3,6 +3,7 @@ import { Toast } from './components/Toast'
 import { LiveAlerts } from './components/LiveAlerts'
 import { IdleScreen } from './components/IdleScreen'
 import { SupportBand } from './components/RemoteSupport'
+import { KeyboardLayer } from './components/Keyboard'
 import { HelpDialog, HELPLINE_TEXT } from './components/HelpDialog'
 import { play, setSoundMuted } from './lib/sound'
 import { TopNav, type Page, type Tab } from './components/TopNav'
@@ -310,6 +311,7 @@ function MainApp() {
       {isDesktop && horeca && <LiveAlerts settings={settings} notify={notify} showKot={settings.popup_kot !== '0'} showQr={has('qr') && settings.popup_qr !== '0'} />}
       <IdleScreen settings={settings} items={items} horeca={horeca} />
       <SupportBand />
+      <KeyboardLayer pages={[...tabs, ...more]} go={go} onNewBill={openBilling} />
       <Toast message={toast} />
     </div>
   )

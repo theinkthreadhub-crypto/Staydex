@@ -164,6 +164,8 @@ export type AuditDay = { day: string; at: string; user: string; rooms: number; o
 export type HotelReport = { days: { day: string; occupied: number; rooms: number; room_revenue: number }[]; rooms: number; room_nights: number; room_revenue: number; occupancy_bp: number; adr: number; revpar: number; sources: [string, number, number][]; arrivals: number; departures: number; no_shows: number; cancellations: number }
 export type RateRules = { weekend_pct: number; busy_at: number; busy_pct: number; seasons: { name: string; from: string; to: string; pct: number }[] }
 export type WebBooking = { on: boolean; cloud: boolean; link: string; note: string; checkin: string }
+/** Table bookings: online page, opening hours, how long a booking holds the table (minutes), WhatsApp reminders. */
+export type TableBooking = { on: boolean; cloud: boolean; link: string; note: string; open: string; close: string; slot: number; reminders: boolean }
 export type RoomInput = { id?: number; no: string; type: string; floor: string; rate: number; gst: number; capacity: number }
 export type CheckInInput = { room_id: number; guest: string; phone: string; id_proof: string; guests: number; nights: number; advance: number; id_type?: string; address?: string; resv_id?: number | null; rate?: number; reg?: GuestReg | null }
 /** Reports → Owner reports (owner.rs). Money in paise. */
@@ -290,6 +292,8 @@ export const v2 = {
   suggestRate: (roomId: number, start: string, nights: number): Promise<[number, number]> => call('suggest_rate', { roomId, start, nights }),
   webBookingInfo: (): Promise<WebBooking> => call('web_booking_info'),
   saveWebBooking: (on: boolean, note: string, checkin: string): Promise<void> => call('save_web_booking', { on, note, checkin }),
+  tableBookingInfo: (): Promise<TableBooking> => call('table_booking_info'),
+  saveTableBooking: (t: TableBooking): Promise<void> => call('save_table_booking', { on: t.on, note: t.note, open: t.open, close: t.close, slot: t.slot, reminders: t.reminders }),
   /** keepRate: the guest keeps paying the old room's rate */
   transferRoom: (stayId: number, toRoom: number, reason: string, keepRate: boolean): Promise<void> => call('transfer_room', { stayId, toRoom, reason, keepRate }),
   roomServiceOrder: (stayId: number): Promise<OrderView> => call('room_service_order', { stayId }),

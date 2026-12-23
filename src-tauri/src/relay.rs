@@ -154,6 +154,12 @@ pub fn owner_tick(conn: &mut Connection, last: &mut std::time::Instant) -> Res<(
             db::log_error(conn, "online booking", &m, "");
         }
     }
+    // restaurant: free tables for the online table booking page, and the table bookings guests made there
+    if let Err(m) = web_table(conn, &cfg) {
+        if m != "No internet" {
+            db::log_error(conn, "online table booking", &m, "");
+        }
+    }
     // hotel: online check-in details guests sent from their phones (only while a link is waiting)
     if let Err(m) = crate::precheck::pull(conn) {
         if m != "No internet" {
@@ -277,6 +283,82 @@ pub fn web_booking(conn: &mut Connection, cfg: &Config) -> Res<()> {
     // the room picture changed: publish it again on the next round
     put(conn, "web_book_hash", "")?;
     Ok(())
+}
+
+/// Online table booking: publishes opening times and free seats for 30 days (when they change, at least every
+/// 30 minutes), books what guests asked for on the smallest free table that fits, and answers each request.
+pub fn web_table(conn: &mut Connection, cfg: &Config) -> Res<()> {
+    if setting(conn, "web_table_on") != "1" {
+        if !setting(conn, "web_table_hash").is_empty() {
+            call(cfg, "/api/relay/table/publish", &json!({ "info": { "on": false } }))?;
+            put(conn, "web_table_hash", "")?;
+        }
+        return Ok(());
+    }
+    let s = db::get_settings(conn)?;
+    let today = chrono::Local::now().date_naive();
+    let (times, free) = crate::biz::table_availability(conn, today, 30)?;
+    let info = json!({
+        "on": true,
+        "shop": s.get("shop_name").cloned().unwrap_or_default(),
+        "phone": s.get("phone").cloned().unwrap_or_default(),
+        "address": s.get("address").cloned().unwrap_or_default(),
+        "note": s.get("web_table_note").cloned().unwrap_or_default(),
+        "from": today.to_string(),
+        "times": times,
+        "free": free,
+    });
+    let hash = hex::encode(Sha256::digest(info.to_string().as_bytes()));
+    let at: i64 = setting(conn, "web_table_at").parse().unwrap_or(0);
+    let now = chrono::Utc::now().timestamp();
+    if hash != setting(conn, "web_table_hash") || now - at > 1800 {
+        call(cfg, "/api/relay/table/publish", &json!({ "info": info }))?;
+        put(conn, "web_table_hash", &hash)?;
+        put(conn, "web_table_at", &now.to_string())?;
+    }
+    let got = call(cfg, "/api/relay/table/pending", &json!({}))?;
+    let items = got["items"].as_array().cloned().unwrap_or_default();
+    if items.is_empty() {
+        return Ok(());
+    }
+    let mut done = vec![];
+    for it in items {
+        let id = it["id"].as_str().unwrap_or("").to_string();
+        match table_request(conn, &it) {
+            Ok(table) => done.push(json!({ "id": id, "status": "confirmed", "rooms": [table], "total": 0 })),
+            Err(m) => done.push(json!({ "id": id, "status": "declined", "msg": m })),
+        }
+    }
+    call(cfg, "/api/relay/book/done", &json!({ "items": done }))?;
+    put(conn, "web_table_hash", "")?;
+    Ok(())
+}
+
+/// One online table request → a table reservation (source Website) with the guest's WhatsApp confirmation.
+fn table_request(conn: &mut Connection, it: &Value) -> Res<String> {
+    let day = chrono::NaiveDate::parse_from_str(it["day"].as_str().unwrap_or(""), "%Y-%m-%d").map_err(|_| "Choose a valid date".to_string())?;
+    let time = chrono::NaiveTime::parse_from_str(it["time"].as_str().unwrap_or(""), "%H:%M").map_err(|_| "Choose a time".to_string())?;
+    let party = it["party"].as_i64().unwrap_or(0);
+    let guest = it["guest"].as_str().unwrap_or("").trim().to_string();
+    let phone = db::phone10(it["phone"].as_str().unwrap_or(""));
+    let at = day.and_time(time);
+    if at < chrono::Local::now().naive_local() || !(1..=50).contains(&party) || guest.is_empty() || phone.len() != 10 {
+        return Err("The booking details are not complete".into());
+    }
+    let (open, close) = crate::biz::table_hours(conn);
+    if time < open || time > close - chrono::Duration::hours(1) {
+        return Err(format!("We take table bookings from {} to {}", open.format("%-I:%M %p"), (close - chrono::Duration::hours(1)).format("%-I:%M %p")));
+    }
+    let start_at = at.format("%Y-%m-%dT%H:%M").to_string();
+    let table = crate::biz::pick_table(conn, &start_at, party)?;
+    let note = format!("Online booking{}", it["note"].as_str().filter(|n| !n.trim().is_empty()).map(|n| format!(" · {}", n.trim().chars().take(120).collect::<String>())).unwrap_or_default());
+    crate::biz::save_reservation(
+        conn,
+        crate::biz::ResvInput { id: None, kind: "table".into(), guest: guest.clone(), phone, party, table_id: Some(table), room_id: None, start_at, nights: 1, advance: 0, note, group: String::new(), source: "Website".into(), rate: 0, agent_id: None },
+    )?;
+    let name: String = conn.query_row("SELECT name FROM hrc_tables WHERE id=?1", params![table], |r| r.get(0)).map_err(db::e)?;
+    db::audit(conn, "online_table_booking", &format!("{guest} · {party} people · {} · table {name}", at.format("%d %b %I:%M %p")))?;
+    Ok(name)
 }
 
 /// One online booking request → reservations (source Website) at the rate shown on the page.
@@ -625,5 +707,56 @@ mod tests {
         c.execute("DELETE FROM mobile_sessions", []).unwrap();
         owner_tick(&mut c, &mut last).unwrap();
         assert!(matches!(get(&key), Err(ureq::Error::Status(401, _))), "closed after sign-out");
+    }
+}
+
+#[cfg(test)]
+mod table_live {
+    use super::*;
+
+    /// Against a running cloud: CLOUD_TEST_URL, CLOUD_TEST_HOTEL, CLOUD_TEST_PW.
+    #[test]
+    #[ignore]
+    fn live_online_table_booking() {
+        let (url, hotel, pw) = (std::env::var("CLOUD_TEST_URL").unwrap(), std::env::var("CLOUD_TEST_HOTEL").unwrap(), std::env::var("CLOUD_TEST_PW").unwrap());
+        let mut c = Connection::open_in_memory().unwrap();
+        db::migrate_for_tests(&c);
+        cloud::link(&c, &url, &hotel, &pw, "NewPass-77xy").or_else(|_| cloud::link(&c, &url, &hotel, "NewPass-77xy", "")).unwrap();
+        let now = db::now_iso();
+        for (n, seats) in [("T1", 2), ("T2", 4)] {
+            c.execute("INSERT INTO hrc_tables(uid,name,seats,qr_token,updated_at) VALUES (?1,?1,?2,?1,?3)", params![n, seats, now]).unwrap();
+        }
+        put(&c, "web_table_on", "1").unwrap();
+        put(&c, "shop_name", "Live Cafe").unwrap();
+        let cfg = cloud::config(&c);
+        web_table(&mut c, &cfg).unwrap();
+        let get = |p: &str| -> Value { ureq::get(&format!("{url}{p}")).set("X-Setu-Hotel", &hotel).call().unwrap().into_json().unwrap() };
+        let post = |body: Value| -> (u16, Value) {
+            match ureq::post(&format!("{url}/api/relay/t/request")).set("X-Setu-Hotel", &hotel).send_json(body) {
+                Ok(x) => (x.status(), x.into_json().unwrap()),
+                Err(ureq::Error::Status(s, x)) => (s, x.into_json().unwrap_or(json!({}))),
+                Err(e) => panic!("{e}"),
+            }
+        };
+        let info = get("/api/relay/t/info");
+        assert_eq!((info["on"].as_bool(), info["shop"].as_str()), (Some(true), Some("Live Cafe")));
+        let day = (chrono::Local::now().date_naive() + chrono::Duration::days(2)).to_string();
+        // 3 people at 20:00 → T2 (4 seats); a second 3 at 20:30 → full (T1 seats 2)
+        let (s, r) = post(json!({ "cid": "abc123x1", "day": day, "time": "20:00", "party": 3, "guest": "Ravi", "phone": "9876543210" }));
+        assert_eq!(s, 200, "{r}");
+        web_table(&mut c, &cfg).unwrap();
+        let st = get(&format!("/api/relay/t/status?id={}", r["id"].as_str().unwrap()));
+        assert_eq!((st["status"].as_str(), st["table"].as_str()), (Some("confirmed"), Some("T2")), "{st}");
+        // the page now shows 20:30 as only 2 seats free, so 3 people are refused there
+        web_table(&mut c, &cfg).unwrap();
+        let (s, r) = post(json!({ "cid": "abc123x2", "day": day, "time": "20:30", "party": 3, "guest": "Asha", "phone": "9876543211" }));
+        assert_eq!(s, 409, "{r}");
+        // a room-booking PC never sees table requests
+        let (s, _) = post(json!({ "cid": "abc123x3", "day": day, "time": "13:00", "party": 2, "guest": "Mina", "phone": "9876543212" }));
+        assert_eq!(s, 200);
+        assert!(call(&cfg, "/api/relay/book/pending", &json!({})).unwrap()["items"].as_array().unwrap().is_empty());
+        web_table(&mut c, &cfg).unwrap();
+        let n: i64 = c.query_row("SELECT COUNT(*) FROM reservations WHERE source='Website' AND kind='table'", [], |r| r.get(0)).unwrap();
+        assert_eq!(n, 2);
     }
 }

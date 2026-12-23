@@ -1,13 +1,14 @@
-import { BedDouble, CalendarPlus, Check, ChevronLeft, ChevronRight, Link2, Phone, UtensilsCrossed, X } from 'lucide-react'
+import { BedDouble, CalendarPlus, Check, ChevronLeft, ChevronRight, Copy, Globe, Link2, Phone, UtensilsCrossed, X } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import { shift, today } from '../components/DateRange'
 import { Badge, Button, Card, Input, Segmented } from '../components/ui'
 import { Banquet } from './Banquet'
 import { useFeatures } from '../lib/perms'
-import { v2, v3, v5, type Agent, type Bar, type Edition, type Reservation, type ResvInput, type RoomCalendar, type RoomView, type TableView } from '../lib/api'
+import { v2, v3, v5, type Agent, type Bar, type Edition, type Reservation, type ResvInput, type RoomCalendar, type TableBooking, type RoomView, type TableView } from '../lib/api'
 import { cn, inr } from '../lib/utils'
 import type { CheckInPrefill } from './Rooms'
 import { Field } from './Setup'
+import { Toggle } from './SettingsMore'
 
 const tone = { booked: 'primary', arrived: 'success', cancelled: 'neutral', no_show: 'danger' } as const
 const label = { booked: 'Booked', arrived: 'Arrived', cancelled: 'Cancelled', no_show: 'No-show' }
@@ -199,6 +200,7 @@ export function Bookings({ edition, notify, onCheckIn, onOpenTable }: { edition:
           <Field label="Note"><Input value={f.note} placeholder="Birthday cake, window seat…" onChange={(e) => setF({ ...f, note: e.target.value })} /></Field>
           <Button size="lg" onClick={save} disabled={!f.guest.trim()}>Save booking</Button>
         </Card>
+        {view === 'List' && <TableBookingCard notify={notify} />}
       </div>
     </div>
   )
@@ -283,6 +285,39 @@ function RoomCal({ notify, onPick, onChanged }: { notify: (m: string) => void; o
         ))}
         {!cal.rooms.length && <p className="p-8 text-center text-sm text-muted-foreground">No rooms yet. Add them in Rooms → Manage rooms.</p>}
       </div>
+    </Card>
+  )
+}
+
+/** Table bookings: online booking page, opening hours, how long a booking holds the table, and reminders. */
+function TableBookingCard({ notify }: { notify: (m: string) => void }) {
+  const [t, setT] = useState<TableBooking | null>(null)
+  useEffect(() => { v2.tableBookingInfo().then(setT).catch(() => {}) }, [])
+  if (!t) return null
+  const save = async (n: TableBooking) => {
+    try { await v2.saveTableBooking(n); setT(n); notify(n.on !== t.on ? (n.on ? 'Online table booking is open' : 'Online table booking is closed') : 'Table booking settings saved') } catch (err) { notify(String(err)) }
+  }
+  const hhmm = (v: string) => v.replace(/[^\d:]/g, '').slice(0, 5)
+  return (
+    <Card className="flex w-full flex-col gap-3 p-6">
+      <h2 className="flex items-center gap-2 text-lg font-extrabold"><Globe className="size-5 text-primary" aria-hidden /> Table booking</h2>
+      <p className="text-xs text-muted-foreground">A table booking holds the table for one sitting, so the same table cannot be booked twice in that time. Guests can book on your own page: it shows only free times, picks the smallest free table that fits and sends the WhatsApp confirmation.</p>
+      {!t.cloud && <p className="rounded-xl bg-warning-soft px-3 py-2 text-sm font-semibold text-warning">For the online page, connect the cloud first (Settings → Cloud sync).</p>}
+      <div className="grid grid-cols-3 gap-2">
+        <Field label="Opens"><Input value={t.open} onChange={(e) => setT({ ...t, open: hhmm(e.target.value) })} placeholder="12:00" /></Field>
+        <Field label="Closes"><Input value={t.close} onChange={(e) => setT({ ...t, close: hhmm(e.target.value) })} placeholder="23:00" /></Field>
+        <Field label="One sitting (min)"><Input value={String(t.slot)} inputMode="numeric" onChange={(e) => setT({ ...t, slot: Number(e.target.value.replace(/\D/g, '').slice(0, 3)) || 0 })} /></Field>
+      </div>
+      <Field label="Note for guests"><Input value={t.note} placeholder="Tables are held for 15 minutes" onChange={(e) => setT({ ...t, note: e.target.value })} /></Field>
+      <Toggle checked={t.reminders} onChange={(v) => save({ ...t, reminders: v })} label="WhatsApp reminder" hint="Table: about 2 hours before. Room: on the morning of arrival." />
+      <Toggle checked={t.on} onChange={(v) => save({ ...t, on: v })} label="Online table booking open" />
+      {t.on && t.link && (
+        <div className="flex items-center gap-2 rounded-xl bg-muted px-3 py-2 text-sm">
+          <span className="min-w-0 flex-1 truncate font-semibold">{t.link}</span>
+          <Button variant="ghost" size="icon" aria-label="Copy link" onClick={() => navigator.clipboard?.writeText(t.link).then(() => notify('Link copied: put it on WhatsApp, Instagram or Google'))}><Copy className="size-4" /></Button>
+        </div>
+      )}
+      <Button variant="secondary" onClick={() => save(t)}>Save</Button>
     </Card>
   )
 }

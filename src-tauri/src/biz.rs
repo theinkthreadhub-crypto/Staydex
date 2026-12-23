@@ -256,6 +256,146 @@ fn day_of(start: &str) -> Res<NaiveDate> {
     NaiveDate::parse_from_str(start.get(..10).unwrap_or(""), "%Y-%m-%d").map_err(|_| "Choose a valid date and time".to_string())
 }
 
+/// Minutes one table booking holds the table (Settings → `table_slot_min`, 30–480, default 120).
+pub fn table_slot(conn: &Connection) -> i64 {
+    conn.query_row("SELECT value FROM settings WHERE key='table_slot_min'", [], |r| r.get::<_, String>(0))
+        .ok()
+        .and_then(|v| v.parse::<i64>().ok())
+        .unwrap_or(120)
+        .clamp(30, 480)
+}
+
+/// Err when another open booking of this table starts less than one sitting before or after `start_at`.
+pub fn table_free(conn: &Connection, table_id: i64, start_at: &str, except: i64) -> Res<()> {
+    let at = chrono::NaiveDateTime::parse_from_str(start_at, "%Y-%m-%dT%H:%M").map_err(|_| "Choose a valid date and time".to_string())?;
+    let slot = table_slot(conn);
+    let mut st = conn
+        .prepare("SELECT r.guest, r.start_at, t.name FROM reservations r JOIN hrc_tables t ON t.id = r.table_id WHERE r.kind='table' AND r.table_id=?1 AND r.status='booked' AND r.id != ?2 AND substr(r.start_at,1,10) BETWEEN ?3 AND ?4")
+        .map_err(e)?;
+    let (d0, d1) = ((at - chrono::Duration::days(1)).format("%Y-%m-%d").to_string(), (at + chrono::Duration::days(1)).format("%Y-%m-%d").to_string());
+    let rows = st.query_map(params![table_id, except, d0, d1], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))).map_err(e)?;
+    for (guest, s, name) in rows.flatten() {
+        if let Ok(other) = chrono::NaiveDateTime::parse_from_str(&s, "%Y-%m-%dT%H:%M") {
+            if (other - at).num_minutes().abs() < slot {
+                return Err(format!("Table {name} is already booked for {guest} at {}. Choose another table or time.", other.format("%-I:%M %p")));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// WhatsApp reminders (needs WhatsApp connected; each booking once): a table booking about 2 hours before,
+/// a room booking on the morning of arrival. Not for a booking made in the last 3 hours (it just got its confirmation).
+pub fn queue_reminders(conn: &Connection) -> Res<usize> {
+    if !crate::licence::on(conn, "whatsapp") || db::get_settings(conn)?.get("booking_reminders").map(String::as_str) == Some("0") {
+        return Ok(0);
+    }
+    let now = chrono::Local::now().naive_local();
+    let shop = db::get_settings(conn)?.get("shop_name").cloned().unwrap_or_default();
+    let mut st = conn
+        .prepare("SELECT r.id, r.kind, r.guest, r.phone, r.party, r.start_at, r.created_at, COALESCE(t.name, ''), r.nights FROM reservations r LEFT JOIN hrc_tables t ON t.id = r.table_id
+                  WHERE r.status='booked' AND r.reminded=0 AND r.phone != '' AND substr(r.start_at,1,10) BETWEEN ?1 AND ?2")
+        .map_err(e)?;
+    let rows: Vec<(i64, String, String, String, i64, String, String, String, i64)> = st
+        .query_map(params![now.format("%Y-%m-%d").to_string(), (now + chrono::Duration::days(1)).format("%Y-%m-%d").to_string()], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?))
+        })
+        .map_err(e)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(e)?;
+    let mut n = 0;
+    for (id, kind, guest, phone, party, start, created, table, nights) in rows {
+        let Ok(at) = chrono::NaiveDateTime::parse_from_str(&start, "%Y-%m-%dT%H:%M") else { continue };
+        let made = chrono::DateTime::parse_from_rfc3339(&created).map(|d| d.naive_local()).unwrap_or(now);
+        let due = if kind == "table" { at - chrono::Duration::hours(2) } else { at.date().and_hms_opt(9, 0, 0).unwrap_or(at) };
+        if now < due || now >= at {
+            continue;
+        }
+        let fresh = (at - made).num_minutes() < 180;
+        if !fresh && phone10(&phone).len() == 10 {
+            let text = if kind == "table" {
+                format!("*Reminder · {shop}*\n\nDear {guest}, your table{} for {party} is ready for you today at {}.\nRunning late or need a change? Just reply to this message.", if table.is_empty() { String::new() } else { format!(" ({table})") }, at.format("%-I:%M %p"))
+            } else {
+                format!("*Reminder · {shop}*\n\nDear {guest}, we look forward to welcoming you today. Check-in from {} · {nights} night(s).\nNeed directions or a change? Just reply to this message.", at.format("%-I:%M %p"))
+            };
+            db::wa_queue(conn, &clean_phone(&phone), &text, "reminder")?;
+            n += 1;
+        }
+        conn.execute("UPDATE reservations SET reminded=1 WHERE id=?1", params![id]).map_err(e)?;
+    }
+    Ok(n)
+}
+
+fn hhmm(conn: &Connection, key: &str, default: &str) -> chrono::NaiveTime {
+    let v: String = conn.query_row("SELECT value FROM settings WHERE key=?1", params![key], |r| r.get(0)).unwrap_or_default();
+    chrono::NaiveTime::parse_from_str(v.trim(), "%H:%M").unwrap_or_else(|_| chrono::NaiveTime::parse_from_str(default, "%H:%M").unwrap())
+}
+
+/// Opening and last booking time for tables (Settings `table_open`, `table_close`; last booking 1 hour before close).
+pub fn table_hours(conn: &Connection) -> (chrono::NaiveTime, chrono::NaiveTime) {
+    (hhmm(conn, "table_open", "12:00"), hhmm(conn, "table_close", "23:00"))
+}
+
+/// Times a guest can book (every 30 minutes) from `from`, for `days` days: for each day, for each time, the most
+/// seats of one free table (0 = full). Past times today (and the next hour) are 0.
+pub fn table_availability(conn: &Connection, from: NaiveDate, days: i64) -> Res<(Vec<String>, Vec<Vec<i64>>)> {
+    let (open, close) = table_hours(conn);
+    let last = close - chrono::Duration::hours(1);
+    let mut times = vec![];
+    let mut t = open;
+    while t <= last && times.len() < 48 {
+        times.push(t);
+        t += chrono::Duration::minutes(30);
+    }
+    let slot = table_slot(conn);
+    let tables: Vec<(i64, i64)> = {
+        let mut st = conn.prepare("SELECT id, seats FROM hrc_tables WHERE deleted_at IS NULL").map_err(e)?;
+        let v = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map_err(e)?.collect::<Result<Vec<_>, _>>().map_err(e)?;
+        v
+    };
+    let to = from + chrono::Duration::days(days);
+    let booked: Vec<(i64, chrono::NaiveDateTime)> = {
+        let mut st = conn
+            .prepare("SELECT table_id, start_at FROM reservations WHERE kind='table' AND status='booked' AND table_id IS NOT NULL AND substr(start_at,1,10) BETWEEN ?1 AND ?2")
+            .map_err(e)?;
+        let v = st
+            .query_map(params![(from - chrono::Duration::days(1)).to_string(), to.to_string()], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))
+            .map_err(e)?
+            .filter_map(|x| x.ok())
+            .filter_map(|(t, s)| chrono::NaiveDateTime::parse_from_str(&s, "%Y-%m-%dT%H:%M").ok().map(|d| (t, d)))
+            .collect();
+        v
+    };
+    let soon = chrono::Local::now().naive_local() + chrono::Duration::hours(1);
+    let mut out = vec![];
+    for d in 0..days {
+        let day = from + chrono::Duration::days(d);
+        out.push(
+            times
+                .iter()
+                .map(|t| {
+                    let at = day.and_time(*t);
+                    if at < soon {
+                        return 0;
+                    }
+                    tables.iter().filter(|(id, _)| !booked.iter().any(|(b, s)| b == id && (*s - at).num_minutes().abs() < slot)).map(|(_, seats)| *seats).max().unwrap_or(0)
+                })
+                .collect(),
+        );
+    }
+    Ok((times.iter().map(|t| t.format("%H:%M").to_string()).collect(), out))
+}
+
+/// The smallest free table that seats the party at that time (online table booking).
+pub fn pick_table(conn: &Connection, start_at: &str, party: i64) -> Res<i64> {
+    let mut st = conn.prepare("SELECT id FROM hrc_tables WHERE deleted_at IS NULL AND seats >= ?1 ORDER BY seats, sort, id").map_err(e)?;
+    let ids: Vec<i64> = st.query_map(params![party], |r| r.get(0)).map_err(e)?.collect::<Result<Vec<_>, _>>().map_err(e)?;
+    if ids.is_empty() {
+        return Err(format!("Sorry, we have no table for {party}. Please call us for a large group."));
+    }
+    ids.into_iter().find(|t| table_free(conn, *t, start_at, 0).is_ok()).ok_or_else(|| "Sorry, every table that fits is booked at that time. Please choose another time.".to_string())
+}
+
 pub fn save_reservation(conn: &Connection, r: ResvInput) -> Res<i64> {
     let guest = r.guest.trim();
     if guest.is_empty() {
@@ -280,6 +420,10 @@ pub fn save_reservation(conn: &Connection, r: ResvInput) -> Res<i64> {
     if let Some(room) = room_id {
         crate::pms::check_free(conn, room, day_of(&r.start_at)?, nights, r.id.unwrap_or(0), 0)?;
     }
+    // a table cannot be booked twice within one sitting (Settings: table_slot_min, default 2 hours)
+    if let Some(t) = table_id {
+        table_free(conn, t, &r.start_at, r.id.unwrap_or(0))?;
+    }
     if r.rate < 0 {
         return Err("Rate cannot be negative".into());
     }
@@ -289,7 +433,7 @@ pub fn save_reservation(conn: &Connection, r: ResvInput) -> Res<i64> {
     let id = match r.id {
         Some(id) => {
             conn.execute(
-                "UPDATE reservations SET kind=?1, guest=?2, phone=?3, party=?4, table_id=?5, room_id=?6, start_at=?7, nights=?8, advance=?9, note=?10, updated_at=?11, group_name=?13, source=?14, rate=?15, agent_id=?16 WHERE id=?12",
+                "UPDATE reservations SET kind=?1, guest=?2, phone=?3, party=?4, table_id=?5, room_id=?6, reminded = CASE WHEN start_at = ?7 THEN reminded ELSE 0 END, start_at=?7, nights=?8, advance=?9, note=?10, updated_at=?11, group_name=?13, source=?14, rate=?15, agent_id=?16 WHERE id=?12",
                 params![r.kind, guest, phone, r.party.max(1), table_id, room_id, r.start_at, nights, r.advance, r.note.trim(), now, id, group, source, r.rate, r.agent_id],
             )
             .map_err(e)?;
@@ -915,5 +1059,64 @@ mod crm_tests {
         assert_eq!(send_offer(&c, &[b[0].phone.clone()], "Hi {name}, 10% off at {shop} today").unwrap(), 1);
         let body: String = c.query_row("SELECT body FROM wa_outbox WHERE kind='offer'", [], |r| r.get(0)).unwrap();
         assert!(body.starts_with("Hi Asha, 10% off"));
+    }
+}
+
+#[cfg(test)]
+mod table_booking_tests {
+    use super::*;
+
+    fn setup() -> Connection {
+        let c = Connection::open_in_memory().unwrap();
+        db::migrate_for_tests(&c);
+        let now = now_iso();
+        for (n, seats) in [("T1", 2), ("T2", 4), ("T3", 6)] {
+            c.execute("INSERT INTO hrc_tables(uid,name,seats,qr_token,updated_at) VALUES (?1,?1,?2,?1,?3)", params![n, seats, now]).unwrap();
+        }
+        c
+    }
+    fn book(c: &Connection, table: i64, at: &str, party: i64) -> Res<i64> {
+        save_reservation(c, ResvInput { id: None, kind: "table".into(), guest: format!("G{table}{at}"), phone: String::new(), party, table_id: Some(table), room_id: None, start_at: at.into(), nights: 1, advance: 0, note: String::new(), group: String::new(), source: "Phone".into(), rate: 0, agent_id: None })
+    }
+
+    #[test]
+    fn a_table_is_not_booked_twice_within_a_sitting() {
+        let c = setup();
+        let d = (chrono::Local::now().date_naive() + chrono::Duration::days(3)).to_string();
+        let first = book(&c, 2, &format!("{d}T20:00"), 4).unwrap();
+        assert!(book(&c, 2, &format!("{d}T21:30"), 2).unwrap_err().contains("already booked"));
+        assert!(book(&c, 2, &format!("{d}T18:30"), 2).unwrap_err().contains("already booked"));
+        book(&c, 2, &format!("{d}T22:00"), 2).unwrap(); // 2 hours later: free
+        book(&c, 1, &format!("{d}T20:00"), 2).unwrap(); // another table: free
+        // moving the first booking keeps its own slot; a shorter sitting frees 21:30
+        save_reservation(&c, ResvInput { id: Some(first), kind: "table".into(), guest: "Moved".into(), phone: String::new(), party: 4, table_id: Some(2), room_id: None, start_at: format!("{d}T19:45"), nights: 1, advance: 0, note: String::new(), group: String::new(), source: "Phone".into(), rate: 0, agent_id: None }).unwrap();
+        c.execute("INSERT INTO settings(key,value) VALUES ('table_slot_min','90')", []).unwrap();
+        book(&c, 3, &format!("{d}T20:00"), 6).unwrap();
+        assert!(table_free(&c, 3, &format!("{d}T21:00"), 0).is_err());
+        table_free(&c, 3, &format!("{d}T21:30"), 0).unwrap();
+        // the online page: smallest free table that seats the party
+        assert_eq!(pick_table(&c, &format!("{d}T13:00"), 3).unwrap(), 2);
+        assert_eq!(pick_table(&c, &format!("{d}T20:00"), 2).unwrap_err().contains("every table"), true);
+        assert!(pick_table(&c, &format!("{d}T13:00"), 9).unwrap_err().contains("no table for 9"));
+        let (times, free) = table_availability(&c, chrono::NaiveDate::parse_from_str(&d, "%Y-%m-%d").unwrap(), 1).unwrap();
+        assert_eq!((times.first().map(String::as_str), times.last().map(String::as_str)), (Some("12:00"), Some("22:00")));
+        let at = |t: &str| free[0][times.iter().position(|x| x == t).unwrap()];
+        assert_eq!((at("13:00"), at("20:00")), (6, 0));
+    }
+
+    #[test]
+    fn reminders_go_once_and_not_right_after_booking() {
+        let c = setup();
+        c.execute("INSERT INTO settings(key,value) VALUES ('feature_mask','32767') ON CONFLICT(key) DO UPDATE SET value=excluded.value", []).unwrap();
+        let soon = (chrono::Local::now().naive_local() + chrono::Duration::minutes(90)).format("%Y-%m-%dT%H:%M").to_string();
+        let id = save_reservation(&c, ResvInput { id: None, kind: "table".into(), guest: "Asha".into(), phone: "9876543210".into(), party: 2, table_id: Some(1), room_id: None, start_at: soon.clone(), nights: 1, advance: 0, note: String::new(), group: String::new(), source: "Phone".into(), rate: 0, agent_id: None }).unwrap();
+        // booked just now: no reminder (the confirmation went), but it is marked done
+        assert_eq!(queue_reminders(&c).unwrap(), 0);
+        // booked yesterday: one reminder, once
+        c.execute("UPDATE reservations SET reminded=0, created_at=?1 WHERE id=?2", params![(chrono::Local::now() - chrono::Duration::days(1)).to_rfc3339(), id]).unwrap();
+        assert_eq!(queue_reminders(&c).unwrap(), 1);
+        assert_eq!(queue_reminders(&c).unwrap(), 0);
+        let body: String = c.query_row("SELECT body FROM wa_outbox WHERE kind='reminder'", [], |r| r.get(0)).unwrap();
+        assert!(body.contains("Asha") && body.contains("table (T1) for 2"), "{body}");
     }
 }

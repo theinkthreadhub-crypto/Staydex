@@ -97,3 +97,13 @@
 .animate-toast { animation: toast-in 220ms cubic-bezier(.2,.8,.2,1); }
 @keyframes pop { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 .animate-pop { animation: pop 260ms cubic-bezier(.2,.8,.2,1) both; }
+
+/* Keyboard: a clear ring on whatever has the focus (only when moving with the keyboard) */
+[data-kb]:focus-visible,
+nav button:focus-visible,
+[role='radio']:focus-visible,
+header button:focus-visible,
+summary:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
