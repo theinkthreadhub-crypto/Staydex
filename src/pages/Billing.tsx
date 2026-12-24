@@ -9,7 +9,7 @@ import { CustomerHint, DiscountInput, discountPaise, newPay, noDiscount, payPayl
 import { Button, Card, Input, Kbd, Segmented } from '../components/ui'
 import { catColor, type Category, type Item } from '../data/sample'
 import { computeTotals, isDesktop, v2, v3, type Customer, type OrderView, type RunningView, type Settings } from '../lib/api'
-import { RunningStrip, runningTitle } from '../components/RunningStrip'
+import { RunningStrip, runningChanged, runningTitle } from '../components/RunningStrip'
 import { printBill } from '../lib/print'
 import { play } from '../lib/sound'
 import { cn, inr } from '../lib/utils'
@@ -85,6 +85,15 @@ export function Billing({ items, nextNo, online, focusSignal, horeca, settings, 
       const no = await v3.counterKot(unsent, customer, true)
       kotNoRef.current = no
       setSent(Object.fromEntries(lines.map((l) => [keyOf(l), l.qty])))
+      // KOT / F4 on the counter: the order now runs (shows in Running) until it is billed, like a table
+      if (!quiet && !editing) {
+        const o = await v3.openCounterOrder(customer, phone, lines.map((l) => lineIn(l)), lines.map((l) => lineIn(l)), no)
+        setLines([]); setSent({}); setDiscount(noDiscount); setCustomer(''); setPhone(''); kotNoRef.current = null
+        setOpen({ order: o, title: `Counter · ${o.customer}` })
+        runningChanged()
+        notify(`KOT #${no} sent · ${o.customer} is running until billed`)
+        return true
+      }
       notify(`KOT #${no} sent to kitchen`)
       return true
     } catch (err) {
@@ -99,7 +108,6 @@ export function Billing({ items, nextNo, online, focusSignal, horeca, settings, 
     searchRef.current?.focus()
   }, [focusSignal])
 
-  const loadRunning = () => {}
 
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -246,6 +254,7 @@ export function Billing({ items, nextNo, online, focusSignal, horeca, settings, 
       const sentLines = lines.map((l) => lineIn(l, Math.min(l.qty, sent[keyOf(l)] ?? 0))).filter((l) => l.qty > 0)
       const o = await v3.openCounterOrder(customer, phone, lines.map((l) => lineIn(l)), sentLines, kotNoRef.current)
       notify(`${o.customer} is running · add more items any time, then bill`)
+      runningChanged()
       setLines([]); setSent({}); setDiscount(noDiscount); setCustomer(''); setPhone(''); kotNoRef.current = null
     } catch (err) {
       notify(String(err).replace(/^Error: /, ''))
@@ -293,8 +302,8 @@ export function Billing({ items, nextNo, online, focusSignal, horeca, settings, 
         canBill
         settings={settings}
         onChange={(o) => setOpen({ ...open, order: o })}
-        onClose={() => { setOpen(null); loadRunning() }}
-        onBilled={() => { setOpen(null); loadRunning(); onSaved() }}
+        onClose={() => { setOpen(null); runningChanged() }}
+        onBilled={() => { setOpen(null); runningChanged(); onSaved() }}
         notify={notify}
       />
     )

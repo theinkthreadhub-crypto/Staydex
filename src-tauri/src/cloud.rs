@@ -246,8 +246,9 @@ pub fn push(conn: &Connection) -> Res<usize> {
     let (ids, bills) = pending_bills(conn)?;
     put(conn, "cloud_last_try", &now_iso())?;
     if ids.is_empty() {
-        put(conn, "cloud_last_ok", &now_iso())?;
-        put(conn, "cloud_last_error", "")?;
+        // nothing to send: still ask the cloud, so "Connected" is never shown for a wrong Hotel ID, a wrong
+        // sync key or a hotel that is not on the cloud
+        test(conn)?;
         return Ok(0);
     }
     let env = envelope(conn, &cfg.hotel, bills)?;
@@ -297,14 +298,32 @@ pub fn test(conn: &Connection) -> Res<String> {
         .set("User-Agent", "HoReCa-One-Desktop/1.0")
         .timeout(std::time::Duration::from_secs(20))
         .call();
-    match r {
+    let res = match r {
         Ok(resp) => {
             let v: Value = resp.into_json().unwrap_or(Value::Null);
-            Ok(format!("Connected to {} · {} bills in the cloud", v["hotel"].as_str().unwrap_or(&cfg.hotel), v["bills_count"].as_i64().unwrap_or(0)))
+            if v["hotel"].as_str().is_none() && v["bills_count"].is_null() {
+                Err("The cloud did not confirm this hotel. Check the Hotel ID and connect again.".to_string())
+            } else {
+                Ok(format!("Connected to {} · {} bills in the cloud", v["hotel"].as_str().unwrap_or(&cfg.hotel), v["bills_count"].as_i64().unwrap_or(0)))
+            }
         }
         Err(ureq::Error::Status(code, resp)) => Err(plain_error(code, &resp.into_json().unwrap_or(Value::Null))),
         Err(_) => Err("No internet or the cloud cannot be reached".into()),
+    };
+    // the status card shows the true state: connected only after the cloud said yes
+    match &res {
+        Ok(_) => {
+            put(conn, "cloud_last_ok", &now_iso())?;
+            put(conn, "cloud_last_error", "")?;
+        }
+        Err(m) => {
+            if setting(conn, "cloud_last_error") != *m {
+                db::log_error(conn, "cloud sync", m, "");
+            }
+            put(conn, "cloud_last_error", m)?;
+        }
     }
+    res
 }
 
 #[derive(Serialize, Default, Debug)]

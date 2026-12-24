@@ -619,7 +619,11 @@ export function CloudSync({ role, notify }: { role: string; notify: (m: string) 
     try {
       await v3.cloudSave(f.url, f.hotel, f.key, f.on, Number(f.every) || 2)
       setF({ ...f, key: '' })
-      notify(f.on ? 'Cloud sync saved. Bills go up every few minutes.' : 'Cloud sync turned off')
+      if (!f.on) notify('Cloud sync turned off')
+      else {
+        // check at once with the cloud: a wrong Hotel ID, sync key or a hotel not on the cloud shows here
+        try { notify(await v3.cloudTest()) } catch (err) { notify(`Saved, but not connected: ${String(err).replace(/^Error: /, '')}`) }
+      }
       load()
     } catch (err) {
       notify(String(err))
@@ -629,7 +633,7 @@ export function CloudSync({ role, notify }: { role: string; notify: (m: string) 
     setBusy(true)
     try {
       if (what === 'test') notify(await v3.cloudTest())
-      else { const n = await v3.cloudSyncNow(); notify(n ? `${n} bills sent to the cloud` : 'Everything is already in the cloud') }
+      else { const n = await v3.cloudSyncNow(); notify(n ? `${n} bills sent to the cloud` : 'Connected · everything is already in the cloud') }
     } catch (err) {
       notify(String(err))
     } finally {
@@ -638,13 +642,13 @@ export function CloudSync({ role, notify }: { role: string; notify: (m: string) 
     }
   }
   if (!st) return null
-  const healthy = st.configured && st.on && !st.last_error
+  const healthy = st.configured && st.on && !st.last_error && !!st.last_ok
   return (
     <div className="flex flex-wrap items-start gap-5">
       <Card className="flex min-w-0 flex-[1_1_360px] flex-col gap-3 p-6">
         <h2 className="text-lg font-extrabold">Cloud sync</h2>
         <div className={cn('rounded-2xl px-4 py-3 text-sm', !st.configured || !st.on ? 'bg-muted' : healthy ? 'bg-success-soft text-success' : 'bg-warning-soft text-warning')}>
-          <p className="font-bold">{!st.configured ? 'Not connected' : !st.on ? 'Turned off' : healthy ? 'Connected' : 'Waiting to send'}</p>
+          <p className="font-bold">{!st.configured ? 'Not connected' : !st.on ? 'Turned off' : healthy ? 'Connected' : st.last_error ? 'Not connected' : 'Checking the connection…'}</p>
           {st.configured && <p>Last sent: {ago(st.last_ok)} · Waiting: {st.pending} bills · Sent so far: {st.sent_total}</p>}
           {st.last_error && <p className="mt-1 font-semibold">{st.last_error}</p>}
         </div>

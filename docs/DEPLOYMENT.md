@@ -31,10 +31,14 @@ Last updated: 11 Dec 2026
   Android Keystore, app lock, file save / share, haptics) → **Build Setu Pro Admin app** (`build-admin-android.yml`).
   Bump `versionCode` and `versionName` in `admin-android/app/build.gradle.kts`. Signed with `SETU_ADMIN_KEYSTORE` /
   `SETU_ADMIN_KSPASS` when set; otherwise a one-time key (uninstall the old app first).
-- Windows: `admin-desktop/` (Tauri, no app commands open to the page) → **Build Setu Pro Admin for Windows**
-  (`build-admin-desktop.yml`). Bump `version` in `admin-desktop/tauri.conf.json` and `Cargo.toml`.
-- Both publish to the same release `setu-admin-v<version>`: `Setu-Pro-Admin-<ver>.apk` and
-  `Setu-Pro-Admin-Setup-<ver>.exe`. Keep the two version numbers equal.
+- Windows (v3+): `admin-desktop/` is its own app — React screens in the Setu design (`src/`) and a Tauri shell
+  (`src-tauri/`) that holds the Admin Key and authenticator session in Windows Credential Manager and calls
+  `/api/admin/*`; full-screen help ships RustDesk as `remote-desktop.exe` (`--connect <id>` only, never `--password`).
+  → **Build Setu Pro Admin for Windows** (`build-admin-desktop.yml`). Bump `version` in `admin-desktop/package.json`,
+  `src-tauri/tauri.conf.json` and `src-tauri/Cargo.toml`. Develop in a browser with
+  `ADMIN_PROXY=http://127.0.0.1:8799 npm run dev` against a local `wrangler dev`.
+- Releases: `setu-admin-v<version>` (`Setu-Pro-Admin-<ver>.apk` from the phone app, `Setu-Pro-Admin-Setup-<ver>.exe`
+  from the Windows app; the Windows app has its own version line from 3.0.0).
 
 ## Cloud
 

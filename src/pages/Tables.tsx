@@ -1,6 +1,7 @@
 import { Check, QrCode, Users, X } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import { OrderPanel } from '../components/OrderPanel'
+import { RunningStrip, runningTitle, runningChanged } from '../components/RunningStrip'
 import { Badge, Button, Card } from '../components/ui'
 import type { Item } from '../data/sample'
 import { v2, v3, type OrderView, type QrRequest, type Settings, type TableView } from '../lib/api'
@@ -15,6 +16,7 @@ export function Tables({ items, settings, notify, onChanged, onQrCount }: Props)
   const [tables, setTables] = useState<TableView[]>([])
   const [qr, setQr] = useState<QrRequest[]>([])
   const [order, setOrder] = useState<OrderView | null>(null)
+  const [orderTitle, setOrderTitle] = useState<string | null>(null)
   const [area, setArea] = useState('All')
 
   const refresh = useCallback(async () => {
@@ -63,12 +65,12 @@ export function Tables({ items, settings, notify, onChanged, onQrCount }: Props)
       <OrderPanel
         order={order}
         items={items}
-        title={`Table ${order.table}`}
+        title={orderTitle ?? `Table ${order.table}`}
         canBill
         settings={settings}
         onChange={setOrder}
-        onClose={() => { setOrder(null); refresh() }}
-        onBilled={() => { setOrder(null); refresh(); onChanged() }}
+        onClose={() => { setOrder(null); setOrderTitle(null); refresh(); runningChanged() }}
+        onBilled={() => { setOrder(null); setOrderTitle(null); refresh(); onChanged(); runningChanged() }}
         notify={notify}
       />
     )
@@ -93,6 +95,8 @@ export function Tables({ items, settings, notify, onChanged, onQrCount }: Props)
           ))}
         </div>
       </header>
+
+      <RunningStrip size="sm" onOpen={async (r) => { try { setOrderTitle(r.kind === 'table' ? null : runningTitle(r)); setOrder(await v2.getOrder(r.order_id)) } catch (err) { notify(String(err)) } }} />
 
       {qr.length > 0 && (
         <section aria-label="QR orders waiting" className="flex flex-col gap-3">

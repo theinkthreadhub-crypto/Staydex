@@ -1169,6 +1169,20 @@ mod tests {
     }
 
     #[test]
+    fn a_table_with_a_kot_shows_in_running() {
+        let mut c = setup();
+        let t: i64 = c.query_row("SELECT id FROM hrc_tables WHERE area != 'Parcel' ORDER BY sort LIMIT 1", [], |r| r.get(0)).unwrap();
+        let id = open_table(&mut c, t, 2).unwrap();
+        let m = item(&c, "M01");
+        add_item(&mut c, id, m, 2, "", &[]).unwrap();
+        send_kot(&mut c, id).unwrap().unwrap();
+        let r = list_running(&c).unwrap();
+        let x = r.iter().find(|r| r.order_id == id).expect("table order is running");
+        assert_eq!((x.kind.as_str(), x.unsent), ("table", 0));
+        assert!(x.amount > 0);
+    }
+
+    #[test]
     fn counter_running_order_and_delete_bill() {
         let mut c = setup();
         let m = item(&c, "M01");

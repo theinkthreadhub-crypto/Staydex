@@ -13,7 +13,10 @@ const since = (iso: string | null) => {
 /** Title used on the order screen for a running order. */
 export const runningTitle = (r: RunningView) => (r.kind === 'table' ? `Table ${r.name}` : r.kind === 'counter' ? `Counter · ${r.name}` : r.name)
 
-/** Running tables, counter customers and room service, refreshed every 5 seconds. */
+/** Tell every Running list to read again now (after a KOT, a bill or a closed order) instead of within 5 seconds. */
+export const runningChanged = () => window.dispatchEvent(new Event('setu:running'))
+
+/** Running tables, counter customers and room service, refreshed every 5 seconds and right after a change. */
 export function RunningStrip({ onOpen, action, size = 'md' }: { onOpen: (r: RunningView) => void; action?: ReactNode; size?: 'sm' | 'md' }) {
   const [running, setRunning] = useState<RunningView[]>([])
   useEffect(() => {
@@ -21,7 +24,8 @@ export function RunningStrip({ onOpen, action, size = 'md' }: { onOpen: (r: Runn
     const load = () => v3.listRunning().then(setRunning).catch(() => {})
     load()
     const t = setInterval(load, 5000)
-    return () => clearInterval(t)
+    window.addEventListener('setu:running', load)
+    return () => { clearInterval(t); window.removeEventListener('setu:running', load) }
   }, [])
   const big = size === 'md'
   return (

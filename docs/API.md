@@ -30,7 +30,7 @@ Called only through `src/lib/api.ts` (`call(cmd, args)`); defined in `src-tauri/
 | Tokens, outlets, licence and updates | `list_tokens`, `set_token`, `open_token_tv`, `outlet_links`, `set_outlet_links`, `outlets`, `licence_info`, `apply_feature_key`, `check_plan_key` (asks the cloud for a new plan key now and says what happened; the PC also checks every 2 minutes and reports the result once per key to Super Admin), `check_update`, `install_update`, `install_update_file` |
 | Printing | `list_printers`, `print_bill`, `print_kot`, `print_order`, `print_test`, `print_preview`, `printer_health`, `clear_print_queue`, `set_printing_paused`, `print_history` |
 | Logs and documents | `audit_log`, `error_log`, `log_error`, `clear_error_log`, `list_documents`, `add_document`, `open_document`, `remove_document` |
-| Cloud and phone app | `cloud_status`, `cloud_link`, `cloud_save`, `cloud_test`, `cloud_sync_now`, `cloud_full_backup`, `cloud_full_info`, `cloud_full_restore`, `mobile_info`, `mobile_sign_out` |
+| Cloud and phone app | `cloud_status`, `cloud_link`, `cloud_save`, `cloud_test`, `cloud_sync_now` (with no bill waiting it still asks the cloud, so a wrong Hotel ID, sync key or a hotel not on the cloud shows as an error, never as connected; `cloud_test` records the result in the status), `cloud_full_backup`, `cloud_full_info`, `cloud_full_restore`, `mobile_info`, `mobile_sign_out` |
 | WhatsApp | `wa_status`, `wa_start`, `wa_stop`, `wa_logout`, `wa_recent`, `wa_retry`, `wa_test`, `wa_send_text` |
 | Backup | `backup_info`, `backup_now`, `set_backup_dir`, `restore_backup` |
 ## 2. Phone app → PC (`/m/api/*`, `src-tauri/src/mobile.rs`)

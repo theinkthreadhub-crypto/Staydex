@@ -74,7 +74,7 @@ pub fn search(conn: &Connection, q: &str, per: i64) -> Res<Vec<Hit>> {
         run(
             "SELECT guest, phone, kind, start_at, party, status FROM reservations WHERE guest LIKE ?1 OR phone LIKE ?1 ORDER BY start_at DESC LIMIT ?2",
             &|r| {
-                let (guest, phone, kind, at, party, status): (String, String, String, String, i64, String) = (r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?);
+                let (guest, _phone, kind, at, party, status): (String, String, String, String, i64, String) = (r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?);
                 let what = if kind == "room" { "Room booking".to_string() } else { format!("Table for {party}") };
                 Ok(Hit { kind: "booking".into(), key: guest.clone(), label: guest, sub: format!("{what} · {} · {status}", at.replace('T', " ")) })
             },

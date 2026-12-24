@@ -6,6 +6,7 @@ import { RoomPicker } from './RoomPicker'
 import { catColor, type Category, type Item } from '../data/sample'
 import { computeTotals, invokeRaw, v2, v3, type OrderView, type Settings } from '../lib/api'
 import { printBill } from '../lib/print'
+import { runningChanged } from './RunningStrip'
 import { cn, inr } from '../lib/utils'
 import { FinishDialog } from './FinishDialog'
 import { CustomerHint, DiscountInput, discountPaise, newPay, noDiscount, payPayload, PayBox, PointsToggle, usablePoints, useCustomerLookup, type Discount, type PayState } from './PayBox'
@@ -109,6 +110,7 @@ export function OrderPanel({ order, items, title, canBill, settings, onChange, o
       onChange(await v2.getOrder(order.id))
       notify(k ? `KOT #${k.no} sent to kitchen · ${k.lines.length} items` : 'Nothing new to send')
       if (k && autoKot) printKot(k.no)
+      runningChanged()
     })
 
   // Settle: first ask WhatsApp / print (KOT for unsent items always goes with the bill)

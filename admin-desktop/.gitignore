@@ -1,2 +1,2 @@
-target/
-gen/
+node_modules/
+dist/
