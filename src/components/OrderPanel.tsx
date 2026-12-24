@@ -7,6 +7,7 @@ import { catColor, type Category, type Item } from '../data/sample'
 import { computeTotals, invokeRaw, v2, v3, type OrderView, type Settings } from '../lib/api'
 import { printBill } from '../lib/print'
 import { runningChanged } from './RunningStrip'
+import { QtyInput } from './QtyInput'
 import { cn, inr } from '../lib/utils'
 import { FinishDialog } from './FinishDialog'
 import { CustomerHint, DiscountInput, discountPaise, newPay, noDiscount, payPayload, PayBox, PointsToggle, usablePoints, useCustomerLookup, type Discount, type PayState } from './PayBox'
@@ -242,7 +243,7 @@ export function OrderPanel({ order, items, title, canBill, settings, onChange, o
                   <button aria-label={`Decrease ${l.name}`} disabled={busy} onClick={() => run(async () => onChange(await v2.setLineQty(l.id, l.kot_no !== null ? 0 : l.qty - 1)))} className="flex size-7 cursor-pointer items-center justify-center rounded-full hover:bg-card" title={l.kot_no !== null ? 'Cancel this sent item' : undefined}>
                     {l.qty === 1 || l.kot_no !== null ? <X className="size-3.5" /> : <Minus className="size-3.5" />}
                   </button>
-                  <span className="num w-6 text-center text-sm font-bold">{l.qty}</span>
+                  <QtyInput value={l.qty} label={l.name} disabled={busy || l.kot_no !== null} onChange={(n) => run(async () => onChange(await v2.setLineQty(l.id, n)))} />
                   <button aria-label={`Increase ${l.name}`} disabled={busy} onClick={() => run(async () => onChange(l.kot_no !== null ? await v2.addOrderItem(order.id, l.item_id, 1, l.note) : await v2.setLineQty(l.id, l.qty + 1)))} className="flex size-7 cursor-pointer items-center justify-center rounded-full hover:bg-card">
                     <Plus className="size-3.5" />
                   </button>

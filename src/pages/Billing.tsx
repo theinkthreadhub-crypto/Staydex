@@ -10,6 +10,7 @@ import { Button, Card, Input, Kbd, Segmented } from '../components/ui'
 import { catColor, type Category, type Item } from '../data/sample'
 import { computeTotals, isDesktop, v2, v3, type Customer, type OrderView, type RunningView, type Settings } from '../lib/api'
 import { RunningStrip, runningChanged, runningTitle } from '../components/RunningStrip'
+import { QtyInput } from '../components/QtyInput'
 import { printBill } from '../lib/print'
 import { play } from '../lib/sound'
 import { cn, inr } from '../lib/utils'
@@ -141,6 +142,8 @@ export function Billing({ items, nextNo, online, focusSignal, horeca, settings, 
 
   const changeQty = (key: string, d: number) =>
     setLines((ls) => ls.flatMap((l) => (keyOf(l) !== key ? [l] : l.qty + d <= 0 ? [] : [{ ...l, qty: l.qty + d }])))
+  /** Quantity typed in the box: any number; 0 removes the line */
+  const setQty = (key: string, n: number) => setLines((ls) => ls.flatMap((l) => (keyOf(l) !== key ? [l] : n <= 0 ? [] : [{ ...l, qty: n }])))
 
   const print = (no: string) => printBill(no, settings).catch((err) => notify(`Saved, but printing failed: ${String(err).replace(/^Error: /, '')}`))
 
@@ -439,7 +442,7 @@ export function Billing({ items, nextNo, online, focusSignal, horeca, settings, 
                     <button aria-label={`Decrease ${l.item.name}`} onClick={() => changeQty(keyOf(l), -1)} className="flex size-7 cursor-pointer items-center justify-center rounded-full hover:bg-card">
                       {l.qty === 1 ? <X className="size-3.5" /> : <Minus className="size-3.5" />}
                     </button>
-                    <span className="num w-6 text-center text-sm font-bold">{l.qty}</span>
+                    <QtyInput live value={l.qty} label={l.item.name} onChange={(n) => setQty(keyOf(l), n)} />
                     <button aria-label={`Increase ${l.item.name}`} onClick={() => changeQty(keyOf(l), 1)} className="flex size-7 cursor-pointer items-center justify-center rounded-full hover:bg-card"><Plus className="size-3.5" /></button>
                   </div>
                   <span className="num w-[84px] text-right text-sm font-bold">{inr(l.item.price * l.qty)}</span>

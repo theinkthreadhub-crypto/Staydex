@@ -8,6 +8,9 @@ use std::path::Path;
 
 pub type Res<T> = Result<T, String>;
 
+
+/// Highest quantity on one line (owner rule: no practical limit; this only stops a mistyped huge number).
+pub const MAX_QTY: i64 = 999_999;
 pub fn e<E: std::fmt::Display>(err: E) -> String {
     err.to_string()
 }
@@ -1469,8 +1472,8 @@ pub fn edit_bill(conn: &mut Connection, input: EditBill) -> Res<BillSummary> {
     let snapshot = bill_snapshot(&tx, id)?;
     let mut lines = Vec::with_capacity(input.lines.len());
     for l in &input.lines {
-        if l.qty <= 0 || l.qty > 10_000 {
-            return Err("Quantity must be between 1 and 10,000".into());
+        if l.qty <= 0 || l.qty > MAX_QTY {
+            return Err("Quantity must be at least 1".into());
         }
         let track: bool = tx.query_row("SELECT track_stock FROM items WHERE id=?1", params![l.item_id], |r| r.get::<_, i64>(0)).map(|v| v == 1).unwrap_or(false);
         let mut ids = l.opts.clone();
@@ -1544,8 +1547,8 @@ pub fn save_bill(conn: &mut Connection, input: NewBill) -> Res<BillSummary> {
     let tx = conn.transaction().map_err(e)?;
     let mut lines = Vec::with_capacity(input.lines.len());
     for l in &input.lines {
-        if l.qty <= 0 || l.qty > 10_000 {
-            return Err("Quantity must be between 1 and 10,000".into());
+        if l.qty <= 0 || l.qty > MAX_QTY {
+            return Err("Quantity must be at least 1".into());
         }
         let item = get_item(&tx, l.item_id)?;
         let (name, price, opts) = crate::options::priced(&tx, &item, &l.opts)?;
@@ -1623,7 +1626,7 @@ pub fn import_app_bill(conn: &mut Connection, b: &AppBill) -> Res<String> {
     if !ok_no || b.no.len() > 30 || chrono::NaiveDate::parse_from_str(&b.day, "%Y-%m-%d").is_err() || b.at.len() < 16 || !b.at.starts_with(&b.day) {
         return Err(format!("App bill {} is not valid", b.no));
     }
-    if b.lines.is_empty() || b.lines.len() > 200 || b.lines.iter().any(|l| l.qty < 1 || l.qty > 10_000 || l.price < 0 || !(0..=40).contains(&l.gst)) {
+    if b.lines.is_empty() || b.lines.len() > 200 || b.lines.iter().any(|l| l.qty < 1 || l.qty > MAX_QTY || l.price < 0 || !(0..=40).contains(&l.gst)) {
         return Err(format!("App bill {} has invalid items", b.no));
     }
     let tx = conn.transaction().map_err(e)?;

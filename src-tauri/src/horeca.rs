@@ -279,8 +279,8 @@ fn ensure_open(tx: &Connection, order_id: i64) -> Res<()> {
 }
 
 fn add_line(tx: &Transaction, order_id: i64, item_id: i64, qty: i64, note: &str, source: &str, opts: &[i64]) -> Res<()> {
-    if qty <= 0 || qty > 100 {
-        return Err("Quantity must be between 1 and 100".into());
+    if qty <= 0 || qty > db::MAX_QTY {
+        return Err("Quantity must be at least 1".into());
     }
     let item = get_item(tx, item_id)?;
     if item.kind == "service" {
@@ -336,7 +336,7 @@ pub fn set_line_qty(conn: &mut Connection, line_id: i64, qty: i64) -> Res<OrderV
         if kot.is_some() {
             return Err("Item already sent to kitchen. Add a new line instead.".into());
         }
-        tx.execute("UPDATE hrc_order_lines SET qty=?1 WHERE id=?2", params![qty.min(100), line_id]).map_err(e)?;
+        tx.execute("UPDATE hrc_order_lines SET qty=?1 WHERE id=?2", params![qty.min(db::MAX_QTY), line_id]).map_err(e)?;
     }
     tx.commit().map_err(e)?;
     get_order(conn, order_id)
