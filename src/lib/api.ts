@@ -382,6 +382,8 @@ export const v3 = {
   setRolePerms: (role: string, perms: string[]): Promise<void> => call('set_role_perms', { role, perms }),
   licenceInfo: (): Promise<LicenceInfo> => call('licence_info'),
   applyFeatureKey: (key: string): Promise<LicenceInfo> => call('apply_feature_key', { key }),
+  /** Asks the cloud for a new plan key now; the answer says what happened */
+  checkPlanKey: (): Promise<string> => call('check_plan_key'),
   setEdition: (edition: Edition): Promise<void> => call('set_edition', { edition }),
   listMaterials: (): Promise<Material[]> => call('list_materials'),
   saveMaterial: (m: Material): Promise<Material> => call('save_material', { m }),

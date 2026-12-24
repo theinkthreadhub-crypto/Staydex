@@ -464,7 +464,22 @@ export function BillNumbering({ settings, role, notify, onSaved }: { settings: S
 export function PlanFeatures({ role, notify }: { role: string; notify: (m: string) => void }) {
   const [info, setInfo] = useState<LicenceInfo | null>(null)
   const [key, setKey] = useState('')
+  const [check, setCheck] = useState<{ ok: boolean; text: string } | null>(null)
+  const [checking, setChecking] = useState(false)
   useEffect(() => { v3.licenceInfo().then(setInfo).catch((e) => notify(String(e))) }, [notify])
+  const checkNow = async () => {
+    setChecking(true)
+    try {
+      const text = await v3.checkPlanKey()
+      setCheck({ ok: true, text })
+      setInfo(await v3.licenceInfo())
+      await loadFeatures()
+    } catch (err) {
+      setCheck({ ok: false, text: String(err).replace(/^Error: /, '') })
+    } finally {
+      setChecking(false)
+    }
+  }
   const apply = async () => {
     try {
       const i = await v3.applyFeatureKey(key)
@@ -493,8 +508,11 @@ export function PlanFeatures({ role, notify }: { role: string; notify: (m: strin
       <Card className="flex min-w-0 flex-[1_1_340px] flex-col gap-3 p-6">
         <h2 className="text-lg font-extrabold">Feature key</h2>
         <p className="text-sm">Business ID: <b className="num select-all">{info.business_id || '—'}</b> <span className="text-muted-foreground">(owner's mobile)</span></p>
-        <p className="text-xs text-muted-foreground">HoReCa One support makes the key for this Business ID; with Cloud sync on it arrives by itself within 10 minutes. It works on any PC of this business. On a new PC, restore your backup: the features come back with it, or enter the same key again.</p>
+        <p className="text-xs text-muted-foreground">HoReCa One support makes the key for this Business ID; with Cloud sync on it arrives by itself within 2 minutes. It works on any PC of this business. On a new PC, restore your backup: the features come back with it, or enter the same key again.</p>
+        <Button variant="secondary" disabled={role !== 'owner' || checking} onClick={checkNow}>{checking ? 'Checking…' : 'Check for a new key'}</Button>
+        {check && <p className={check.ok ? 'text-sm font-semibold text-success' : 'text-sm font-semibold text-danger'}>{check.text}</p>}
         <Field label="Feature key"><Input value={key} onChange={(e) => setKey(e.target.value)} placeholder="SETU-…" /></Field>
+        {key.trim() !== '' && !/^SETU-/i.test(key.trim()) && <p className="text-xs font-semibold text-danger">This is not a feature key. A feature key starts with SETU- and is long (about 150 letters). Copy it from HoReCa One support.</p>}
         <Button disabled={role !== 'owner' || key.trim().length < 20} onClick={apply}>Apply key</Button>
         {role !== 'owner' && <p className="text-xs text-muted-foreground">Only the owner can apply a key.</p>}
       </Card>

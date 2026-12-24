@@ -226,19 +226,57 @@ pub fn staff_phones(conn: &Connection) -> Vec<String> {
 }
 
 /// Applies the plan key the vendor made in Super Admin for this hotel (only when it is new and genuine).
+/// Checked every 2 minutes; the result goes back to the cloud once, so Super Admin shows "applied" or the reason.
 pub fn plan_key(conn: &mut Connection, cfg: &Config) -> Res<()> {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     let last: u64 = setting(conn, "plan_key_checked").parse().unwrap_or(0);
-    if now.saturating_sub(last) < 600 {
+    if now.saturating_sub(last) < 120 {
         return Ok(());
     }
+    match plan_key_now(conn, cfg) {
+        // a key that cannot apply here (another business…) is logged once, not every 2 minutes
+        Err(m) if setting(conn, "plan_key_reported").ends_with(&format!("|{m}")) && setting(conn, "plan_key_logged") == m => Ok(()),
+        Err(m) => {
+            put(conn, "plan_key_logged", &m)?;
+            Err(m)
+        }
+        Ok(_) => Ok(()),
+    }
+}
+
+/// What a plan key check found (Settings → Plan & features → Check for a new key).
+#[derive(Debug, PartialEq)]
+pub enum PlanCheck {
+    NoKey,
+    UpToDate,
+    Applied,
+}
+
+pub fn plan_key_now(conn: &mut Connection, cfg: &Config) -> Res<PlanCheck> {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     put(conn, "plan_key_checked", &now.to_string())?;
     let r = call(cfg, "/api/relay/plan", &json!({}))?;
-    let key = r["key"].as_str().unwrap_or("");
-    if crate::licence::apply_from_cloud(conn, key)? {
-        db::audit(conn, "plan_key_from_cloud", "features and business type from HoReCa One support")?;
+    let key = r["key"].as_str().unwrap_or("").trim().to_string();
+    if key.is_empty() {
+        return Ok(PlanCheck::NoKey);
     }
-    Ok(())
+    let res = crate::licence::apply_from_cloud(conn, &key);
+    // tell Super Admin once per key and result: applied, or why not (wrong business, not genuine…)
+    let outcome = match &res { Ok(_) => "ok".to_string(), Err(m) => m.clone() };
+    let tag = format!("{}|{}", &key[key.len().saturating_sub(12)..], outcome);
+    if setting(conn, "plan_key_reported") != tag {
+        let rep = json!({ "report": { "keyEnd": &key[key.len().saturating_sub(12)..], "ok": res.is_ok(), "error": if res.is_ok() { String::new() } else { outcome.clone() }, "business": crate::licence::business_id(conn).unwrap_or_default() } });
+        if call(cfg, "/api/relay/plan", &rep).is_ok() {
+            put(conn, "plan_key_reported", &tag)?;
+        }
+    }
+    match res? {
+        true => {
+            db::audit(conn, "plan_key_from_cloud", "features and business type from HoReCa One support")?;
+            Ok(PlanCheck::Applied)
+        }
+        false => Ok(PlanCheck::UpToDate),
+    }
 }
 
 pub fn web_booking(conn: &mut Connection, cfg: &Config) -> Res<()> {
