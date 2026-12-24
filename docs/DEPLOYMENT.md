@@ -22,14 +22,19 @@ Last updated: 11 Dec 2026
 - Most phone changes need **no new APK**: the page (`mobile.html`) comes from the PC (and the cloud copy).
   Update the download link in `src/pages/SettingsPhone.tsx` (`APP_URL`) when a new APK is released.
 
-## Setu Pro Admin app (vendor only, Android)
+## Setu Pro Admin (vendor only): one Super Admin, phone + Windows
 
-- `admin-android/` (Kotlin + Jetpack Compose, package `com.aghanya.setuadmin`) → **Build Setu Pro Admin app**
-  (`build-admin-android.yml`) → release `setu-admin-v<versionName>`, `Setu-Pro-Admin-<ver>.apk`. Bump `versionCode` and
-  `versionName` in `admin-android/app/build.gradle.kts`.
-- Signed with repo secrets `SETU_ADMIN_KEYSTORE` / `SETU_ADMIN_KSPASS` when set; otherwise a one-time key (uninstall
-  the old app before installing a new build).
-- It uses only the cloud's existing Super Admin API (`/api/admin/*`); no cloud change is needed for it.
+- There is **one** Super Admin: the cloud page `/admin` (`hotel-erp/cloud/static/admin.html`). The phone app and the
+  Windows app only show that page in their own window, so every screen (clients, renewals, plan keys and business type,
+  live status, tickets, remote support) is the same everywhere and a cloud deploy updates both at once.
+- Phone: `admin-android/` (Java WebView shell, package `com.aghanya.setuadmin`, bridge `window.SA`: Admin Key in the
+  Android Keystore, app lock, file save / share, haptics) → **Build Setu Pro Admin app** (`build-admin-android.yml`).
+  Bump `versionCode` and `versionName` in `admin-android/app/build.gradle.kts`. Signed with `SETU_ADMIN_KEYSTORE` /
+  `SETU_ADMIN_KSPASS` when set; otherwise a one-time key (uninstall the old app first).
+- Windows: `admin-desktop/` (Tauri, no app commands open to the page) → **Build Setu Pro Admin for Windows**
+  (`build-admin-desktop.yml`). Bump `version` in `admin-desktop/tauri.conf.json` and `Cargo.toml`.
+- Both publish to the same release `setu-admin-v<version>`: `Setu-Pro-Admin-<ver>.apk` and
+  `Setu-Pro-Admin-Setup-<ver>.exe`. Keep the two version numbers equal.
 
 ## Cloud
 

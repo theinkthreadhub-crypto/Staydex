@@ -49,6 +49,7 @@ function MainApp() {
   const [dark, setDark] = useState(false)
   const [toast, setToast] = useState<string | null>(null)
   const [focusSearch, setFocusSearch] = useState(0)
+  const [searchOpen, setSearchOpen] = useState(0)
   const [qrCount, setQrCount] = useState(0)
   const [prefill, setPrefill] = useState<CheckInPrefill | null>(null)
   const [openOrder, setOpenOrder] = useState<RunningView | null>(null)
@@ -154,7 +155,7 @@ function MainApp() {
   useEffect(() => {
     if (phase !== 'app') return
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'F2' || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k')) {
+      if (e.key === 'F2') {
         e.preventDefault()
         setPage('billing')
         setFocusSearch((n) => n + 1)
@@ -282,7 +283,7 @@ function MainApp() {
         onToggleOnline={syncNow}
         dark={dark}
         onToggleDark={toggleDark}
-        onSearch={openBilling}
+        onSearch={() => setSearchOpen((n) => n + 1)}
         onLogout={logout}
         onHome={() => go('dashboard')}
         wa={waState}
@@ -294,7 +295,7 @@ function MainApp() {
         {page === 'billing' && <Billing editNo={nav.opts.edit ?? null} key={nav.opts.edit ? `e${nav.key}` : 'billing'} go={go} items={sellable} nextNo={nextNo} online={online} focusSignal={focusSearch} horeca={horeca} settings={settings} openOrder={openOrder} onTableOpened={() => setOpenOrder(null)} onSaved={refresh} notify={notify} />}
         {page === 'tables' && <Tables items={items} settings={settings} notify={notify} onChanged={refresh} onQrCount={setQrCount} />}
         {page === 'rooms' && <Rooms items={items} settings={settings} prefill={prefill} notify={notify} onChanged={() => { setPrefill(null); refresh() }} />}
-        {page === 'bookings' && <Bookings edition={edition} notify={notify} onCheckIn={(p) => { setPrefill(p); setPage('rooms') }} onOpenTable={openTableFromBooking} />}
+        {page === 'bookings' && <Bookings key={nav.key} initialSearch={nav.opts.search} edition={edition} notify={notify} onCheckIn={(p) => { setPrefill(p); setPage('rooms') }} onOpenTable={openTableFromBooking} />}
         {page === 'kitchen' && <Kitchen notify={notify} />}
         {page === 'inventory' && <Inventory items={items} notify={notify} />}
         {page === 'outlets' && <Outlets owner={role === 'owner'} notify={notify} />}
@@ -302,7 +303,7 @@ function MainApp() {
         {page === 'accounts' && <Accounts key={nav.key} initial={nav.opts} role={role} notify={notify} />}
         {page === 'staff' && <Staff key={nav.key} initial={nav.opts.tab} notify={notify} />}
         {page === 'help' && <Help go={go} />}
-        {page === 'menu' && <Menu items={items} edition={edition} notify={notify} onChanged={refresh} />}
+        {page === 'menu' && <Menu key={nav.key} initialSearch={nav.opts.search} items={items} edition={edition} notify={notify} onChanged={refresh} />}
         {page === 'reports' && <Reports key={nav.key} initial={nav.opts} go={go} edition={edition} role={role} settings={settings} notify={notify} />}
         {page === 'settings' && <Settings key={nav.key} initial={nav.opts.tab} settings={settings} edition={edition} role={role} notify={notify} onSaved={loadSettings} onChanged={refresh} />}
       </main>
@@ -311,7 +312,7 @@ function MainApp() {
       {isDesktop && horeca && <LiveAlerts settings={settings} notify={notify} showKot={settings.popup_kot !== '0'} showQr={has('qr') && settings.popup_qr !== '0'} />}
       <IdleScreen settings={settings} items={items} horeca={horeca} />
       <SupportBand />
-      <KeyboardLayer pages={[...tabs, ...more]} go={go} onNewBill={openBilling} />
+      <KeyboardLayer pages={[...tabs, ...more]} go={go} onNewBill={openBilling} openSearch={searchOpen} />
       <Toast message={toast} />
     </div>
   )

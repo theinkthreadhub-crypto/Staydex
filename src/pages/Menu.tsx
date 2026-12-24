@@ -19,12 +19,12 @@ const noDraft: Draft = { sizes: [], addons: [], parts: [] }
 const rupees = (p: number) => String(Math.round(p) / 100)
 
 /** Add and edit menu items (or goods for retail). */
-export function Menu({ items, edition, notify, onChanged }: { items: Item[]; edition: Edition; notify: (m: string) => void; onChanged: () => void }) {
+export function Menu({ items, edition, notify, onChanged, initialSearch }: { items: Item[]; edition: Edition; notify: (m: string) => void; onChanged: () => void; initialSearch?: string }) {
   const kind = edition === 'retail' ? 'goods' : 'menu'
   const list = items.filter((i) => i.kind === kind)
   const blank = { id: undefined as number | undefined, name: '', cat: kind === 'menu' ? 'Main Course' : 'Grocery', price: '', gst: (kind === 'menu' ? '5' : '18') as (typeof GST)[number], veg: true, incl: remembered() }
   const [f, setF] = useState(blank)
-  const [q, setQ] = useState('')
+  const [q, setQ] = useState(initialSearch ?? '')
   const extras = useExtras()
   const [draft, setDraft] = useState<Draft>(noDraft)
   const [loaded, setLoaded] = useState('')

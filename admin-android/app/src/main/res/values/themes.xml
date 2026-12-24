@@ -1,15 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Setu Pro Admin</string>
-    <color name="bg">#F5F5F7</color>
-    <style name="Theme.Setu" parent="android:Theme.Material.Light.NoActionBar">
-        <item name="android:windowBackground">@color/bg</item>
-        <item name="android:statusBarColor">@android:color/transparent</item>
-        <item name="android:navigationBarColor">@color/bg</item>
+    <color name="brand">#0A84FF</color>
+    <color name="brand_dark">#0F172A</color>
+    <color name="surface">#F7F9FC</color>
+    <color name="white">#FFFFFF</color>
+    <color name="night">#0E0B09</color>
+    <!-- Launch: white window with the logo at once (no blank flash), then the app's own colours -->
+    <style name="AppTheme" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:colorPrimary">@color/brand</item>
+        <item name="android:colorPrimaryDark">@color/night</item>
+        <item name="android:colorAccent">@color/brand</item>
+        <item name="android:statusBarColor">@color/night</item>
+        <item name="android:navigationBarColor">@color/night</item>
+        <item name="android:windowBackground">@drawable/splash</item>
+        <item name="android:windowLightStatusBar">false</item>
     </style>
-    <style name="Theme.Setu.Splash" parent="Theme.SplashScreen">
-        <item name="windowSplashScreenBackground">@color/bg</item>
-        <item name="windowSplashScreenAnimatedIcon">@drawable/splash_logo</item>
-        <item name="postSplashScreenTheme">@style/Theme.Setu</item>
+    <style name="Dialog" parent="@android:style/Theme.Material.Dialog.Alert">
+        <item name="android:colorAccent">@color/brand</item>
     </style>
 </resources>

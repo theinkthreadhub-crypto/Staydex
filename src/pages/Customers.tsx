@@ -25,7 +25,7 @@ export function Customers({ notify, initial, settings, go }: { notify: (m: strin
         </div>
         <Segmented options={TABS} value={tab} onChange={setTab} className="ml-auto min-w-[440px]" />
       </header>
-      {tab === 'Customers' && <CustomerList notify={notify} settings={settings} go={go} />}
+      {tab === 'Customers' && <CustomerList notify={notify} settings={settings} go={go} initialSearch={initial?.search} />}
       {tab === 'Dues' && <Dues notify={notify} />}
       {tab === 'Offers' && <Offers notify={notify} settings={settings} />}
       {tab === 'Feedback' && <FeedbackView notify={notify} />}
@@ -33,9 +33,9 @@ export function Customers({ notify, initial, settings, go }: { notify: (m: strin
   )
 }
 
-function CustomerList({ notify, settings, go }: { notify: (m: string) => void; settings: Settings; go: Go }) {
+function CustomerList({ notify, settings, go, initialSearch }: { notify: (m: string) => void; settings: Settings; go: Go; initialSearch?: string }) {
   const [view, setView] = useState<string | null>(null)
-  const [q, setQ] = useState('')
+  const [q, setQ] = useState(initialSearch ?? '')
   const [rows, setRows] = useState<Customer[]>([])
   const [sel, setSel] = useState<CustomerInput | null>(null)
   const [selInfo, setSelInfo] = useState<Customer | null>(null)

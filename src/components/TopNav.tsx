@@ -64,7 +64,7 @@ export function TopNav({ shopName, logo, userName, role, tabs, more, page, onNav
         </nav>
 
         <div className="ml-auto flex items-center gap-2">
-          <button onClick={onSearch} aria-label="Search and new bill (Ctrl K)" title="Search · Ctrl K" className="flex h-9 cursor-pointer items-center gap-2 rounded-full bg-muted px-3.5 text-[13px] text-muted-foreground hover:text-foreground">
+          <button onClick={onSearch} aria-label="Search everything (Ctrl K)" title="Search · Ctrl K" className="flex h-9 cursor-pointer items-center gap-2 rounded-full bg-muted px-3.5 text-[13px] text-muted-foreground hover:text-foreground">
             <Search className="size-4" aria-hidden /> <Kbd className="hidden whitespace-nowrap bg-card 2xl:inline">Ctrl K</Kbd>
           </button>
           <button

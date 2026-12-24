@@ -1,0 +1,20 @@
+[package]
+name = "setu-pro-admin"
+version = "2.0.0"
+description = "Setu Pro Admin: the Super Admin for HoReCa One (vendor only)"
+authors = ["Aghanya Devanya Enterprises"]
+edition = "2021"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2.13", features = [] }
+tauri-plugin-opener = "2"
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "abort"
+strip = true

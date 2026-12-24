@@ -119,7 +119,7 @@ entrance "pop" 260 ms fade + 6 px rise, cards stagger 40 ms · toast 220 ms · b
 ## 4. Layout
 
 - **Top bar** (sticky glass, 1 px bottom line): logo tile + name + business name · grey pill track of tabs
-  (active = white pill, pink count badge) · **More ▾** dropdown · right: search pill (Ctrl K), sync pill
+  (active = white pill, pink count badge) · **More ▾** dropdown · right: search pill (Ctrl K: searches everything), sync pill
   (green Synced / orange Offline · n), dark-mode button, user pill (name, role, lock).
 - **Page header:** small grey context line → 34 px title → actions right (primary button or segmented tabs).
   Date-range bar under it where periods matter: Today · Yesterday · Last 7 days · This month · Last 30 days ·
@@ -163,7 +163,7 @@ user's role does not include it.
 
 ## 6. Behaviour rules
 
-- Keys: F2/Ctrl K search · Enter add · F3 customer · F4 KOT · F6 discount · F10 charge/settle/update ·
+- Keys: F2 search · Enter add · F3 customer · F4 KOT · F6 discount · F10 charge/settle/update ·
   Enter confirm · Esc close/back.
 - Every number opens its detail; every list row opens its record.
 - Save → Finish dialog; destructive actions (cancel bill, cancel order, edit bill) need a typed reason inline;
@@ -253,9 +253,10 @@ WhatsApp / New bill), More (profile, Menu sold-out switches, connection, help, s
 | Online check-in | Bookings → list row of a room booking: secondary small "Check-in link" button (Link2 icon) before Check in; the grey detail line adds "check-in link sent" / "online check-in received". The guest's page `/ci/<HOTEL>/<token>` is the same card style as the cloud booking page (cloud repo, `checkin-page.html`) |
 | Owner reports | Reports → segmented tab "Owner reports": a `Segmented` of six reports, a grey note line, a row of four stat cards (13 px grey label, 26 px bold number, red / green only for a problem / profit), then table cards: bold 15 px title, neutral count badge, ghost "Excel (CSV)" on the right, the standard muted head row and a bold total row. Read-only; cashiers see a note instead |
 | Table booking card | Bookings → List: a card like Online booking (Globe icon, grey text, warning strip without cloud, 3-column grid Opens / Closes / One sitting, note field, two `Toggle`s, link row with copy, secondary Save). The guest page `/table/<HOTEL>` is the same card style as the cloud check-in page (cloud repo `table-page.html`) |
+| Bookings list | One list of every booking from yesterday on, of any date (no 7 / 30 day switch), grouped by day; a search field (guest or mobile) sits where the switch was; while searching, the past year is included |
 | Booked table tile | Tables screen: a free table with a booking in the next 3 hours shows a small `Booked` pill top-left (warning-soft, like the QR pill top-right) and the line "Booked 8:00 PM · Ravi (4)" in warning text in place of "Free · N seats" |
 | Business type card (locked) | Settings → Business: after setup the type buttons and "Change business type" are always disabled with the support line; the type changes only with the plan key from Super Admin |
-| Keyboard | Alt + 1…9 open the top-bar screens (tab tooltips say so); Ctrl + G opens "Go to" (centered dialog like Help: search field with Esc chip, rows with the group on the right, muted selected row, footer with key chips); F1 opens "Keyboard shortcuts" (two columns of rows with `Kbd` chips). Rows, tiles and cards with a click get `tabindex` and open with Enter / Space, ↑ ↓ move between rows; `Segmented` moves with ← → Home End. A 2 px primary outline shows only on keyboard focus |
+| Keyboard | Alt + 1…9 open the top-bar screens (tab tooltips say so); Ctrl + K, Ctrl + G or the search pill open "Search" (screens and settings, then customers, items, bills, bookings, guests, rooms and tables found in the data) (centered dialog like Help: search field with Esc chip, rows with the group on the right, muted selected row, footer with key chips); F1 opens "Keyboard shortcuts" (two columns of rows with `Kbd` chips). Rows, tiles and cards with a click get `tabindex` and open with Enter / Space, ↑ ↓ move between rows; `Segmented` moves with ← → Home End. A 2 px primary outline shows only on keyboard focus |
 | Automatic messages | Settings → WhatsApp: a card under the WhatsApp card (Zap icon, grey text), one `Toggle` per message kind with its fields in 2- or 3-column grids shown only when on, secondary Save. Customers → segmented tab "Feedback": `DateRange`, three stat cards, the standard table card with a success / warning / danger star badge. The guest rating page `/fb/<HOTEL>/<token>` is the same card style as the cloud check-in page |
 
 ---

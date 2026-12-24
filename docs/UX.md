@@ -9,7 +9,7 @@ follow them.
 
 | Who | Flow |
 | --- | --- |
-| Cashier | Counter: search (F2 / Ctrl K) → Enter adds → F6 discount → F10 Charge → Finish dialog (WhatsApp · KOT · Print, remembered) |
+| Cashier | Counter: search (F2) → Enter adds → F6 discount → F10 Charge → Finish dialog (WhatsApp · KOT · Print, remembered) |
 | Waiter | Tables → table → items → Send KOT (F4) · on the phone: Tables → table → Add → Send KOT (prints at the counter) |
 | Owner | Overview: every number opens its detail · Reports → Day Book / Bill register (All bills, Sale bills only, Cancelled & deleted; PDF, Excel, WhatsApp) · phone: Home, Bills, Menu, Me |
 | Owner, shop PC off | Phone app opens in PC-off mode: last numbers, New bill (APP series), Bills; returns to the full app by itself when the PC is back |
@@ -19,7 +19,7 @@ follow them.
 
 ## Rules
 
-- Keyboard first on the desktop: F2/Ctrl K search · Enter add · F3 customer · F4 KOT · F6 discount · F10 charge ·
+- Keyboard first on the desktop: F2 search · Ctrl K search everything · Enter add · F3 customer · F4 KOT · F6 discount · F10 charge ·
   Esc close. The key shows as a chip on its button.
 - Every number and every list row opens its detail.
 - Every action ends in a toast; errors say what to do in one plain English sentence.

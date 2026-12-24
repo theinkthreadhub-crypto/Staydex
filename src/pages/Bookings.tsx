@@ -20,10 +20,10 @@ const dayTitle = (d: string) => {
 }
 
 /** Advance bookings: tables (with time and party size) and rooms (with nights). */
-export function Bookings({ edition, notify, onCheckIn, onOpenTable }: { edition: Edition; notify: (m: string) => void; onCheckIn: (p: CheckInPrefill) => void; onOpenTable: (tableId: number) => void }) {
+export function Bookings({ edition, notify, onCheckIn, onOpenTable, initialSearch }: { initialSearch?: string; edition: Edition; notify: (m: string) => void; onCheckIn: (p: CheckInPrefill) => void; onOpenTable: (tableId: number) => void }) {
   const hotel = edition === 'hotel'
   const [list, setList] = useState<Reservation[]>([])
-  const [days, setDays] = useState(7)
+  const [search, setSearch] = useState(initialSearch ?? '')
   const [tables, setTables] = useState<TableView[]>([])
   const [rooms, setRooms] = useState<RoomView[]>([])
   const blank = (): ResvInput & { date: string; time: string; advanceRs: string; rooms: number[]; rateRs: string } => ({
@@ -44,7 +44,9 @@ export function Bookings({ edition, notify, onCheckIn, onOpenTable }: { edition:
   }, [hotel, firstRoom, f.date, f.nights])
   const [calKey, setCalKey] = useState(0)
 
-  const load = useCallback(() => v3.listReservations(shift(-1), shift(days)).then(setList).catch((e) => notify(String(e))), [days, notify])
+  // every booking from yesterday on, of any date; while searching, also the past year
+  const searching = search.trim() !== ''
+  const load = useCallback(() => v3.listReservations(shift(searching ? -365 : -1), shift(3650)).then(setList).catch((e) => notify(String(e))), [searching, notify])
   useEffect(() => { load() }, [load])
   useEffect(() => {
     v2.listTables().then(setTables).catch(() => {})
@@ -99,7 +101,9 @@ export function Bookings({ edition, notify, onCheckIn, onOpenTable }: { edition:
     if (r.table_id) onOpenTable(r.table_id)
   }
 
-  const groups = list.reduce<Record<string, Reservation[]>>((g, r) => { (g[r.start_at.slice(0, 10)] ??= []).push(r); return g }, {})
+  const words = search.toLowerCase().split(/\s+/).filter(Boolean)
+  const shownList = list.filter((r) => words.every((w) => `${r.guest} ${r.phone} ${r.note}`.toLowerCase().includes(w)))
+  const groups = shownList.reduce<Record<string, Reservation[]>>((g, r) => { (g[r.start_at.slice(0, 10)] ??= []).push(r); return g }, {})
   const upcoming = list.filter((r) => r.status === 'booked' && r.start_at.slice(0, 10) >= today()).length
 
   return (
@@ -110,7 +114,7 @@ export function Bookings({ edition, notify, onCheckIn, onOpenTable }: { edition:
           <h1 className="mt-1 text-[34px] leading-tight font-extrabold tracking-[-0.035em]">Bookings</h1>
         </div>
         {hotel && <Segmented options={(has('banquet') ? ['Calendar', 'List', 'Banquet'] : ['Calendar', 'List']) as ('Calendar' | 'List' | 'Banquet')[]} value={view} onChange={setView} className="ml-auto min-w-[300px]" />}
-        {view === 'List' && <Segmented options={['Next 7 days', 'Next 30 days'] as const} value={days === 7 ? 'Next 7 days' : 'Next 30 days'} onChange={(v) => setDays(v === 'Next 7 days' ? 7 : 30)} className={cn('min-w-[280px]', !hotel && 'ml-auto')} />}
+        {view === 'List' && <Input aria-label="Search bookings" placeholder="Search guest or mobile" value={search} onChange={(e) => setSearch(e.target.value)} className={cn('w-[280px]', !hotel && 'ml-auto')} />}
       </header>
       <div className="flex flex-wrap items-start gap-5">
         {view === 'Banquet' && <div className="w-full"><Banquet notify={notify} /></div>}
@@ -143,7 +147,7 @@ export function Bookings({ edition, notify, onCheckIn, onOpenTable }: { edition:
               ))}
             </Card>
           ))}
-          {!list.length && <Card className="p-10 text-center text-sm text-muted-foreground">No bookings in this period.</Card>}
+          {!shownList.length && <Card className="p-10 text-center text-sm text-muted-foreground">{searching ? 'No booking matches this search.' : 'No upcoming bookings. Add one with New booking.'}</Card>}
         </div>
 
         <Card className={cn('flex min-w-0 flex-[1_1_340px] max-w-[440px] flex-col gap-3 p-6', view === 'Banquet' && 'hidden')}>

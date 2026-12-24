@@ -31,11 +31,11 @@ Last updated: 11 Dec 2026
 - Monthly: check the Error log of active clients, old installs (Settings → Updates), licence / feature keys due.
 - **Selling a plan:** Super Admin → hotel → **Features & type**: choose Shop / Restaurant / Hotel, tick the features the client paid for, check the Business ID (owner's mobile, shown on the PC in Settings → Plan & features) → **Make key & send**. With Cloud sync on the PC switches it on within 10 minutes; offline clients: copy the key and enter it in Settings → Plan & features (or `tools/feature_key.py --type …`). Without a key only basic runs. Before giving 0.9.2 to an existing client, send their key first (else their extra modules stop until it arrives).
 - Phone: when a staff member leaves, remove the user (all their phones are signed out).
-- **Setu Pro Admin app** (vendor's phone): Home = money collected in 30 days, live PCs, renewals due, PCs not
+- **Setu Pro Admin** (vendor's phone app and Windows app, the same screens as the `/admin` page): Home = money collected in 30 days, live PCs, renewals due, PCs not
   syncing, errors, tickets. Client → call / WhatsApp, renewal reminder, Renew (days + amount received, recorded once
   even on a double tap) or a renewal key for an offline PC, Features & type (plan key), payments, suspend / activate.
   New client (with internet: login card on WhatsApp; offline PC: Install ID + licence key). Support = client tickets
-  with reply / resolve. More → Activity log, clear Admin Key locks, phone lock on/off.
+  with reply / resolve. Remote support from the client's sheet. More → Activity log, clear Admin Key locks, phone lock on/off.
 - Keep these docs and `../DESIGN.md` §9 up to date in the same commit as the change.
 
 ## Known gaps (as of 16 Dec 2026)

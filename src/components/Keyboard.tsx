@@ -1,6 +1,7 @@
 import { CornerDownLeft, Keyboard as KeyboardIcon, Search, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { cn } from '../lib/utils'
+import { v3, type SearchHit } from '../lib/api'
 import type { Go } from '../lib/nav'
 import type { Tab } from './TopNav'
 import { Kbd } from './ui'
@@ -13,7 +14,7 @@ const SETTINGS = ['Printing', 'WhatsApp', 'Backup', 'Bulk upload', 'QR ordering'
 
 /** The shortcuts listed in the F1 help (billing keys are handled by the billing screen). */
 const HELP: [string, [string, string][]][] = [
-  ['Anywhere', [['Alt + 1 … 9', 'Open the screens in the top bar, in order'], ['Ctrl + G', 'Go to any screen, report or setting by typing its name'], ['F2 or Ctrl + K', 'New bill: search an item'], ['F1', 'This list'], ['Tab / Shift + Tab', 'Next / previous button, field or row'], ['Enter or Space', 'Open the selected row, card or button'], ['↑ ↓ in a list', 'Previous / next row'], ['← → on tabs', 'Previous / next tab'], ['Esc', 'Close a window or go back']]],
+  ['Anywhere', [['Alt + 1 … 9', 'Open the screens in the top bar, in order'], ['Ctrl + K or Ctrl + G', 'Search customers, items, bills, bookings, guests, rooms and tables, or go to any screen, report or setting'], ['F2', 'New bill: search an item'], ['F1', 'This list'], ['Tab / Shift + Tab', 'Next / previous button, field or row'], ['Enter or Space', 'Open the selected row, card or button'], ['↑ ↓ in a list', 'Previous / next row'], ['← → on tabs', 'Previous / next tab'], ['Esc', 'Close a window or go back']]],
   ['Billing', [['F2', 'Search item'], ['F3', 'Customer'], ['F4', 'Send KOT'], ['F6', 'Discount'], ['F10', 'Charge (save the bill)'], ['Enter', 'Confirm'], ['Esc', 'Back']]],
 ]
 
@@ -38,9 +39,12 @@ const typing = (t: EventTarget | null) => {
  * Keyboard layer for the whole app: Alt + number for the top-bar screens, Ctrl + G "Go to", F1 shortcut list,
  * Enter / Space on rows and cards, arrow keys between rows. Mounted once in App.
  */
-export function KeyboardLayer({ pages, go, onNewBill }: { pages: Tab[]; go: Go; onNewBill: () => void }) {
+export function KeyboardLayer({ pages, go, onNewBill, openSearch = 0 }: { pages: Tab[]; go: Go; onNewBill: () => void; openSearch?: number }) {
   const [palette, setPalette] = useState(false)
   const [help, setHelp] = useState(false)
+
+  // the search box in the top bar opens the same box
+  useEffect(() => { if (openSearch > 0) { setPalette(true); setHelp(false) } }, [openSearch])
 
   // rows and cards with a click become reachable with Tab
   useEffect(() => {
@@ -55,7 +59,7 @@ export function KeyboardLayer({ pages, go, onNewBill }: { pages: Tab[]; go: Go; 
       if (e.defaultPrevented) return
       const k = e.key
       if (k === 'F1') { e.preventDefault(); setHelp((h) => !h); setPalette(false); return }
-      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && k.toLowerCase() === 'g') { e.preventDefault(); setPalette(true); setHelp(false); return }
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && (k.toLowerCase() === 'g' || k.toLowerCase() === 'k')) { e.preventDefault(); setPalette(true); setHelp(false); return }
       if (e.altKey && !e.ctrlKey && /^[1-9]$/.test(k)) {
         const p = pages[Number(k) - 1]
         if (p) { e.preventDefault(); go(p.id) }
@@ -91,25 +95,52 @@ export function KeyboardLayer({ pages, go, onNewBill }: { pages: Tab[]; go: Go; 
 
   return (
     <>
-      {palette && <Palette cmds={cmds} onClose={() => setPalette(false)} />}
+      {palette && <Palette cmds={cmds} pages={pages} go={go} onClose={() => setPalette(false)} />}
       {help && <ShortcutHelp onClose={() => setHelp(false)} />}
     </>
   )
 }
 
-function Palette({ cmds, onClose }: { cmds: Cmd[]; onClose: () => void }) {
+const HIT_GROUP: Record<SearchHit['kind'], string> = { customer: 'Customer', item: 'Item', bill: 'Bill', booking: 'Booking', guest: 'Guest', room: 'Room', table: 'Table' }
+
+/** Where a search result opens. */
+function hitCmd(h: SearchHit, pages: Tab[], go: Go): Cmd | null {
+  const has = (id: string) => pages.some((p) => p.id === id)
+  const label = h.sub ? `${h.label} · ${h.sub}` : h.label
+  const group = HIT_GROUP[h.kind]
+  const to = (page: Parameters<Go>[0], opts?: Parameters<Go>[1]) => (has(page) ? { label, group, run: () => go(page, opts) } : null)
+  switch (h.kind) {
+    case 'customer': return to('customers', { tab: 'Customers', search: h.key })
+    case 'item': return to('menu', { search: h.key })
+    case 'bill': return to('reports', { tab: 'Bill register', open: h.key, search: h.key })
+    case 'booking': return to('bookings', { search: h.key })
+    case 'guest': case 'room': return to('rooms')
+    case 'table': return to('tables')
+  }
+}
+
+function Palette({ cmds, pages, go, onClose }: { cmds: Cmd[]; pages: Tab[]; go: Go; onClose: () => void }) {
   const [q, setQ] = useState('')
   const [i, setI] = useState(0)
+  const [hits, setHits] = useState<SearchHit[]>([])
   const listRef = useRef<HTMLDivElement>(null)
+  // customers, items, bills, bookings… from the database, a moment after typing stops
+  useEffect(() => {
+    if (q.trim().length < 2) { setHits([]); return }
+    const t = setTimeout(() => v3.globalSearch(q).then(setHits).catch(() => setHits([])), 180)
+    return () => clearTimeout(t)
+  }, [q])
   const shown = useMemo(() => {
     const words = q.toLowerCase().split(/\s+/).filter(Boolean)
-    return cmds.filter((c) => words.every((w) => `${c.label} ${c.group}`.toLowerCase().includes(w))).slice(0, 40)
-  }, [q, cmds])
+    const screens = cmds.filter((c) => words.every((w) => `${c.label} ${c.group}`.toLowerCase().includes(w)))
+    const found = hits.map((h) => hitCmd(h, pages, go)).filter((c): c is Cmd => !!c)
+    return [...screens.slice(0, words.length ? 8 : 40), ...found].slice(0, 60)
+  }, [q, cmds, hits, pages, go])
   useEffect(() => setI(0), [q])
   useEffect(() => { listRef.current?.querySelector<HTMLElement>(`[data-i="${i}"]`)?.scrollIntoView({ block: 'nearest' }) }, [i])
   const run = (c?: Cmd) => { if (!c) return; onClose(); c.run() }
   return (
-    <div className="fixed inset-0 z-[60] flex items-start justify-center bg-black/40 p-4 pt-[12vh] backdrop-blur-sm" role="dialog" aria-modal="true" aria-label="Go to" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div className="fixed inset-0 z-[60] flex items-start justify-center bg-black/40 p-4 pt-[12vh] backdrop-blur-sm" role="dialog" aria-modal="true" aria-label="Search" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="animate-pop w-full max-w-[560px] overflow-hidden rounded-3xl bg-card shadow-[0_24px_80px_-12px_rgba(0,0,0,.45)]">
         <div className="flex items-center gap-3 border-b px-5">
           <Search className="size-5 text-muted-foreground" aria-hidden />
@@ -123,8 +154,8 @@ function Palette({ cmds, onClose }: { cmds: Cmd[]; onClose: () => void }) {
               else if (e.key === 'Enter') { e.preventDefault(); run(shown[i]) }
               else if (e.key === 'Escape') { e.preventDefault(); onClose() }
             }}
-            placeholder="Go to… type a screen, report or setting"
-            aria-label="Go to"
+            placeholder="Search customers, items, bills, bookings… or a screen"
+            aria-label="Search"
             className="h-14 flex-1 bg-transparent text-[15px] outline-none placeholder:text-muted-foreground"
           />
           <Kbd>Esc</Kbd>
@@ -132,7 +163,7 @@ function Palette({ cmds, onClose }: { cmds: Cmd[]; onClose: () => void }) {
         <div ref={listRef} className="max-h-[52vh] overflow-y-auto p-2" role="listbox">
           {shown.map((c, n) => (
             <button
-              key={`${c.group}|${c.label}`}
+              key={`${c.group}|${c.label}|${n}`}
               data-i={n}
               role="option"
               aria-selected={n === i}
@@ -140,8 +171,8 @@ function Palette({ cmds, onClose }: { cmds: Cmd[]; onClose: () => void }) {
               onClick={() => run(c)}
               className={cn('flex w-full cursor-pointer items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm', n === i && 'bg-muted')}
             >
-              <span className="font-semibold">{c.label}</span>
-              <span className="ml-auto text-xs text-muted-foreground">{c.group}</span>
+              <span className="min-w-0 truncate font-semibold">{c.label}</span>
+              <span className="ml-auto shrink-0 text-xs text-muted-foreground">{c.group}</span>
               {n === i && <CornerDownLeft className="size-4 text-muted-foreground" aria-hidden />}
             </button>
           ))}

@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "No app commands are open to the cloud page: it is a normal web page inside a window.",
+  "windows": [],
+  "permissions": []
+}

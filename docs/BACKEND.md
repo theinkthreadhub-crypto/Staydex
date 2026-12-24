@@ -35,6 +35,7 @@ modules below. One SQLite connection behind a mutex for commands; background thr
 | `precheck.rs` | Online check-in: link token (cloud keeps its hash), WhatsApp message, `pull` from the cloud with `clean` of untrusted input (JPEG only, ≤ 3 MB), `view` for the check-in form |
 | `owner.rs` | Owner reports, read-only: cancellations / voids, purchase summary, consumption and wastage, item profit, dues ageing, simple P&L. Dates on ISO timestamps are compared with `substr(x,1,10)` (never `date()`, which shifts to UTC) |
 | `auto.rs` | Automatic WhatsApp messages: owner alerts (`on_audit`, `on_bill`), feedback links and ratings, daily greetings and "we miss you", hotel welcome; every send goes through the WhatsApp queue and none stops the bill, cancel or check-in it belongs to |
+| `search.rs` | Top-bar search (Ctrl + K): customers, items, bills, bookings, guests, rooms and tables matching the words typed, each kind only when the role may open it; `%` and `_` are plain letters |
 | `loadtest.rs` | 10-year load test (tests only, run by hand) |
 | `wa.rs` | WhatsApp bridge process and outbox worker (text and documents) |
 

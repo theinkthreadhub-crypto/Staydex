@@ -224,6 +224,8 @@ export function reportError(source: string, err: unknown, detail = '') {
 }
 export const invokeRaw = call
 
+export type SearchHit = { kind: 'customer' | 'item' | 'bill' | 'booking' | 'guest' | 'room' | 'table'; key: string; label: string; sub: string }
+
 export const v2 = {
   saveSettingsAny: (values: Settings): Promise<void> => api.saveSettings(values),
   hasUsers: (): Promise<boolean> => (isDesktop ? invoke('has_users') : delay(true)),
@@ -447,6 +449,8 @@ export const v3 = {
   removeDocument: (id: number): Promise<void> => call('remove_document', { id }),
 
   listCustomers: (search: string, limit = 100, offset = 0): Promise<Customer[]> => call('list_customers', { search, limit, offset }),
+  /** Top-bar search (Ctrl + K): customers, items, bills, bookings, guests, rooms, tables */
+  globalSearch: (q: string): Promise<SearchHit[]> => call('global_search', { q }),
   findCustomer: (phone: string): Promise<Customer | null> => (isDesktop ? invoke('find_customer', { phone }) : delay(null)),
   saveCustomer: (input: CustomerInput): Promise<void> => call('save_customer', { input }),
   customerBills: (phone: string, name: string): Promise<{ no: string; day: string; total: number; mode: string }[]> => call('customer_bills', { phone, name }),
