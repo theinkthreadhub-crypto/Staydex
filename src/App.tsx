@@ -3,6 +3,7 @@ import { Toast } from './components/Toast'
 import { LiveAlerts } from './components/LiveAlerts'
 import { IdleScreen } from './components/IdleScreen'
 import { SupportBand } from './components/RemoteSupport'
+import { PlanBanner } from './components/PlanBanner'
 import { KeyboardLayer } from './components/Keyboard'
 import { HelpDialog, HELPLINE_TEXT } from './components/HelpDialog'
 import { play, setSoundMuted } from './lib/sound'
@@ -290,6 +291,7 @@ function MainApp() {
         onWhatsApp={() => go('settings', { tab: 'WhatsApp' })}
         session={fySession()}
       />
+      <PlanBanner onRenew={() => go('settings', { tab: 'Plan & features' })} />
       <main className="mx-auto max-w-[1400px] min-[1700px]:max-w-[1640px] px-6 pt-8 pb-16">
         {page === 'dashboard' && <Dashboard stats={stats} bills={bills} settings={{ ...settings, owner_name: user?.name ?? settings.owner_name }} horeca={horeca} onNewBill={openBilling} onOpenOrder={(r) => { setOpenOrder(r); setPage('billing') }} onTables={() => setPage('tables')} go={go} />}
         {page === 'billing' && <Billing editNo={nav.opts.edit ?? null} key={nav.opts.edit ? `e${nav.key}` : 'billing'} go={go} items={sellable} nextNo={nextNo} online={online} focusSignal={focusSearch} horeca={horeca} settings={settings} openOrder={openOrder} onTableOpened={() => setOpenOrder(null)} onSaved={refresh} notify={notify} />}

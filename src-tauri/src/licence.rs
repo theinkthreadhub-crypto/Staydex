@@ -5,7 +5,11 @@
 //! Key = "SETU-" + Base32(13-byte payload + 64-byte signature);
 //!   kind 8: payload = [1, 8, mask(2), sha256(business id)[0..4], random(3), issued day(2)]                (features only)
 //!   kind 9: payload = [1, 9, mask(2), sha256(business id)[0..4], edition(1), random(2), issued day(2)]   (+ business type)
-//!   edition: 1 retail, 2 restaurant, 3 hotel, 0 = keep the current one.
+//!   kind 10: payload = [1, 10, mask(2), sha256(business id)[0..4], edition(1), valid till day(2), issued day(2)]
+//!            (a subscription: billing stops after the last day until a new key is entered)
+//!   edition: 1 retail, 2 restaurant, 3 hotel, 0 = keep the current one. Days are counted from 1 Jan 2026 (IST).
+//! Kind 8 and 9 keys have no end date (lifetime). Without any key a new install runs a 30-day trial of the basic
+//! software; installs that were set up before subscriptions keep the basic software (owner rule, Dec 2026).
 //! Without a key only the basic software runs: billing, tables and KOT, menu, customers, reports, printing, backups.
 //! The business ID is the owner's mobile number, so the same key works on a new PC, and the switched features
 //! travel inside every backup (they are settings in the database).
@@ -47,6 +51,16 @@ pub const EDITIONS: &[&str] = &["", "retail", "restaurant", "hotel"];
 
 #[derive(Serialize)]
 pub struct LicenceInfo {
+    /// last day of the plan (e.g. "24 Jan 2027"), '' = no end date
+    pub valid_until: String,
+    /// days left of the plan or the trial (None = no end date)
+    pub days_left: Option<i64>,
+    /// billing is stopped: the reason (plan ended, trial over, locked by support, PC date wrong)
+    pub blocked: String,
+    /// a warning to show at the top (plan ends soon, message from support)
+    pub warning: String,
+    /// running on the free trial (no key yet)
+    pub trial: bool,
     /// owner's mobile number: the ID the vendor signs feature keys for
     pub business_id: String,
     pub features: Vec<(String, String, bool)>,
@@ -113,13 +127,112 @@ pub fn need(conn: &Connection, feature: &str) -> Res<()> {
 
 pub fn info(conn: &Connection) -> Res<LicenceInfo> {
     let m = mask(conn)?;
+    let g = gate(conn);
     Ok(LicenceInfo {
+        valid_until: g.until.map(day_text).unwrap_or_default(),
+        days_left: g.days_left,
+        blocked: g.blocked.unwrap_or_default(),
+        warning: g.warning.unwrap_or_default(),
+        trial: g.trial,
         business_id: business_id(conn)?,
         features: FEATURES.iter().enumerate().map(|(i, f)| (f.0.to_string(), f.1.to_string(), m & (1 << i) != 0 || on(conn, f.0))).collect(),
         key_applied: key_applied(conn),
         edition: setting(conn, "feature_edition")?.unwrap_or_default(),
         edition_locked: edition_locked(conn),
     })
+}
+
+// ---------------------------------------------------------------- subscription: end date, trial, vendor lock
+
+pub const TRIAL_DAYS: i64 = 30;
+const HELP: &str = "HoReCa One support (92772 08955)";
+
+/// Today as a key day (days from 1 Jan 2026, India time).
+pub fn today() -> u16 {
+    let ist = chrono::Utc::now() + chrono::Duration::minutes(330);
+    let start = chrono::NaiveDate::from_ymd_opt(2026, 1, 1).unwrap();
+    (ist.date_naive() - start).num_days().clamp(0, u16::MAX as i64) as u16
+}
+
+pub fn day_text(d: u16) -> String {
+    (chrono::NaiveDate::from_ymd_opt(2026, 1, 1).unwrap() + chrono::Duration::days(d as i64)).format("%-d %b %Y").to_string()
+}
+
+fn put(conn: &Connection, k: &str, v: &str) {
+    let _ = conn.execute("INSERT INTO settings(key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value", params![k, v]);
+}
+
+pub struct Gate {
+    pub blocked: Option<String>,
+    pub warning: Option<String>,
+    pub until: Option<u16>,
+    pub days_left: Option<i64>,
+    pub trial: bool,
+}
+
+/// May this PC make bills now? Plan end date, free trial, support's lock / suspend, and a PC date set back.
+pub fn gate(conn: &Connection) -> Gate {
+    let get = |k: &str| setting(conn, k).ok().flatten().unwrap_or_default();
+    let now = today();
+    let mut g = Gate { blocked: None, warning: None, until: None, days_left: None, trial: false };
+    // the date on this PC must not go back (that would stretch a plan or a trial)
+    let seen: u16 = get("clock_max").parse().unwrap_or(0);
+    if now + 1 < seen {
+        g.blocked = Some(format!("The date on this PC is behind ({}). Set the correct date and time in Windows, then open HoReCa One again.", (chrono::Utc::now() + chrono::Duration::minutes(330)).format("%-d %b %Y")));
+        return g;
+    }
+    if now > seen {
+        put(conn, "clock_max", &now.to_string());
+    }
+    // support's switch through the cloud (Super Admin → Lock / Warning / Suspend)
+    let lock_msg = get("vendor_lock_msg");
+    match get("vendor_lock").as_str() {
+        "2" => g.blocked = Some(if lock_msg.is_empty() { format!("HoReCa One is locked by support. Contact {HELP}.") } else { lock_msg.clone() }),
+        "1" => g.warning = Some(if lock_msg.is_empty() { format!("Message from {HELP}.") } else { lock_msg.clone() }),
+        _ => {}
+    }
+    if get("vendor_status") == "suspended" {
+        g.blocked = Some(format!("This account is suspended. Contact {HELP}."));
+    }
+    if key_applied(conn) {
+        if let Ok(u) = get("feature_until").parse::<u16>() {
+            g.until = Some(u);
+            let left = u as i64 - now as i64;
+            g.days_left = Some(left.max(0));
+            if left < 0 {
+                g.blocked.get_or_insert(format!("Your HoReCa One plan ended on {}. Renew with {HELP} and enter the new key in Settings → Plan & features. Your data is safe; reports and backups still open.", day_text(u)));
+            } else if left <= 7 && g.warning.is_none() {
+                g.warning = Some(format!("Your HoReCa One plan ends {} ({}). Renew with {HELP} to keep billing.", if left == 0 { "today".into() } else { format!("in {left} days") }, day_text(u)));
+            }
+        }
+    } else if get("basic_free") != "1" {
+        // no key yet: the free trial, counted from the first day this PC ran
+        let start: u16 = match get("trial_start").parse() {
+            Ok(d) => d,
+            Err(_) => {
+                put(conn, "trial_start", &now.to_string());
+                now
+            }
+        };
+        g.trial = true;
+        let left = start as i64 + TRIAL_DAYS - 1 - now as i64;
+        g.days_left = Some(left.max(0));
+        g.until = Some((start as i64 + TRIAL_DAYS - 1) as u16);
+        if left < 0 {
+            g.blocked.get_or_insert(format!("The free trial ended on {}. Ask {HELP} for your plan key and enter it in Settings → Plan & features. Your data is safe.", day_text(start + TRIAL_DAYS as u16 - 1)));
+        } else if left <= 7 && g.warning.is_none() {
+            g.warning = Some(format!("Free trial: {} left. Ask {HELP} for your plan key.", if left == 0 { "last day".to_string() } else { format!("{left} days") }));
+        }
+    }
+    g
+}
+
+/// Stops a new bill when the plan does not allow billing now (the reason in plain words).
+pub fn billing_allowed(conn: &Connection) -> Res<()> {
+    match gate(conn).blocked {
+        Some(m) => Err(m),
+        None => Ok(()),
+    }
 }
 
 fn b32(text: &str) -> Option<Vec<u8>> {
@@ -160,6 +273,8 @@ pub struct Plan {
     pub mask: u16,
     /// '' = the key does not set the business type
     pub edition: &'static str,
+    /// last day the plan runs (days from 1 Jan 2026); None = lifetime
+    pub until: Option<u16>,
 }
 
 /// Checks a feature key against this business and the vendor's public keys.
@@ -178,7 +293,7 @@ fn verify_with(key: &str, business_id: &str, public_keys: &[&str]) -> Res<Plan> 
     }
     let raw = b32(&text[4..]).filter(|r| r.len() >= 77).ok_or("This feature key is damaged.")?;
     let (payload, sig) = (&raw[..13], &raw[13..77]);
-    if payload[0] != 1 || !(payload[1] == 8 || payload[1] == 9) {
+    if payload[0] != 1 || !(8..=10).contains(&payload[1]) {
         return Err("This key is not a feature key (it may be a licence key).".into());
     }
     let clean: String = business_id.chars().filter(|c| c.is_ascii_digit()).collect();
@@ -194,8 +309,9 @@ fn verify_with(key: &str, business_id: &str, public_keys: &[&str]) -> Res<Plan> 
     if !genuine {
         return Err("This feature key is not genuine.".into());
     }
-    let edition = if payload[1] == 9 { *EDITIONS.get(payload[8] as usize).ok_or("This feature key is for a newer version. Update HoReCa One.")? } else { "" };
-    Ok(Plan { mask: u16::from_be_bytes([payload[2], payload[3]]), edition })
+    let edition = if payload[1] >= 9 { *EDITIONS.get(payload[8] as usize).ok_or("This feature key is for a newer version. Update HoReCa One.")? } else { "" };
+    let until = if payload[1] == 10 { Some(u16::from_be_bytes([payload[9], payload[10]])) } else { None };
+    Ok(Plan { mask: u16::from_be_bytes([payload[2], payload[3]]), edition, until })
 }
 
 /// Applies a vendor feature key (owner only, checked by the caller).
@@ -203,13 +319,19 @@ fn verify_with(key: &str, business_id: &str, public_keys: &[&str]) -> Res<Plan> 
 pub fn apply(conn: &mut Connection, key: &str) -> Res<LicenceInfo> {
     let id = business_id(conn)?;
     let plan = verify(key, &id)?;
+    if let Some(u) = plan.until {
+        if u < today() {
+            return Err(format!("This key ended on {}. Ask HoReCa One support for a new key.", day_text(u)));
+        }
+    }
     if !plan.edition.is_empty() {
         let now: String = setting(conn, "edition")?.unwrap_or_default();
         if now != plan.edition {
             crate::ops::change_edition(conn, plan.edition)?;
         }
     }
-    for (k, v) in [("feature_key", key.trim().to_string()), ("feature_mask", plan.mask.to_string()), ("feature_edition", plan.edition.to_string())] {
+    let until = plan.until.map(|u| u.to_string()).unwrap_or_default();
+    for (k, v) in [("feature_key", key.trim().to_string()), ("feature_mask", plan.mask.to_string()), ("feature_edition", plan.edition.to_string()), ("feature_until", until)] {
         conn.execute("INSERT INTO settings(key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value", params![k, v]).map_err(e)?;
     }
     db::audit(conn, "feature_key_applied", &format!("mask {} {}", plan.mask, plan.edition))?;
@@ -236,7 +358,7 @@ mod tests {
         // made by tools/feature_key.py with a throw-away test key pair
         let key = "SETUAEEA-ACLWDHXI-YWWC2AAV-NWMI3F4F-CZPD2EQ2-5ECFOM3L-A4FH3LMZ-7CTDBB4X-SHJ4RORC-EJM5ONU6-DM637TM4-HW3BXDDB-X72AYMTM-VANIBZ5L-OXDITXK2-XLSDCNXQ";
         let m = verify_with(key, "9876543210", &["BIDEANb7pihggR+aKJ1mT/C2mpMZom62pgXz9zwAp0M2E6Ta3vJvHh7rG8wOQMyXwIuJFIzKwXKZpdPVgfGlOYE="]).unwrap();
-        assert_eq!(m, Plan { mask: 0b1001, edition: "" }); // whatsapp + inventory
+        assert_eq!(m, Plan { mask: 0b1001, edition: "", until: None }); // whatsapp + inventory
         assert!(verify_with(key, "9000000001", &["BIDEANb7pihggR+aKJ1mT/C2mpMZom62pgXz9zwAp0M2E6Ta3vJvHh7rG8wOQMyXwIuJFIzKwXKZpdPVgfGlOYE="]).is_err());
     }
 
@@ -286,9 +408,17 @@ mod tests {
 
     /// The kind-9 key Super Admin makes: features + business type, bound to the owner's mobile.
     pub(crate) fn make_key(sk: &SigningKey, id: &str, mask: u16, edition: u8) -> String {
-        let mut payload = vec![1u8, 9, (mask >> 8) as u8, mask as u8];
+        make_key_until(sk, id, mask, edition, None)
+    }
+
+    /// Kind 10 when `until` is set: a subscription key with its last day.
+    pub(crate) fn make_key_until(sk: &SigningKey, id: &str, mask: u16, edition: u8, until: Option<u16>) -> String {
+        let mut payload = vec![1u8, if until.is_some() { 10 } else { 9 }, (mask >> 8) as u8, mask as u8];
         payload.extend_from_slice(&Sha256::digest(id.as_bytes())[..4]);
-        payload.extend_from_slice(&[edition, 5, 6, 1, 2]);
+        match until {
+            Some(u) => payload.extend_from_slice(&[edition, (u >> 8) as u8, u as u8, 1, 2]),
+            None => payload.extend_from_slice(&[edition, 5, 6, 1, 2]),
+        }
         let sig: Signature = sk.sign(&payload);
         let mut raw = payload.clone();
         raw.extend_from_slice(&sig.to_bytes());
@@ -313,7 +443,7 @@ mod tests {
     #[ignore]
     fn env_key_verifies() {
         let p = verify(&std::env::var("KEY").unwrap(), "9876543210").unwrap();
-        println!("mask {} edition {}", p.mask, p.edition);
+        println!("mask {} edition {} until {:?} = {}", p.mask, p.edition, p.until, p.until.map(day_text).unwrap_or_default());
     }
 
     #[test]
@@ -321,7 +451,7 @@ mod tests {
         let sk = SigningKey::from_slice(&[11u8; 32]).unwrap();
         let pk = b64enc(sk.verifying_key().to_encoded_point(false).as_bytes());
         let key = make_key(&sk, "9876543210", 0b10_0000_0000_1001, 3);
-        assert_eq!(verify_with(&key, "9876543210", &[pk.as_str()]).unwrap(), Plan { mask: 0b10_0000_0000_1001, edition: "hotel" });
+        assert_eq!(verify_with(&key, "9876543210", &[pk.as_str()]).unwrap(), Plan { mask: 0b10_0000_0000_1001, edition: "hotel", until: None });
         let bad = make_key(&sk, "9876543210", 1, 7);
         assert!(verify_with(&bad, "9876543210", &[pk.as_str()]).unwrap_err().contains("newer version"));
     }
@@ -343,5 +473,74 @@ mod tests {
         assert!(on(&c, "whatsapp") && on(&c, "inventory") && !on(&c, "staff"));
         assert!(crate::ops::set_edition(&mut c, "hotel").unwrap_err().contains("HoReCa One plan"));
         assert!(info(&c).unwrap().edition_locked);
+    }
+
+    #[test]
+    fn subscription_key_trial_and_lock() {
+        let sk = SigningKey::from_slice(&[12u8; 32]).unwrap();
+        let pk = b64enc(sk.verifying_key().to_encoded_point(false).as_bytes());
+        let id = "9876543210";
+        let now = today();
+        // a kind 10 key carries its last day
+        let k = make_key_until(&sk, id, 1, 2, Some(now + 30));
+        assert_eq!(verify_with(&k, id, &[pk.as_str()]).unwrap(), Plan { mask: 1, edition: "restaurant", until: Some(now + 30) });
+
+        let c = Connection::open_in_memory().unwrap();
+        db::migrate_for_tests(&c);
+        // plan with an end date: runs, warns in the last 7 days, stops after
+        c.execute("INSERT OR REPLACE INTO settings(key, value) VALUES ('feature_until', ?1)", params![(now + 30).to_string()]).unwrap();
+        assert!(billing_allowed(&c).is_ok() && gate(&c).warning.is_none());
+        c.execute("UPDATE settings SET value=?1 WHERE key='feature_until'", params![(now + 3).to_string()]).unwrap();
+        assert!(billing_allowed(&c).is_ok() && gate(&c).warning.unwrap().contains("in 3 days"));
+        c.execute("UPDATE settings SET value=?1 WHERE key='feature_until'", params![(now - 1).to_string()]).unwrap();
+        assert!(billing_allowed(&c).unwrap_err().contains("plan ended"));
+        // no end date (old kind 9 key): lifetime
+        c.execute("DELETE FROM settings WHERE key='feature_until'", []).unwrap();
+        assert!(billing_allowed(&c).is_ok() && gate(&c).until.is_none());
+        // the PC date set back stops billing
+        c.execute("INSERT OR REPLACE INTO settings(key, value) VALUES ('clock_max', ?1)", params![(now + 5).to_string()]).unwrap();
+        assert!(billing_allowed(&c).unwrap_err().contains("date on this PC"));
+        c.execute("DELETE FROM settings WHERE key='clock_max'", []).unwrap();
+        // Super Admin: warning keeps billing, lock and suspend stop it
+        c.execute("INSERT OR REPLACE INTO settings(key, value) VALUES ('vendor_lock', '1'), ('vendor_lock_msg', 'Please pay')", []).unwrap();
+        assert!(billing_allowed(&c).is_ok() && gate(&c).warning.unwrap() == "Please pay");
+        c.execute("UPDATE settings SET value='2' WHERE key='vendor_lock'", []).unwrap();
+        assert_eq!(billing_allowed(&c).unwrap_err(), "Please pay");
+        c.execute("UPDATE settings SET value='0' WHERE key='vendor_lock'", []).unwrap();
+        c.execute("INSERT OR REPLACE INTO settings(key, value) VALUES ('vendor_status', 'suspended')", []).unwrap();
+        assert!(billing_allowed(&c).unwrap_err().contains("suspended"));
+        c.execute("DELETE FROM settings WHERE key='vendor_status'", []).unwrap();
+        // no key, new install: 30-day trial from the first day, then billing needs a key
+        c.execute("DELETE FROM settings WHERE key IN ('feature_key', 'feature_mask')", []).unwrap();
+        let g = gate(&c);
+        assert!(g.trial && g.days_left == Some(TRIAL_DAYS - 1) && billing_allowed(&c).is_ok());
+        c.execute("UPDATE settings SET value=?1 WHERE key='trial_start'", params![(now - TRIAL_DAYS as u16).to_string()]).unwrap();
+        assert!(billing_allowed(&c).unwrap_err().contains("free trial ended"));
+        // a PC set up before subscriptions keeps the basic software
+        c.execute("INSERT OR REPLACE INTO settings(key, value) VALUES ('basic_free', '1')", []).unwrap();
+        assert!(billing_allowed(&c).is_ok() && !gate(&c).trial);
+    }
+
+    #[test]
+    fn an_ended_key_is_refused() {
+        let mut c = Connection::open_in_memory().unwrap();
+        db::migrate_for_tests(&c);
+        crate::auth::create_user(&c, "9876543210", "Ravi", "owner", "1234").unwrap();
+        let sk = SigningKey::from_slice(&[13u8; 32]).unwrap();
+        let k = make_key_until(&sk, "9876543210", 1, 2, Some(today() - 1));
+        std::env::set_var("LICENCE_TEST_PUBKEY", b64enc(sk.verifying_key().to_encoded_point(false).as_bytes()));
+        let r = apply(&mut c, &k);
+        std::env::remove_var("LICENCE_TEST_PUBKEY");
+        assert!(r.err().unwrap().contains("ended on"));
+    }
+
+    #[test]
+    fn existing_install_keeps_basic_after_update() {
+        // users exist before migration v28 runs → basic_free
+        let c = Connection::open_in_memory().unwrap();
+        db::migrate_to_for_tests(&c, 27);
+        c.execute("INSERT INTO users(uid, phone, name, role, pin_hash, created_at, updated_at) VALUES ('u1','9876543210','Ravi','owner','x','2026-01-01','2026-01-01')", []).unwrap();
+        db::migrate_for_tests(&c);
+        assert_eq!(setting(&c, "basic_free").unwrap().as_deref(), Some("1"));
     }
 }

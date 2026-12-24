@@ -124,6 +124,10 @@ function PlanKey({ code }: { code: string }) {
   const [edition, setEdition] = useState('restaurant')
   const [on, setOn] = useState<Set<string>>(new Set())
   const [business, setBusiness] = useState('')
+  // how long the plan runs: days from today, or added after the current end; 0 = lifetime
+  const [days, setDays] = useState(30)
+  const [custom, setCustom] = useState(false)
+  const [extend, setExtend] = useState(true)
   const load = useCallback(async () => {
     const d = await run(() => api<PlanInfo>('/api/admin/planKey', { code }))
     if (!d) return
@@ -144,10 +148,16 @@ function PlanKey({ code }: { code: string }) {
 
   if (!info) return <Card className="p-6 text-sm text-muted-foreground">Loading…</Card>
   const p = info.plan
+  // the last day the shop PC may bill (India date, end of day)
+  const istToday = Date.parse(new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10))
+  const curEnd = p?.until && p.until >= istToday ? Date.parse(new Date(p.until + 330 * 60000).toISOString().slice(0, 10)) : null
+  const base = extend && curEnd ? curEnd + DAY : istToday
+  const until = days > 0 ? base + (days - 1) * DAY + 12 * 3600e3 : null
   const save = () =>
     run(async () => {
       if (!/^[6-9]\d{9}$/.test(business)) throw new Error('Business ID: the owner\u2019s 10-digit mobile, as shown on the PC in Settings → Plan & features')
-      await api('/api/admin/planKey', { code, edition, features: [...on], business })
+      if (days < 0 || (custom && !days)) throw new Error('Type the number of days')
+      await api('/api/admin/planKey', { code, edition, features: [...on], business, ...(until ? { until } : { lifetime: true }) })
       notify('Key made and sent. The shop PC switches it on within 2 minutes (HoReCa One open, Cloud sync on).')
       await load()
     })
@@ -172,6 +182,21 @@ function PlanKey({ code }: { code: string }) {
             ))}
           </div>
         </Field>
+        <Field label="How long does the plan run?" hint={until ? `The shop PC bills till ${d8(until)}. 7 days before, it shows a renew warning; after that billing stops until a new key is entered (works offline too).` : 'Lifetime: the key never ends.'}>
+          <div className="grid grid-cols-3 gap-2 xl:grid-cols-7">
+            {[[30, 'Trial / 1 Month', '30 days'], [90, '3 Months', '90 days'], [180, '6 Months', '180 days'], [365, '1 Year', '365 days'], [730, '2 Years', '730 days'], [0, 'Lifetime', 'No end date']].map(([n, l, s]) => <Choice key={n} on={!custom && days === n} onClick={() => { setDays(+n); setCustom(false) }} title={String(l)} sub={String(s)} />)}
+            <Choice on={custom} onClick={() => { setCustom(true); setDays(15) }} title="Custom" sub="Any days" />
+          </div>
+        </Field>
+        {custom && <Field label="Days"><Input type="number" min={1} max={3650} value={days} onChange={(e) => setDays(Math.max(0, +e.target.value))} className="max-w-40" /></Field>}
+        {curEnd && days > 0 && (
+          <Field label="Renewal">
+            <div className="grid grid-cols-2 gap-2">
+              <Choice on={extend} onClick={() => setExtend(true)} title={`Add after ${d8(curEnd)}`} sub="Current plan end + new days" />
+              <Choice on={!extend} onClick={() => setExtend(false)} title="From today" sub="Replaces the current end date" />
+            </div>
+          </Field>
+        )}
         <Field label="Business ID (owner's mobile)" hint="Must match the number on the shop PC: Settings → Plan & features → Business ID.">
           <Input inputMode="numeric" maxLength={10} value={business} onChange={(e) => setBusiness(e.target.value.replace(/\D/g, ''))} className="max-w-xs" />
         </Field>
@@ -182,7 +207,7 @@ function PlanKey({ code }: { code: string }) {
         {!p?.key && <p className="text-sm text-muted-foreground">No key made yet. Until a key arrives, only the basic software runs on the shop PC.</p>}
         {p?.key && (
           <>
-            <Facts rows={[['Made', dt(p.at)], ['Business type', p.edition === 'retail' ? 'Shop' : p.edition], ['Features', p.features.length ? p.features.map((f) => info.features.find((x) => x[0] === f)?.[1] || f).join(', ') : 'Basic only'], ['Business ID', p.business]]} />
+            <Facts rows={[['Made', dt(p.at)], ['Valid till', p.until ? `${d8(p.until)}${p.until < Date.now() ? ' · ended' : ` · ${Math.ceil((p.until - Date.now()) / DAY)} days left`}` : 'Lifetime', p.until && p.until < Date.now() ? 'danger' : undefined], ['Business type', p.edition === 'retail' ? 'Shop' : p.edition], ['Features', p.features.length ? p.features.map((f) => info.features.find((x) => x[0] === f)?.[1] || f).join(', ') : 'Basic only'], ['Business ID', p.business]]} />
             {status && <Strip tone={status[0] as 'success'}>{status[1]}</Strip>}
             <code className="max-h-28 overflow-auto rounded-xl bg-muted p-3 font-mono text-[11px] break-all select-all">{p.key}</code>
             <div className="flex flex-wrap gap-2">

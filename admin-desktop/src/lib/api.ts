@@ -201,7 +201,7 @@ export type Hotel = {
 }
 
 export type PlanInfo = {
-  plan: { key: string; edition: string; features: string[]; business: string; at: number; pulled?: number; report?: { at: number; ok: boolean; error: string } } | null
+  plan: { key: string; edition: string; features: string[]; business: string; at: number; until?: number | null; pulled?: number; report?: { at: number; ok: boolean; error: string } } | null
   features: [string, string][]
 }
 

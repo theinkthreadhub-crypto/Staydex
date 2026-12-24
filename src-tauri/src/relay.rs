@@ -256,6 +256,17 @@ pub fn plan_key_now(conn: &mut Connection, cfg: &Config) -> Res<PlanCheck> {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     put(conn, "plan_key_checked", &now.to_string())?;
     let r = call(cfg, "/api/relay/plan", &json!({}))?;
+    // Super Admin's Lock / Warning / Suspend (an older cloud sends none: nothing changes)
+    if r.get("lock").is_some() {
+        let lv = r["lock"]["lv"].as_i64().unwrap_or(0).clamp(0, 2).to_string();
+        let msg: String = r["lock"]["msg"].as_str().unwrap_or("").chars().take(300).collect();
+        for (k, v) in [("vendor_lock", lv), ("vendor_lock_msg", msg), ("vendor_status", r["status"].as_str().unwrap_or("active").to_string())] {
+            if setting(conn, k) != v {
+                put(conn, k, &v)?;
+                db::audit(conn, "vendor_lock", &format!("{k}={v}"))?;
+            }
+        }
+    }
     let key = r["key"].as_str().unwrap_or("").trim().to_string();
     if key.is_empty() {
         return Ok(PlanCheck::NoKey);

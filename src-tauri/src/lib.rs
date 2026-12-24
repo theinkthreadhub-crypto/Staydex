@@ -88,7 +88,7 @@ fn save_settings(db: State<Db>, values: HashMap<String, String>) -> Res<()> {
     let mut c = lock(&db)?;
     auth::can(&c, "settings")?;
     // keys only special commands may change: plan, install id, business type, permissions, counters
-    if let Some(k) = values.keys().find(|k| ["feature_key", "feature_mask", "business_id", "cloud_key", "cloud_on", "cloud_hotel", "cloud_url", "cloud_doc_version", "edition", "outlet_links"].contains(&k.as_str()) || k.starts_with("perm_") || k.starts_with("bill_seq")) {
+    if let Some(k) = values.keys().find(|k| ["feature_key", "feature_mask", "feature_until", "feature_edition", "basic_free", "trial_start", "clock_max", "vendor_lock", "vendor_lock_msg", "vendor_status", "business_id", "cloud_key", "cloud_on", "cloud_hotel", "cloud_url", "cloud_doc_version", "edition", "outlet_links"].contains(&k.as_str()) || k.starts_with("perm_") || k.starts_with("bill_seq")) {
         return Err(format!("{k} cannot be changed here"));
     }
     if values.values().any(|v| v.len() > 400_000) {

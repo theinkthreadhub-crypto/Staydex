@@ -1,4 +1,5 @@
 import { Boxes, Download, FileSpreadsheet, FolderOpen, HardDrive, History, Printer, RefreshCw, ScanSearch, Upload, Users } from 'lucide-react'
+import { planChanged } from '../components/PlanBanner'
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { Badge, Button, Card, Input, Segmented } from '../components/ui'
 import { api, chooseHotels, pickFile, v2, v3, type BackupInfo, type Edition, type ImportResult, type Printer as PrinterT, type CloudStatus, type CloudCopy, type LicenceInfo, type Settings as S, type Station, type UpdateInfo } from '../lib/api'
@@ -474,6 +475,7 @@ export function PlanFeatures({ role, notify }: { role: string; notify: (m: strin
       setCheck({ ok: true, text })
       setInfo(await v3.licenceInfo())
       await loadFeatures()
+      planChanged()
     } catch (err) {
       setCheck({ ok: false, text: String(err).replace(/^Error: /, '') })
     } finally {
@@ -486,6 +488,7 @@ export function PlanFeatures({ role, notify }: { role: string; notify: (m: strin
       setInfo(i)
       setKey('')
       await loadFeatures()
+      planChanged()
       notify('Feature key applied')
     } catch (err) {
       notify(String(err))
@@ -502,6 +505,9 @@ export function PlanFeatures({ role, notify }: { role: string; notify: (m: strin
             <Badge tone={on ? 'success' : 'neutral'} className="ml-auto">{on ? 'On' : 'Off'}</Badge>
           </div>
         ))}
+        <div className={info.blocked ? 'rounded-2xl bg-danger-soft px-4 py-3 text-sm font-semibold text-danger' : info.warning ? 'rounded-2xl bg-warning-soft px-4 py-3 text-sm font-semibold text-warning' : 'rounded-2xl bg-success-soft px-4 py-3 text-sm font-semibold text-success'}>
+          {info.blocked || info.warning || (info.trial ? `Free trial · ${info.days_left} days left (till ${info.valid_until})` : info.valid_until ? `Plan valid till ${info.valid_until} · ${info.days_left} days left` : info.key_applied ? 'Plan: no end date' : 'Basic software')}
+        </div>
         {info.edition && <p className="text-sm">Business type: <b className="capitalize">{info.edition === 'retail' ? 'Shop' : info.edition}</b> <span className="text-muted-foreground">(set by your plan)</span></p>}
         {!info.key_applied && <p className="mt-1 text-xs text-muted-foreground">No key yet: only the basic software runs (billing, tables and KOT, menu, customers, reports, printing, backups). HoReCa One support switches on the rest with a key.</p>}
       </Card>

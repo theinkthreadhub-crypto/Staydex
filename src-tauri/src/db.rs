@@ -758,6 +758,9 @@ const MIGRATIONS: &[&str] = &[
         day   TEXT NOT NULL,
         PRIMARY KEY (phone, kind, day)
      );",
+    // v28 — subscriptions: a PC set up before this keeps the basic software without a key (no trial end for it)
+    "INSERT INTO settings(key, value) SELECT 'basic_free', '1' WHERE EXISTS (SELECT 1 FROM users)
+       ON CONFLICT(key) DO NOTHING;",
 ];
 
 #[cfg(test)]
@@ -769,11 +772,20 @@ pub fn migrate_for_tests(conn: &Connection) {
     conn.execute("INSERT OR REPLACE INTO settings(key, value) VALUES ('feature_key', 'TEST'), ('feature_mask', '65535')", []).unwrap();
 }
 
+#[cfg(test)]
+pub fn migrate_to_for_tests(conn: &Connection, upto: usize) {
+    migrate_upto(conn, upto).unwrap();
+}
+
 fn migrate(conn: &Connection) -> Res<()> {
+    migrate_upto(conn, MIGRATIONS.len())
+}
+
+fn migrate_upto(conn: &Connection, upto: usize) -> Res<()> {
     let current: usize = conn
         .query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
         .map_err(e)? as usize;
-    for (i, sql) in MIGRATIONS.iter().enumerate().skip(current) {
+    for (i, sql) in MIGRATIONS.iter().enumerate().skip(current).take(upto.saturating_sub(current)) {
         // a table rebuild (SQLite's documented 12-step change): foreign keys off while the table is swapped
         let nofk = sql.trim_start().starts_with("-- nofk");
         if nofk {
@@ -1252,6 +1264,10 @@ pub fn insert_bill(
         return Err("The bill has no items".into());
     }
     crate::auth::can(tx, "billing")?;
+    // the subscription: no new bill after the plan or the trial ended (a bill already made in the owner app still lands)
+    if BILL_FIXED.with(|f| f.borrow().is_none()) {
+        crate::licence::billing_allowed(tx)?;
+    }
     if discount > crate::loyalty::REDEEMED.with(|r| r.get()) {
         crate::auth::can(tx, "discount")?;
     }
