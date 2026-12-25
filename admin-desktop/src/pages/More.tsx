@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import QRCode from 'qrcode'
-import { api, copy, download, keepOtp, openUrl } from '../lib/api'
+import { api, copy, download, keepOtp, openUrl, phone } from '../lib/api'
 import { useAdmin } from '../lib/store'
 import { Badge, Button, Card, Input } from '../components/ui'
 import { Empty, Field, PageHead, Strip } from '../components/kit'
@@ -18,15 +18,15 @@ export function Backups() {
     <>
       <PageHead context="Each client keeps 30 end-of-day backups on the cloud" title="Backups" />
       <div className="flex flex-wrap items-center gap-3 pb-4">
-        <Input className="w-80" placeholder="Search name, code or Install ID" value={q} onChange={(e) => setQ(e.target.value)} />
+        <Input className="w-full md:w-80" placeholder="Search name, code or Install ID" value={q} onChange={(e) => setQ(e.target.value)} />
         {Object.entries(F).map(([k, v]) => (
           <button key={k} onClick={() => setF(k)} className={cn('h-9 cursor-pointer rounded-full px-3.5 text-[13px] font-semibold', f === k ? 'bg-primary text-white' : 'bg-card text-muted-foreground shadow-soft')}>
             {v} {hotels.filter((h) => k === 'all' || bkState(h)[0] === k).length}
           </button>
         ))}
       </div>
-      <Card className="overflow-hidden">
-        <table className="w-full text-sm">
+      <Card className="overflow-x-auto">
+        <table className="w-full min-w-[720px] text-sm">
           <thead className="bg-muted/60 text-left text-xs font-semibold text-muted-foreground">
             <tr><th className="px-6 py-3">Client</th><th className="px-3 py-3">Last sync</th><th className="px-3 py-3">Last backup</th><th className="px-3 py-3">Backups</th><th className="px-3 py-3">Status</th><th className="px-6 py-3" /></tr>
           </thead>
@@ -152,6 +152,7 @@ export function Security() {
             </div>
           )}
         </Card>
+        {phone && <PhoneLock />}
         <Card className="flex flex-col gap-3 p-6">
           <h2 className="text-lg font-extrabold">Lost the phone?</h2>
           <p className="text-sm text-muted-foreground">On Cloudflare (Workers → setu-cloud → Settings → Variables) add <code>ADMIN_TOTP_OFF</code> = <code>1</code>. The code is not asked any more; switch it off here, set it up again, then delete that variable.</p>
@@ -220,5 +221,25 @@ export function Drive() {
         </Card>
       </div>
     </>
+  )
+}
+
+/** Phone app only: open the app with the fingerprint or screen lock, and hide it from screenshots. */
+function PhoneLock() {
+  const { notify } = useAdmin()
+  const read = () => { try { return JSON.parse(phone!.lockState()) as { available: boolean; on: boolean } } catch { return { available: false, on: false } } }
+  const [st, setSt] = useState(read)
+  useEffect(() => {
+    const w = window as unknown as { SAevent?: (n: string, d: { on: boolean; error?: string }) => void }
+    w.SAevent = (n, d) => { if (n === 'lock') { setSt(read()); notify(d.error ? 'Set a screen lock on this phone first' : d.on ? 'App lock is on' : 'App lock is off', !!d.error) } }
+    return () => { delete w.SAevent }
+  }, [notify])
+  return (
+    <Card className="flex flex-col gap-3 p-6">
+      <h2 className="text-lg font-extrabold">App lock on this phone</h2>
+      <p className="text-sm text-muted-foreground">Ask for the fingerprint or screen lock every time Setu Pro Admin opens. Screenshots of the app are blocked while it is on.</p>
+      <Strip tone={st.on ? 'success' : 'neutral'}>{st.on ? 'On' : st.available ? 'Off' : 'This phone has no screen lock'}</Strip>
+      <div><Button variant="secondary" disabled={!st.available} onClick={() => phone!.lockSet(!st.on)}>{st.on ? 'Switch off' : 'Switch on'}</Button></div>
+    </Card>
   )
 }

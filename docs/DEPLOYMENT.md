@@ -27,7 +27,7 @@ Last updated: 11 Dec 2026
 - There is **one** Super Admin: the cloud page `/admin` (`hotel-erp/cloud/static/admin.html`). The phone app and the
   Windows app only show that page in their own window, so every screen (clients, renewals, plan keys and business type,
   live status, tickets, remote support) is the same everywhere and a cloud deploy updates both at once.
-- Phone: `admin-android/` (Java WebView shell, package `com.aghanya.setuadmin`, bridge `window.SA`: Admin Key in the
+- Phone (v2.1+): `admin-android/` opens `/super-admin/` (Java WebView shell, package `com.aghanya.setuadmin`, bridge `window.SA`: Admin Key in the
   Android Keystore, app lock, file save / share, haptics) → **Build Setu Pro Admin app** (`build-admin-android.yml`).
   Bump `versionCode` and `versionName` in `admin-android/app/build.gradle.kts`. Signed with `SETU_ADMIN_KEYSTORE` /
   `SETU_ADMIN_KSPASS` when set; otherwise a one-time key (uninstall the old app first).
@@ -39,7 +39,7 @@ Last updated: 11 Dec 2026
   `ADMIN_PROXY=http://127.0.0.1:8799 npm run dev` against a local `wrangler dev`.
 - Web: the same screens are served by the cloud at `/super-admin/` (any browser; "Remember on this PC" keeps the key in
   that browser). After changing `admin-desktop/src`, run `npm run build` there and copy `dist/` to
-  `hotel-erp/cloud/static/super-admin/`, then deploy the cloud. The old `/admin` page stays for the phone app.
+  `hotel-erp/cloud/static/super-admin/`, then deploy the cloud. The same screens work on a phone (bottom tabs); the old `/admin` page still works in a browser.
 - Releases: `setu-admin-v<version>` (`Setu-Pro-Admin-<ver>.apk` from the phone app, `Setu-Pro-Admin-Setup-<ver>.exe`
   from the Windows app; the Windows app has its own version line from 3.0.0).
 

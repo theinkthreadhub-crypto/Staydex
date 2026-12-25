@@ -6,6 +6,11 @@ import { invoke } from '@tauri-apps/api/core'
 
 export const isApp = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
 
+/** The Setu Pro Admin phone app (Android) gives the page a bridge: Admin Key in the phone's Keystore, app lock,
+ * copy, share, save files, haptics. */
+type Bridge = { version(): string; ready(): void; haptic(k: string): void; keyGet(): string; keySet(k: string): void; keyClear(): void; lockState(): string; lockSet(on: boolean): void; copy(t: string): void; share(t: string): void; save(name: string, mime: string, b64: string): void }
+export const phone: Bridge | null = typeof window !== 'undefined' && (window as unknown as { SA?: Bridge }).SA ? (window as unknown as { SA: Bridge }).SA : null
+
 export type ApiError = { error: string; code: string; status: number; data: unknown }
 
 export class AdminError extends Error {
@@ -27,7 +32,7 @@ let webKey = ''
 let webOtp = ''
 const store = () => (localStorage.getItem('spa_key') ? localStorage : sessionStorage)
 try {
-  webKey = localStorage.getItem('spa_key') || sessionStorage.getItem('spa_key') || ''
+  webKey = (phone && phone.keyGet()) || localStorage.getItem('spa_key') || sessionStorage.getItem('spa_key') || ''
   webOtp = localStorage.getItem('spa_otp') || sessionStorage.getItem('spa_otp') || ''
 } catch {
   /* private window */
@@ -65,7 +70,7 @@ export async function api<T = any>(path: string, body: Record<string, unknown> =
 
 export async function savedKey(): Promise<boolean> {
   if (isApp) return invoke<boolean>('saved_key')
-  return !!webKey
+  return !!webKey && (!!phone || !!localStorage.getItem('spa_key') || !!sessionStorage.getItem('spa_key'))
 }
 
 export async function signIn(key: string, remember: boolean): Promise<Meta> {
@@ -77,7 +82,7 @@ export async function signIn(key: string, remember: boolean): Promise<Meta> {
     }
   }
   if (key) webKey = key.trim()
-  ;(remember ? localStorage : sessionStorage).setItem('spa_key', webKey)
+  if (phone) { if (remember) phone.keySet(webKey) } else (remember ? localStorage : sessionStorage).setItem('spa_key', webKey)
   return (await webPost('/api/admin/meta', {})).json()
 }
 
@@ -104,6 +109,7 @@ export async function signOut() {
   if (isApp) return invoke('sign_out')
   webKey = ''
   webOtp = ''
+  phone?.keyClear()
   for (const k of ['spa_key', 'spa_otp']) { localStorage.removeItem(k); sessionStorage.removeItem(k) }
 }
 
@@ -117,6 +123,7 @@ export async function download(path: string, body: Record<string, unknown>, name
     }
   }
   const blob = await (await webPost(path, body)).blob()
+  if (phone) return phoneSave(name, blob)
   const a = document.createElement('a')
   a.href = URL.createObjectURL(blob)
   a.download = name
@@ -127,6 +134,7 @@ export async function download(path: string, body: Record<string, unknown>, name
 
 export async function saveText(name: string, text: string): Promise<string> {
   if (isApp) return invoke<string>('save_text', { name, text })
+  if (phone) return phoneSave(name, new Blob([text], { type: 'text/plain' }))
   const a = document.createElement('a')
   a.href = URL.createObjectURL(new Blob([text], { type: 'text/plain' }))
   a.download = name
@@ -142,7 +150,15 @@ export async function openUrl(url: string) {
       throw asError(e)
     }
   }
-  window.open(url, '_blank', 'noopener')
+  // the phone app opens WhatsApp, calls and web links outside itself
+  if (phone) location.href = url
+  else window.open(url, '_blank', 'noopener')
+}
+
+async function phoneSave(name: string, blob: Blob): Promise<string> {
+  const b64 = await new Promise<string>((res) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1] || ''); r.readAsDataURL(blob) })
+  phone!.save(name, blob.type || 'application/octet-stream', b64)
+  return name
 }
 
 /** Full-screen help: opens RustDesk with the shop's ID (RustDesk then asks for the shop's password). */
@@ -156,6 +172,7 @@ export async function remoteDesktop(id: string) {
 }
 
 export async function copy(text: string) {
+  if (phone) return phone.copy(text)
   await navigator.clipboard.writeText(text)
 }
 

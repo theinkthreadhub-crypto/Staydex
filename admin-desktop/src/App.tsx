@@ -1,4 +1,4 @@
-import { Building2, ChevronDown, KeyRound, LayoutDashboard, LogOut, Moon, Plus, RefreshCw, Search, Sun, Ticket } from 'lucide-react'
+import { Building2, ChevronDown, Menu, KeyRound, LayoutDashboard, LogOut, Moon, Plus, RefreshCw, Search, Sun, Ticket } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AdminError, api, isApp, otpSignIn, savedKey, signIn, signOut, type Hotel, type Meta } from './lib/api'
 import { AdminCtx, type Admin, type Page } from './lib/store'
@@ -149,15 +149,15 @@ export default function App() {
   return (
     <AdminCtx.Provider value={admin}>
       <header className="sticky top-0 z-30 border-b bg-glass backdrop-blur-xl">
-        <div className="mx-auto flex h-16 max-w-[1400px] items-center gap-4 px-6">
+        <div className="mx-auto flex h-16 max-w-[1400px] items-center gap-3 px-4 md:gap-4 md:px-6">
           <button className="flex cursor-pointer items-center gap-3" onClick={() => go('dashboard')}>
             <span className="flex size-10 items-center justify-center rounded-xl bg-primary text-lg font-extrabold text-white">S</span>
             <span className="text-left leading-tight">
               <span className="block text-[15px] font-extrabold">Setu Pro Admin</span>
-              <span className="block text-[11px] font-semibold text-muted-foreground">HoReCa One · {hotels.length} clients</span>
+              <span className="hidden text-[11px] font-semibold text-muted-foreground sm:block">HoReCa One · {hotels.length} clients</span>
             </span>
           </button>
-          <nav className="ml-4 flex items-center gap-1 rounded-full bg-muted p-1">
+          <nav className="ml-4 hidden items-center gap-1 rounded-full bg-muted p-1 md:flex">
             {TABS.map(([p, label, Icon], i) => (
               <button
                 key={p}
@@ -187,13 +187,13 @@ export default function App() {
             </div>
           </nav>
           <div className="ml-auto flex items-center gap-2">
-            <button onClick={() => go('clients', { search: '' })} className="flex h-10 cursor-pointer items-center gap-2 rounded-full bg-muted px-4 text-[13px] font-semibold text-muted-foreground hover:text-foreground">
-              <Search className="size-4" /> Search clients <span className="rounded-md bg-card px-1.5 text-[11px]">Ctrl K</span>
+            <button onClick={() => go('clients', { search: '' })} aria-label="Search clients" className="flex h-10 cursor-pointer items-center gap-2 rounded-full bg-muted px-3 text-[13px] font-semibold text-muted-foreground hover:text-foreground lg:px-4">
+              <Search className="size-4" /> <span className="hidden lg:inline">Search clients</span> <span className="hidden rounded-md bg-card px-1.5 text-[11px] lg:inline">Ctrl K</span>
             </button>
-            <Button size="sm" onClick={() => go('new')} title="Ctrl+N">
-              <Plus className="size-4" /> New client
+            <Button size="sm" onClick={() => go('new')} title="Ctrl+N" aria-label="New client">
+              <Plus className="size-4" /> <span className="hidden sm:inline">New client</span>
             </Button>
-            <Button variant="secondary" size="icon" aria-label="Refresh" onClick={() => run(reload).then(() => notify('Updated'))}>
+            <Button variant="secondary" size="icon" aria-label="Refresh" className="hidden sm:inline-flex" onClick={() => run(reload).then(() => notify('Updated'))}>
               <RefreshCw className={cn('size-4', busy && 'animate-spin')} />
             </Button>
             <Button variant="secondary" size="icon" aria-label="Dark mode" onClick={() => setDark((d) => !d)}>
@@ -205,7 +205,7 @@ export default function App() {
           </div>
         </div>
       </header>
-      <main key={nav.n} className="animate-pop mx-auto max-w-[1400px] px-6 py-8" onClick={() => more && setMore(false)}>
+      <main key={nav.n} className="animate-pop mx-auto max-w-[1400px] px-4 pt-6 pb-28 md:px-6 md:py-8" onClick={() => more && setMore(false)}>
         {nav.page === 'dashboard' && <Dashboard />}
         {nav.page === 'clients' && <Clients initialSearch={nav.search} initialFilter={nav.tab} />}
         {nav.page === 'client' && nav.code && <Client code={nav.code} initialTab={nav.tab} />}
@@ -221,6 +221,32 @@ export default function App() {
         {nav.page === 'drive' && <Drive />}
         <p className="pt-10 text-center text-xs text-muted-foreground">Setu Pro Admin v{__APP_VERSION__} · Aghanya Devanya Enterprises · Helpline 92772 08955</p>
       </main>
+      {/* phone: tabs at the bottom */}
+      <nav className="fixed inset-x-0 bottom-0 z-30 flex border-t bg-glass px-2 pt-1.5 pb-[max(6px,env(safe-area-inset-bottom))] backdrop-blur-xl md:hidden">
+        {[...TABS, ['more', 'More', Menu] as [Page | 'more', string, typeof LayoutDashboard]].map(([p, label, Icon]) => (
+          <button
+            key={p}
+            onClick={() => (p === 'more' ? setMore((m) => !m) : go(p as Page))}
+            className={cn('relative flex flex-1 cursor-pointer flex-col items-center gap-0.5 rounded-xl py-1.5 text-[11px] font-semibold', top === p ? 'text-primary' : 'text-muted-foreground')}
+          >
+            <Icon className="size-5" />
+            {label}
+            {p === 'tickets' && unread > 0 && <span className="absolute top-0 right-1/4 rounded-full bg-c-pink px-1.5 text-[10px] font-bold text-white">{unread}</span>}
+          </button>
+        ))}
+      </nav>
+      {more && (
+        <div className="fixed inset-0 z-40 flex items-end bg-black/30 md:hidden" onClick={() => setMore(false)}>
+          <Card className="animate-pop m-2 mb-20 w-full p-2" onClick={(e) => e.stopPropagation()}>
+            {MORE.map(([p, label, sub]) => (
+              <button key={p} onClick={() => go(p)} className="flex w-full cursor-pointer flex-col rounded-2xl px-4 py-2.5 text-left hover:bg-muted">
+                <span className="text-sm font-semibold">{label}</span>
+                <span className="text-xs text-muted-foreground">{sub}</span>
+              </button>
+            ))}
+          </Card>
+        </div>
+      )}
       {otpAsk && <OtpDialog done={(ok) => { otpAsk(ok); setOtpAsk(null) }} />}
       {toast && <ToastBox {...toast} />}
     </AdminCtx.Provider>
@@ -229,7 +255,7 @@ export default function App() {
 
 function ToastBox({ msg, bad }: { msg: string; bad: boolean }) {
   return (
-    <div role="status" className={cn('animate-toast fixed bottom-6 left-1/2 z-50 flex max-w-[640px] -translate-x-1/2 items-center gap-3 rounded-full px-5 py-3 text-sm font-semibold shadow-[0_16px_40px_rgba(0,0,0,.25)]', bad ? 'bg-danger text-white' : 'bg-[#1d1d1f] text-white dark:bg-[#f5f5f7] dark:text-[#1d1d1f]')}>
+    <div role="status" className={cn('animate-toast fixed bottom-24 left-1/2 md:bottom-6 z-50 flex max-w-[640px] -translate-x-1/2 items-center gap-3 rounded-full px-5 py-3 text-sm font-semibold shadow-[0_16px_40px_rgba(0,0,0,.25)]', bad ? 'bg-danger text-white' : 'bg-[#1d1d1f] text-white dark:bg-[#f5f5f7] dark:text-[#1d1d1f]')}>
       {msg}
     </div>
   )

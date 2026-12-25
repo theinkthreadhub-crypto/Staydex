@@ -60,7 +60,7 @@ export function Stat({ label, value, sub, tone, onClick }: { label: string; valu
   return (
     <Card className={cn('flex flex-col gap-1 p-5', onClick && 'cursor-pointer transition-transform hover:-translate-y-0.5')} onClick={onClick} data-kb={onClick ? '' : undefined} tabIndex={onClick ? 0 : undefined}>
       <span className="text-[13px] font-semibold text-muted-foreground">{label}</span>
-      <span className={cn('num text-[34px] leading-tight font-extrabold', tone === 'danger' && 'text-danger', tone === 'warning' && 'text-warning', tone === 'success' && 'text-success')}>{value}</span>
+      <span className={cn('num text-[26px] leading-tight font-extrabold md:text-[34px]', tone === 'danger' && 'text-danger', tone === 'warning' && 'text-warning', tone === 'success' && 'text-success')}>{value}</span>
       {sub && <span className="text-xs text-muted-foreground">{sub}</span>}
     </Card>
   )
@@ -71,7 +71,7 @@ export function Facts({ rows }: { rows: [string, ReactNode, Tone?][] }) {
     <dl className="divide-y">
       {rows.map(([k, v, tone]) => (
         <div key={k} className="flex items-start gap-4 py-2.5 text-sm">
-          <dt className="w-40 shrink-0 text-muted-foreground">{k}</dt>
+          <dt className="w-28 shrink-0 text-muted-foreground sm:w-40">{k}</dt>
           <dd className={cn('min-w-0 flex-1 font-semibold break-words', tone === 'danger' && 'text-danger', tone === 'warning' && 'text-warning', tone === 'success' && 'text-success')}>{v === '' || v === null || v === undefined ? '—' : v}</dd>
         </div>
       ))}
@@ -123,7 +123,7 @@ export function Dialog({ title, children, actions, onClose, wide }: { title: str
     return () => window.removeEventListener('keydown', k)
   }, [onClose])
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/30 p-6 backdrop-blur-sm" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/30 p-3 backdrop-blur-sm md:p-6" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <Card role="dialog" aria-modal="true" aria-label={title} className={cn('animate-pop flex max-h-[88vh] w-full flex-col', wide ? 'max-w-3xl' : 'max-w-lg')}>
         <div className="flex items-center gap-3 px-6 pt-5 pb-3">
           <h2 className="flex-1 text-lg font-extrabold">{title}</h2>
@@ -143,7 +143,7 @@ export function PageHead({ context, title, actions }: { context?: ReactNode; tit
     <div className="flex flex-wrap items-end gap-4 pb-6">
       <div className="min-w-0 flex-1">
         {context && <div className="text-[13px] font-semibold text-muted-foreground">{context}</div>}
-        <h1 className="truncate text-[34px] leading-tight font-extrabold tracking-tight">{title}</h1>
+        <h1 className="truncate text-[28px] leading-tight font-extrabold tracking-tight md:text-[34px]">{title}</h1>
       </div>
       {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
     </div>

@@ -60,7 +60,7 @@ import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.GCMParameterSpec;
 
-// Setu Pro Admin app: the one Super Admin. A native shell around the Setu cloud's /admin page (the same page as
+// Setu Pro Admin app: the one Super Admin. A native shell around the Setu cloud's /super-admin/ page (the same screens as
 // the Windows app and the browser), so every screen, plan key, ticket and remote support is the same everywhere.
 // Native: splash, app lock (fingerprint / screen lock), Admin Key kept in the Android Keystore, loading bar,
 // offline screen that retries by itself, system bar colours, haptics, back button, file save / share.
@@ -68,8 +68,8 @@ import javax.crypto.spec.GCMParameterSpec;
 public class MainActivity extends Activity {
     // The Setu cloud (Cloudflare Worker) that serves the Super Admin page
     static final String HOST = "setu-cloud.theinkthreadhub.workers.dev";
-    static final String START = "https://" + HOST + "/admin";
-    static final String VERSION = "2.0";
+    static final String START = "https://" + HOST + "/super-admin/";
+    static final String VERSION = "2.1";
     static final int PICK = 7, LOCK_REQ = 8;
     static final String NIGHT = "#0E0B09", INK = "#F8F3EE", MUTED = "#A39A92";   // dark glass look
     static final long RELOCK_MS = 60_000;          // locked again after a minute in the background

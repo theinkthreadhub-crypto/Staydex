@@ -32,18 +32,20 @@ export function Client({ code, initialTab }: { code: string; initialTab?: string
             <Badge tone={tone}>{label}</Badge>
             {offline(h) && <Badge tone="neutral">Offline client</Badge>}
           </div>
-          <h1 className="truncate text-[34px] leading-tight font-extrabold tracking-tight">{h.name}</h1>
+          <h1 className="truncate text-[26px] leading-tight font-extrabold tracking-tight md:text-[34px]">{h.name}</h1>
           <div className="text-sm text-muted-foreground">{h.owner || 'Owner —'}{h.phone ? ` · ${h.phone}` : ''}{h.email ? ` · ${h.email}` : ''}</div>
         </div>
         {h.phone && (
-          <div className="flex gap-2">
-            <Button variant="secondary" onClick={() => openUrl(telHref(h.phone))}><Phone className="size-4" /> Call</Button>
-            <Button variant="secondary" onClick={() => openUrl(waHref(h.phone, `Hello ${h.owner || ''}, this is Aghanya Devanya Enterprises (HoReCa One).`))}><MessageCircle className="size-4" /> WhatsApp</Button>
+          <div className="flex w-full gap-2 md:w-auto">
+            <Button variant="secondary" className="flex-1 md:flex-none" onClick={() => openUrl(telHref(h.phone))}><Phone className="size-4" /> Call</Button>
+            <Button variant="secondary" className="flex-1 md:flex-none" onClick={() => openUrl(waHref(h.phone, `Hello ${h.owner || ''}, this is Aghanya Devanya Enterprises (HoReCa One).`))}><MessageCircle className="size-4" /> WhatsApp</Button>
           </div>
         )}
       </div>
       {al && <div className="pb-4"><Strip tone={al[0]}>{al[1]}</Strip></div>}
-      <Segmented options={TABS} value={tab} onChange={setTab} className="mb-5 max-w-full overflow-x-auto" />
+      <div className="-mx-4 mb-5 overflow-x-auto px-4 md:mx-0 md:px-0">
+        <Segmented options={TABS} value={tab} onChange={setTab} className="min-w-[820px]" />
+      </div>
       {tab === 'Overview' && <Overview code={code} newest={newestVer(hotels)} setTab={setTab} />}
       {tab === 'Plan & key' && <PlanKey code={code} />}
       {tab === 'Licence' && <Licence code={code} />}
@@ -587,9 +589,9 @@ export function AuditRows({ code }: { code?: string }) {
   useEffect(() => { run(() => api('/api/admin/audit', { code: code || '' })).then((r) => r && setRows(r.rows || [])) }, [code, run])
   if (!rows) return <Card className="p-6 text-sm text-muted-foreground">Loading…</Card>
   return (
-    <Card className="overflow-hidden">
+    <Card className="overflow-x-auto">
       {rows.length === 0 && <Empty title="Nothing yet" />}
-      <table className="w-full text-sm">
+      <table className="w-full min-w-[640px] text-sm">
         <tbody className="divide-y">
           {rows.map((r, i) => (
             <tr key={i}>
