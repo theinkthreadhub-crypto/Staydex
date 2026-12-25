@@ -657,9 +657,9 @@ function Controls({ code }: { code: string }) {
 
   return (
     <>
-      <div className="grid grid-cols-2 gap-4 lg:grid-cols-3 xl:grid-cols-4">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3 xl:grid-cols-4">
         {tiles.map(([icon, t, s, fn, tone], i) => (
-          <Card key={i} data-kb tabIndex={0} onClick={fn} onKeyDown={(e) => e.key === 'Enter' && fn()} className="flex cursor-pointer items-start gap-3 p-5 transition-transform hover:-translate-y-0.5">
+          <Card key={i} data-kb tabIndex={0} onClick={fn} onKeyDown={(e) => e.key === 'Enter' && fn()} className="flex cursor-pointer items-center gap-3 p-4 transition-transform hover:-translate-y-0.5 sm:items-start sm:p-5">
             <span className={cn('flex size-10 shrink-0 items-center justify-center rounded-xl text-white', tone === 'danger' ? 'bg-c-pink' : tone === 'warning' ? 'bg-c-orange' : tone === 'success' ? 'bg-c-green' : 'bg-c-blue')}>{icon}</span>
             <span><span className="block font-bold">{t}</span><span className="block text-xs text-muted-foreground">{s}</span></span>
           </Card>

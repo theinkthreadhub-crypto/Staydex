@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import QRCode from 'qrcode'
-import { api, copy, download, keepOtp, openUrl, phone } from '../lib/api'
+import { api, copy, download, isApp, keepOtp, openUrl, phone } from '../lib/api'
 import { useAdmin } from '../lib/store'
 import { Badge, Button, Card, Input } from '../components/ui'
 import { Empty, Field, PageHead, Strip } from '../components/kit'
@@ -241,5 +241,67 @@ function PhoneLock() {
       <Strip tone={st.on ? 'success' : 'neutral'}>{st.on ? 'On' : st.available ? 'Off' : 'This phone has no screen lock'}</Strip>
       <div><Button variant="secondary" disabled={!st.available} onClick={() => phone!.lockSet(!st.on)}>{st.on ? 'Switch off' : 'Switch on'}</Button></div>
     </Card>
+  )
+}
+
+declare const __APP_VERSION__: string
+const REPO = 'theinkthreadhub-crypto/Staydex'
+const vnum = (v: string) => v.replace(/^v/, '').split('.').map((n) => +n || 0).concat([0, 0, 0]).slice(0, 3).reduce((a, n) => a * 1000 + n, 0)
+
+/** Update this app: the phone app (APK) or the Windows app (EXE) from the GitHub releases; the browser is always new. */
+export function AppUpdate() {
+  const { notify } = useAdmin()
+  const kind = phone ? 'apk' : isApp ? 'exe' : 'web'
+  const mine = phone ? phone.version() : __APP_VERSION__
+  const [st, setSt] = useState<{ version: string; url: string; at: string; size: number } | null | 'none'>(null)
+  const [err, setErr] = useState('')
+  const check = useCallback(async () => {
+    setErr('')
+    setSt(null)
+    try {
+      const r = await fetch(`https://api.github.com/repos/${REPO}/releases?per_page=40`)
+      if (!r.ok) throw new Error(`GitHub answered ${r.status}`)
+      const list: { tag_name: string; published_at: string; draft: boolean; assets: { name: string; browser_download_url: string; size: number }[] }[] = await r.json()
+      let best: { version: string; url: string; at: string; size: number } | null = null
+      for (const rel of list) {
+        if (rel.draft || !rel.tag_name.startsWith('setu-admin-v')) continue
+        const a = rel.assets.find((x) => (kind === 'apk' ? /^Setu-Pro-Admin-[\d.]+\.apk$/ : /^Setu-Pro-Admin-Setup-[\d.]+\.exe$/).test(x.name))
+        if (!a) continue
+        const version = rel.tag_name.replace('setu-admin-v', '')
+        if (!best || vnum(version) > vnum(best.version)) best = { version, url: a.browser_download_url, at: rel.published_at, size: a.size }
+      }
+      setSt(best || 'none')
+    } catch (e) {
+      setErr(`Could not check for updates: ${e instanceof Error ? e.message : String(e)}. Check the internet and try again.`)
+      setSt('none')
+    }
+  }, [kind])
+  useEffect(() => { if (kind !== 'web') check() }, [check, kind])
+  const newer = st && st !== 'none' && vnum(st.version) > vnum(mine)
+  return (
+    <>
+      <PageHead context={kind === 'apk' ? 'Phone app' : kind === 'exe' ? 'Windows app' : 'Browser'} title="App update" />
+      <Card className="flex max-w-2xl flex-col gap-4 p-6">
+        <p className="text-sm">This app: <b>Setu Pro Admin v{mine}</b>{kind === 'web' ? ' (web)' : ''}</p>
+        {kind === 'web' ? (
+          <Strip tone="success">The browser always opens the newest version. Nothing to install.</Strip>
+        ) : st === null ? (
+          <p className="text-sm text-muted-foreground">Checking for a new version…</p>
+        ) : err ? (
+          <Strip tone="danger">{err}</Strip>
+        ) : st === 'none' ? (
+          <Strip tone="neutral">No release found.</Strip>
+        ) : newer ? (
+          <>
+            <Strip tone="warning">New version v{st.version} is ready ({kb(st.size)}, {st.at.slice(0, 10)}).</Strip>
+            <p className="text-sm text-muted-foreground">{kind === 'apk' ? 'Tap Download update; when the download finishes, open it and press Update. If Android asks, allow installing from this source. Your Admin Key stays on the phone.' : 'Download the installer and run it; it updates this app in place. Your saved Admin Key stays.'}</p>
+            <div><Button size="lg" onClick={() => openUrl(st.url).then(() => notify('Download started'))}>Download update</Button></div>
+          </>
+        ) : (
+          <Strip tone="success">You have the newest version (v{st.version}).</Strip>
+        )}
+        {kind !== 'web' && <div><Button variant="secondary" onClick={check}>Check again</Button></div>}
+      </Card>
+    </>
   )
 }

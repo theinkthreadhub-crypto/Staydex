@@ -11,7 +11,7 @@ import { Client } from './pages/Client'
 import { NewClient } from './pages/NewClient'
 import { Keys } from './pages/Keys'
 import { Tickets } from './pages/Tickets'
-import { Activity, Backups, Blocked, Drive, Security, SetuAI, Updates } from './pages/More'
+import { Activity, AppUpdate, Backups, Blocked, Drive, Security, SetuAI, Updates } from './pages/More'
 
 declare const __APP_VERSION__: string
 
@@ -32,6 +32,7 @@ const MORE: [Page, string, string][] = [
   ['ai', 'Setu AI', 'Gemini key and daily limit'],
   ['drive', 'Google Drive backup', 'Every client backed up nightly'],
   ['security', 'Sign-in security', 'Authenticator app (2-step sign-in)'],
+  ['appupdate', 'App update', 'Get the newest Setu Pro Admin'],
 ]
 
 export default function App() {
@@ -219,6 +220,7 @@ export default function App() {
         {nav.page === 'security' && <Security />}
         {nav.page === 'ai' && <SetuAI />}
         {nav.page === 'drive' && <Drive />}
+        {nav.page === 'appupdate' && <AppUpdate />}
         <p className="pt-10 text-center text-xs text-muted-foreground">Setu Pro Admin v{__APP_VERSION__} · Aghanya Devanya Enterprises · Helpline 92772 08955</p>
       </main>
       {/* phone: tabs at the bottom */}

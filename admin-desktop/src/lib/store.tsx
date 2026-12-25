@@ -1,7 +1,7 @@
 import { createContext, useContext } from 'react'
 import type { Hotel, Meta } from './api'
 
-export type Page = 'dashboard' | 'clients' | 'client' | 'new' | 'keys' | 'tickets' | 'backups' | 'updates' | 'activity' | 'blocked' | 'security' | 'ai' | 'drive'
+export type Page = 'dashboard' | 'clients' | 'client' | 'new' | 'keys' | 'tickets' | 'backups' | 'updates' | 'activity' | 'blocked' | 'security' | 'ai' | 'drive' | 'appupdate'
 
 export type Admin = {
   meta: Meta
