@@ -21,11 +21,14 @@ export class AdminError extends Error {
 const asError = (e: unknown) => (e instanceof AdminError ? e : new AdminError(typeof e === 'object' && e && 'error' in e ? (e as ApiError) : { error: String(e), code: '', status: 0, data: null }))
 
 // ----- browser mode (development and tests) -----
+// "Remember on this PC" in a browser keeps the key in this browser's storage (like the old web page); otherwise
+// only for this tab
 let webKey = ''
 let webOtp = ''
+const store = () => (localStorage.getItem('spa_key') ? localStorage : sessionStorage)
 try {
-  webKey = sessionStorage.getItem('spa_key') || ''
-  webOtp = sessionStorage.getItem('spa_otp') || ''
+  webKey = localStorage.getItem('spa_key') || sessionStorage.getItem('spa_key') || ''
+  webOtp = localStorage.getItem('spa_otp') || sessionStorage.getItem('spa_otp') || ''
 } catch {
   /* private window */
 }
@@ -74,7 +77,7 @@ export async function signIn(key: string, remember: boolean): Promise<Meta> {
     }
   }
   if (key) webKey = key.trim()
-  if (remember) sessionStorage.setItem('spa_key', webKey)
+  ;(remember ? localStorage : sessionStorage).setItem('spa_key', webKey)
   return (await webPost('/api/admin/meta', {})).json()
 }
 
@@ -88,20 +91,20 @@ export async function otpSignIn(code: string): Promise<void> {
   }
   const r = await (await webPost('/api/admin/totp/login', { code })).json()
   webOtp = r.session
-  sessionStorage.setItem('spa_otp', webOtp)
+  store().setItem('spa_otp', webOtp)
 }
 
 export async function keepOtp(session: string) {
   if (isApp) return invoke('keep_otp', { session })
   webOtp = session
-  sessionStorage.setItem('spa_otp', session)
+  store().setItem('spa_otp', session)
 }
 
 export async function signOut() {
   if (isApp) return invoke('sign_out')
   webKey = ''
   webOtp = ''
-  sessionStorage.clear()
+  for (const k of ['spa_key', 'spa_otp']) { localStorage.removeItem(k); sessionStorage.removeItem(k) }
 }
 
 /** Saves a file from the cloud into Downloads\Setu Pro Admin (the app) or downloads it (browser). */

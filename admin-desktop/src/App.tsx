@@ -1,6 +1,6 @@
 import { Building2, ChevronDown, KeyRound, LayoutDashboard, LogOut, Moon, Plus, RefreshCw, Search, Sun, Ticket } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { AdminError, api, otpSignIn, savedKey, signIn, signOut, type Hotel, type Meta } from './lib/api'
+import { AdminError, api, isApp, otpSignIn, savedKey, signIn, signOut, type Hotel, type Meta } from './lib/api'
 import { AdminCtx, type Admin, type Page } from './lib/store'
 import { Button, Card, Input } from './components/ui'
 import { Dialog, Field, Toggle } from './components/kit'
@@ -291,7 +291,7 @@ function SignIn({ onIn, askOtp }: { onIn: (m: Meta) => void; askOtp: () => Promi
           <Field label="Admin Key">
             <Input type="password" autoFocus value={key} onChange={(e) => setKey(e.target.value)} placeholder={saved ? 'Saved on this PC — signing in…' : 'Type the Super Admin Key'} autoComplete="off" />
           </Field>
-          <Toggle on={remember} onChange={setRemember} label="Remember on this PC" hint="Kept safely in Windows Credential Manager" />
+          <Toggle on={remember} onChange={setRemember} label="Remember on this PC" hint={isApp ? 'Kept safely in Windows Credential Manager' : 'Kept in this browser. Use only on your own computer.'} />
           {err && <p className="text-sm font-semibold text-danger">{err}</p>}
           <Button type="submit" size="lg" disabled={busy || !key.trim()}>{busy ? 'Signing in…' : 'Sign in'}</Button>
         </form>

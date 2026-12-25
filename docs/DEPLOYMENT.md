@@ -37,6 +37,9 @@ Last updated: 11 Dec 2026
   → **Build Setu Pro Admin for Windows** (`build-admin-desktop.yml`). Bump `version` in `admin-desktop/package.json`,
   `src-tauri/tauri.conf.json` and `src-tauri/Cargo.toml`. Develop in a browser with
   `ADMIN_PROXY=http://127.0.0.1:8799 npm run dev` against a local `wrangler dev`.
+- Web: the same screens are served by the cloud at `/super-admin/` (any browser; "Remember on this PC" keeps the key in
+  that browser). After changing `admin-desktop/src`, run `npm run build` there and copy `dist/` to
+  `hotel-erp/cloud/static/super-admin/`, then deploy the cloud. The old `/admin` page stays for the phone app.
 - Releases: `setu-admin-v<version>` (`Setu-Pro-Admin-<ver>.apk` from the phone app, `Setu-Pro-Admin-Setup-<ver>.exe`
   from the Windows app; the Windows app has its own version line from 3.0.0).
 
