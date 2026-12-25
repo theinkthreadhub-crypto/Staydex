@@ -1,10 +1,9 @@
 plugins {
     id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+    id("org.jetbrains.kotlin.plugin.compose")
 }
 
-// Setu Pro Admin: the one Super Admin for the vendor. A small native shell (Java, no extra libraries) around the
-// Setu cloud's /admin page, the same page as the Windows app. Native: app lock, Admin Key in the Keystore,
-// offline screen, file save / share, haptics.
 android {
     namespace = "com.aghanya.setuadmin"
     compileSdk = 35
@@ -12,8 +11,8 @@ android {
         applicationId = "com.aghanya.setuadmin"
         minSdk = 24
         targetSdk = 35
-        versionCode = 4
-        versionName = "2.1.0"
+        versionCode = 5
+        versionName = "3.0.0"
     }
     buildTypes {
         release {
@@ -26,4 +25,19 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+    kotlinOptions { jvmTarget = "17" }
+    buildFeatures { compose = true; buildConfig = true }
+}
+
+dependencies {
+    val bom = platform("androidx.compose:compose-bom:2025.05.00")
+    implementation(bom)
+    implementation("androidx.compose.ui:ui")
+    implementation("androidx.compose.foundation:foundation")
+    implementation("androidx.compose.material3:material3")
+    implementation("androidx.compose.material:material-icons-extended")
+    implementation("androidx.activity:activity-compose:1.10.1")
+    implementation("androidx.core:core-ktx:1.16.0")
+    implementation("androidx.core:core-splashscreen:1.0.1")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
 }

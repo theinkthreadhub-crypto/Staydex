@@ -27,8 +27,11 @@ Last updated: 11 Dec 2026
 - There is **one** Super Admin: the cloud page `/admin` (`hotel-erp/cloud/static/admin.html`). The phone app and the
   Windows app only show that page in their own window, so every screen (clients, renewals, plan keys and business type,
   live status, tickets, remote support) is the same everywhere and a cloud deploy updates both at once.
-- Phone (v2.1+): `admin-android/` opens `/super-admin/` (Java WebView shell, package `com.aghanya.setuadmin`, bridge `window.SA`: Admin Key in the
-  Android Keystore, app lock, file save / share, haptics) → **Build Setu Pro Admin app** (`build-admin-android.yml`).
+- Phone (v3+): `admin-android/` is a native app (Kotlin + Jetpack Compose, package `com.aghanya.setuadmin`) that calls the cloud
+  `/api/admin/*` directly: clients, renewals, plan keys with plan length (1 month to lifetime, added after the current end) and
+  the shop PC status, controls (lock, warning, message, owner password, suspend), tickets, remote support, activity log and
+  App update (GitHub releases `setu-admin-v*`). Admin Key and authenticator session encrypted with the Android Keystore,
+  phone lock on open → **Build Setu Pro Admin app** (`build-admin-android.yml`).
   Bump `versionCode` and `versionName` in `admin-android/app/build.gradle.kts`. Signed with `SETU_ADMIN_KEYSTORE` /
   `SETU_ADMIN_KSPASS` when set; otherwise a one-time key (uninstall the old app first).
 - Windows (v3+): `admin-desktop/` is its own app — React screens in the Setu design (`src/`) and a Tauri shell

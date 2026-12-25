@@ -1,5 +1,5 @@
-# Builds the Setu Pro Admin phone app (vendor only): the one Super Admin, a native Android shell around the Setu cloud's
-# /admin page (the same page as the Windows app, build-admin-desktop.yml). No client ever gets this app.
+# Builds the Setu Pro Admin phone app (vendor only): a native Android (Kotlin + Jetpack Compose) Super Admin that calls
+# the Setu cloud /api/admin/* directly. The Windows app (build-admin-desktop.yml) and /super-admin/ are the same Super Admin on PC.
 # Download: Releases -> setu-admin-v<version> -> Setu-Pro-Admin-<version>.apk (and Setu-Pro-Admin-Setup-<version>.exe)
 # Signed with repo secrets SETU_ADMIN_KEYSTORE (base64 PKCS12) + SETU_ADMIN_KSPASS, so updates install over the old app.
 name: Build Setu Pro Admin app
@@ -58,6 +58,6 @@ jobs:
           set -e
           T="setu-admin-v$V"
           sha256sum "Setu-Pro-Admin-$V.apk" | tee "Setu-Pro-Admin-$V.apk.sha256"
-          NOTES="Setu Pro Admin: the one Super Admin for HoReCa One (vendor only), on the phone (APK) and on Windows (EXE). Clients, renewals and payments, plan keys and business type, live status of every counter PC, support tickets and remote support. Sign in with the Super Admin Key."
+          NOTES="Setu Pro Admin (native phone app): the one Super Admin for HoReCa One (vendor only), on the phone (APK) and on Windows (EXE). Clients, renewals and payments, plan keys and business type, live status of every counter PC, support tickets and remote support. Sign in with the Super Admin Key."
           gh release create "$T" "Setu-Pro-Admin-$V.apk" "Setu-Pro-Admin-$V.apk.sha256" --target "$GITHUB_SHA" --title "Setu Pro Admin v$V" --notes "$NOTES" \
             || gh release upload "$T" "Setu-Pro-Admin-$V.apk" "Setu-Pro-Admin-$V.apk.sha256" --clobber
