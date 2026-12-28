@@ -2356,7 +2356,8 @@ pub fn run() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![
+        .invoke_handler({
+            let handler: Box<dyn Fn(tauri::ipc::Invoke) -> bool + Send + Sync> = Box::new(tauri::generate_handler![
             get_settings, save_settings, setup_business, has_users, login, logout, list_users, add_user, remove_user,
             list_items, save_item, delete_item, list_bills, next_bill_no, save_bill, stats, mark_all_synced,
             list_tables, add_table, open_table, get_order, add_order_item, set_line_qty, set_order_customer, send_kot,
@@ -2371,7 +2372,26 @@ pub fn run() {
             list_employees, save_employee, get_attendance, mark_attendance, add_advance, salary_sheet, pay_salary,
             import_items, import_bills, import_customers, import_stock, support_start, support_stop, support_state, remote_help,
             backup_info, backup_now, set_backup_dir, restore_backup, cloud_full_backup, cloud_full_info, cloud_full_restore, pick_path
-        ])
+        ]);
+            // billing-only mode (plan or trial ended): only billing, tables, KOT, print and the plan key answer
+            move |invoke: tauri::ipc::Invoke| {
+                let cmd = invoke.message.command().to_string();
+                if !licence::LIMITED_COMMANDS.contains(&cmd.as_str()) {
+                    let limited = match invoke.message.webview().try_state::<Db>() {
+                        Some(db) => match db.0.try_lock() {
+                            Ok(c) => licence::limited(&c),
+                            Err(_) => licence::limited_cached(),
+                        },
+                        None => false,
+                    };
+                    if limited {
+                        invoke.resolver.reject(licence::LIMITED_MSG);
+                        return true;
+                    }
+                }
+                handler(invoke)
+            }
+        })
         .run(tauri::generate_context!())
         .expect("HoReCa One failed to start");
 }

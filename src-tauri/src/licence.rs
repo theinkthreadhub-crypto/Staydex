@@ -57,6 +57,8 @@ pub struct LicenceInfo {
     pub days_left: Option<i64>,
     /// billing is stopped: the reason (plan ended, trial over, locked by support, PC date wrong)
     pub blocked: String,
+    /// billing-only mode: the plan or trial ended — bills, KOT and print go on, everything else is closed till a new key
+    pub limited: String,
     /// a warning to show at the top (plan ends soon, message from support)
     pub warning: String,
     /// running on the free trial (no key yet)
@@ -97,6 +99,10 @@ pub fn mask(conn: &Connection) -> Res<u16> {
 }
 
 pub fn on(conn: &Connection, feature: &str) -> bool {
+    // billing-only mode: no paid feature works until a new key
+    if limited(conn) {
+        return false;
+    }
     // bookings are part of every hotel and restaurant plan (rooms and table reservations)
     if feature == "bookings" && matches!(setting(conn, "edition").ok().flatten().as_deref(), Some("hotel") | Some("restaurant")) {
         return true;
@@ -132,6 +138,7 @@ pub fn info(conn: &Connection) -> Res<LicenceInfo> {
         valid_until: g.until.map(day_text).unwrap_or_default(),
         days_left: g.days_left,
         blocked: g.blocked.unwrap_or_default(),
+        limited: g.limited.unwrap_or_default(),
         warning: g.warning.unwrap_or_default(),
         trial: g.trial,
         business_id: business_id(conn)?,
@@ -164,6 +171,8 @@ fn put(conn: &Connection, k: &str, v: &str) {
 
 pub struct Gate {
     pub blocked: Option<String>,
+    /// plan / trial ended or PC date set back: billing only (see `limited`)
+    pub limited: Option<String>,
     pub warning: Option<String>,
     pub until: Option<u16>,
     pub days_left: Option<i64>,
@@ -174,11 +183,12 @@ pub struct Gate {
 pub fn gate(conn: &Connection) -> Gate {
     let get = |k: &str| setting(conn, k).ok().flatten().unwrap_or_default();
     let now = today();
-    let mut g = Gate { blocked: None, warning: None, until: None, days_left: None, trial: false };
+    let mut g = Gate { blocked: None, limited: None, warning: None, until: None, days_left: None, trial: false };
     // the date on this PC must not go back (that would stretch a plan or a trial)
     let seen: u16 = get("clock_max").parse().unwrap_or(0);
     if now + 1 < seen {
-        g.blocked = Some(format!("The date on this PC is behind ({}). Set the correct date and time in Windows, then open HoReCa One again.", (chrono::Utc::now() + chrono::Duration::minutes(330)).format("%-d %b %Y")));
+        g.limited = Some(format!("The date on this PC is behind ({}). Only billing works. Set the correct date and time in Windows.", (chrono::Utc::now() + chrono::Duration::minutes(330)).format("%-d %b %Y")));
+        cache(&g);
         return g;
     }
     if now > seen {
@@ -200,7 +210,7 @@ pub fn gate(conn: &Connection) -> Gate {
             let left = u as i64 - now as i64;
             g.days_left = Some(left.max(0));
             if left < 0 {
-                g.blocked.get_or_insert(format!("Your HoReCa One plan ended on {}. Renew with {HELP} and enter the new key in Settings → Plan & features. Your data is safe; reports and backups still open.", day_text(u)));
+                g.limited = Some(format!("Your HoReCa One plan ended on {}. Only billing works now; reports and everything else open again with the new key. Renew with {HELP}. Your data is safe.", day_text(u)));
             } else if left <= 7 && g.warning.is_none() {
                 g.warning = Some(format!("Your HoReCa One plan ends {} ({}). Renew with {HELP} to keep billing.", if left == 0 { "today".into() } else { format!("in {left} days") }, day_text(u)));
             }
@@ -219,13 +229,60 @@ pub fn gate(conn: &Connection) -> Gate {
         g.days_left = Some(left.max(0));
         g.until = Some((start as i64 + TRIAL_DAYS - 1) as u16);
         if left < 0 {
-            g.blocked.get_or_insert(format!("The free trial ended on {}. Ask {HELP} for your plan key and enter it in Settings → Plan & features. Your data is safe.", day_text(start + TRIAL_DAYS as u16 - 1)));
+            g.limited = Some(format!("The free trial ended on {}. Only billing works now; reports and everything else open with your plan key. Ask {HELP}. Your data is safe.", day_text(start + TRIAL_DAYS as u16 - 1)));
         } else if left <= 7 && g.warning.is_none() {
             g.warning = Some(format!("Free trial: {} left. Ask {HELP} for your plan key.", if left == 0 { "last day".to_string() } else { format!("{left} days") }));
         }
     }
+    cache(&g);
     g
 }
+
+// last result of `gate`: billing-only mode, read by every command (refreshed at most every 30 s)
+static LIMITED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static LIMITED_AT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn cache(g: &Gate) {
+    use std::sync::atomic::Ordering::Relaxed;
+    LIMITED.store(g.limited.is_some(), Relaxed);
+    LIMITED_AT.store(chrono::Utc::now().timestamp() as u64, Relaxed);
+}
+
+/// Billing-only mode now (the plan or trial ended)?
+pub fn limited(conn: &Connection) -> bool {
+    use std::sync::atomic::Ordering::Relaxed;
+    // tests run many databases at once: no shared cache there
+    #[cfg(test)]
+    if true {
+        return gate(conn).limited.is_some();
+    }
+    if (chrono::Utc::now().timestamp() as u64).saturating_sub(LIMITED_AT.load(Relaxed)) > 30 {
+        gate(conn);
+    }
+    LIMITED.load(Relaxed)
+}
+
+/// The last known billing-only state, without the database (when it is busy).
+pub fn limited_cached() -> bool {
+    LIMITED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Permissions that stay in billing-only mode (every role, the owner too).
+pub const LIMITED_PERMS: &[&str] = &["billing", "discount", "due", "kot_cancel", "order_cancel"];
+
+/// Desktop commands that still work in billing-only mode: billing, tables, KOT, printing, front desk check-in /
+/// check-out, signing in, the plan key and remote support. Everything else answers with `LIMITED_MSG`.
+pub const LIMITED_COMMANDS: &[&str] = &[
+    "get_settings", "has_users", "login", "logout", "list_users", "permissions", "licence_info", "apply_feature_key", "check_plan_key",
+    "list_items", "next_bill_no", "save_bill", "bill_detail", "find_customer", "save_customer",
+    "list_tables", "open_table", "get_order", "add_order_item", "set_line_qty", "set_order_customer", "send_kot", "bill_order", "cancel_order",
+    "open_counter_order", "list_running", "kots_after", "list_kots", "latest_kot_no", "counter_kot",
+    "list_printers", "print_bill", "print_kot", "print_order", "print_test", "print_preview", "printer_health", "clear_print_queue", "set_printing_paused",
+    "list_rooms", "check_in", "check_out", "get_folio", "post_charge", "folio_payment", "check_out_folio", "post_to_room", "room_service_order", "set_room_status",
+    "support_start", "support_stop", "support_state", "remote_help", "open_link", "log_error", "cloud_status",
+];
+
+pub const LIMITED_MSG: &str = "Your plan has ended: only billing works. Enter the new plan key in Settings → Plan & features (HoReCa One support 92772 08955).";
 
 /// Stops a new bill when the plan does not allow billing now (the reason in plain words).
 pub fn billing_allowed(conn: &Connection) -> Res<()> {
@@ -493,13 +550,17 @@ mod tests {
         c.execute("UPDATE settings SET value=?1 WHERE key='feature_until'", params![(now + 3).to_string()]).unwrap();
         assert!(billing_allowed(&c).is_ok() && gate(&c).warning.unwrap().contains("in 3 days"));
         c.execute("UPDATE settings SET value=?1 WHERE key='feature_until'", params![(now - 1).to_string()]).unwrap();
-        assert!(billing_allowed(&c).unwrap_err().contains("plan ended"));
+        // plan ended: billing goes on, everything else closes (features, every role's other permissions)
+        assert!(billing_allowed(&c).is_ok() && gate(&c).limited.unwrap().contains("plan ended"));
+        assert!(limited(&c) && !on(&c, "whatsapp"));
+        let owner = crate::auth::perms_of(&c, "owner").unwrap();
+        assert!(owner.contains(&"billing".to_string()) && !owner.contains(&"reports".to_string()));
         // no end date (old kind 9 key): lifetime
         c.execute("DELETE FROM settings WHERE key='feature_until'", []).unwrap();
         assert!(billing_allowed(&c).is_ok() && gate(&c).until.is_none());
         // the PC date set back stops billing
         c.execute("INSERT OR REPLACE INTO settings(key, value) VALUES ('clock_max', ?1)", params![(now + 5).to_string()]).unwrap();
-        assert!(billing_allowed(&c).unwrap_err().contains("date on this PC"));
+        assert!(billing_allowed(&c).is_ok() && gate(&c).limited.unwrap().contains("date on this PC"));
         c.execute("DELETE FROM settings WHERE key='clock_max'", []).unwrap();
         // Super Admin: warning keeps billing, lock and suspend stop it
         c.execute("INSERT OR REPLACE INTO settings(key, value) VALUES ('vendor_lock', '1'), ('vendor_lock_msg', 'Please pay')", []).unwrap();
@@ -515,7 +576,7 @@ mod tests {
         let g = gate(&c);
         assert!(g.trial && g.days_left == Some(TRIAL_DAYS - 1) && billing_allowed(&c).is_ok());
         c.execute("UPDATE settings SET value=?1 WHERE key='trial_start'", params![(now - TRIAL_DAYS as u16).to_string()]).unwrap();
-        assert!(billing_allowed(&c).unwrap_err().contains("free trial ended"));
+        assert!(billing_allowed(&c).is_ok() && gate(&c).limited.unwrap().contains("free trial ended"));
         // a PC set up before subscriptions keeps the basic software
         c.execute("INSERT OR REPLACE INTO settings(key, value) VALUES ('basic_free', '1')", []).unwrap();
         assert!(billing_allowed(&c).is_ok() && !gate(&c).trial);

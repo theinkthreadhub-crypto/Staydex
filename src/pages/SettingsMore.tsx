@@ -505,8 +505,8 @@ export function PlanFeatures({ role, notify }: { role: string; notify: (m: strin
             <Badge tone={on ? 'success' : 'neutral'} className="ml-auto">{on ? 'On' : 'Off'}</Badge>
           </div>
         ))}
-        <div className={info.blocked ? 'rounded-2xl bg-danger-soft px-4 py-3 text-sm font-semibold text-danger' : info.warning ? 'rounded-2xl bg-warning-soft px-4 py-3 text-sm font-semibold text-warning' : 'rounded-2xl bg-success-soft px-4 py-3 text-sm font-semibold text-success'}>
-          {info.blocked || info.warning || (info.trial ? `Free trial · ${info.days_left} days left (till ${info.valid_until})` : info.valid_until ? `Plan valid till ${info.valid_until} · ${info.days_left} days left` : info.key_applied ? 'Plan: no end date' : 'Basic software')}
+        <div className={info.blocked || info.limited ? 'rounded-2xl bg-danger-soft px-4 py-3 text-sm font-semibold text-danger' : info.warning ? 'rounded-2xl bg-warning-soft px-4 py-3 text-sm font-semibold text-warning' : 'rounded-2xl bg-success-soft px-4 py-3 text-sm font-semibold text-success'}>
+          {info.blocked || info.limited || info.warning || (info.trial ? `Free trial · ${info.days_left} days left (till ${info.valid_until})` : info.valid_until ? `Plan valid till ${info.valid_until} · ${info.days_left} days left` : info.key_applied ? 'Plan: no end date' : 'Basic software')}
         </div>
         {info.edition && <p className="text-sm">Business type: <b className="capitalize">{info.edition === 'retail' ? 'Shop' : info.edition}</b> <span className="text-muted-foreground">(set by your plan)</span></p>}
         {!info.key_applied && <p className="mt-1 text-xs text-muted-foreground">No key yet: only the basic software runs (billing, tables and KOT, menu, customers, reports, printing, backups). HoReCa One support switches on the rest with a key.</p>}

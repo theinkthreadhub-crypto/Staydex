@@ -3,7 +3,8 @@ import { Toast } from './components/Toast'
 import { LiveAlerts } from './components/LiveAlerts'
 import { IdleScreen } from './components/IdleScreen'
 import { SupportBand } from './components/RemoteSupport'
-import { PlanBanner } from './components/PlanBanner'
+import { BILLING_ONLY_PAGES, BillingOnly, PlanBanner, usePlan } from './components/PlanBanner'
+import { PlanFeatures } from './pages/SettingsMore'
 import { KeyboardLayer } from './components/Keyboard'
 import { HelpDialog, HELPLINE_TEXT } from './components/HelpDialog'
 import { play, setSoundMuted } from './lib/sound'
@@ -58,6 +59,10 @@ function MainApp() {
   const edition = (settings.edition as Edition) || 'retail'
   const horeca = edition !== 'retail'
   const notify = useCallback((msg: string) => setToast(msg.replace(/^Error: /, '')), [])
+  const plan = usePlan()
+  const limited = plan?.limited ?? ''
+  // billing-only mode: a reminder after every bill
+  const afterBill = async () => { if (limited) setTimeout(() => notify('Plan ended: only billing works. Renew with HoReCa One support 92772 08955.'), 1500); await refresh() }
 
   const loadSettings = useCallback(async () => {
     const s = await api.getSettings()
@@ -68,8 +73,9 @@ function MainApp() {
   }, [])
 
   const refresh = useCallback(async () => {
-    const [s, b, i, n] = await Promise.all([api.stats(), api.listBills(6, 0), api.listItems(), api.nextBillNo()])
-    setStats(s)
+    // in billing-only mode (plan ended) the dashboard figures are closed: items and the next number still load
+    const [s, b, i, n] = await Promise.all([api.stats().catch(() => null), api.listBills(6, 0).catch(() => [] as BillSummary[]), api.listItems(), api.nextBillNo()])
+    if (s) setStats(s)
     setBills(b)
     setItems(i)
     setNextNo(n)
@@ -291,11 +297,14 @@ function MainApp() {
         onWhatsApp={() => go('settings', { tab: 'WhatsApp' })}
         session={fySession()}
       />
-      <PlanBanner onRenew={() => go('settings', { tab: 'Plan & features' })} />
+      <PlanBanner info={plan} onRenew={() => go('settings', { tab: 'Plan & features' })} />
       <main className="mx-auto max-w-[1400px] min-[1700px]:max-w-[1640px] px-6 pt-8 pb-16">
+        {limited && page === 'settings' && <div className="mx-auto max-w-2xl"><PlanFeatures role={role} notify={notify} /></div>}
+        {limited && page !== 'settings' && !BILLING_ONLY_PAGES.includes(page) && <BillingOnly message={limited} onBilling={openBilling} onRenew={() => go('settings', { tab: 'Plan & features' })} />}
+        {(!limited || BILLING_ONLY_PAGES.includes(page)) && <>
         {page === 'dashboard' && <Dashboard stats={stats} bills={bills} settings={{ ...settings, owner_name: user?.name ?? settings.owner_name }} horeca={horeca} onNewBill={openBilling} onOpenOrder={(r) => { setOpenOrder(r); setPage('billing') }} onTables={() => setPage('tables')} go={go} />}
-        {page === 'billing' && <Billing editNo={nav.opts.edit ?? null} key={nav.opts.edit ? `e${nav.key}` : 'billing'} go={go} items={sellable} nextNo={nextNo} online={online} focusSignal={focusSearch} horeca={horeca} settings={settings} openOrder={openOrder} onTableOpened={() => setOpenOrder(null)} onSaved={refresh} notify={notify} />}
-        {page === 'tables' && <Tables items={items} settings={settings} notify={notify} onChanged={refresh} onQrCount={setQrCount} />}
+        {page === 'billing' && <Billing editNo={nav.opts.edit ?? null} key={nav.opts.edit ? `e${nav.key}` : 'billing'} go={go} items={sellable} nextNo={nextNo} online={online} focusSignal={focusSearch} horeca={horeca} settings={settings} openOrder={openOrder} onTableOpened={() => setOpenOrder(null)} onSaved={afterBill} notify={notify} />}
+        {page === 'tables' && <Tables items={items} settings={settings} notify={notify} onChanged={afterBill} onQrCount={setQrCount} />}
         {page === 'rooms' && <Rooms items={items} settings={settings} prefill={prefill} notify={notify} onChanged={() => { setPrefill(null); refresh() }} />}
         {page === 'bookings' && <Bookings key={nav.key} initialSearch={nav.opts.search} edition={edition} notify={notify} onCheckIn={(p) => { setPrefill(p); setPage('rooms') }} onOpenTable={openTableFromBooking} />}
         {page === 'kitchen' && <Kitchen notify={notify} />}
@@ -307,7 +316,8 @@ function MainApp() {
         {page === 'help' && <Help go={go} />}
         {page === 'menu' && <Menu key={nav.key} initialSearch={nav.opts.search} items={items} edition={edition} notify={notify} onChanged={refresh} />}
         {page === 'reports' && <Reports key={nav.key} initial={nav.opts} go={go} edition={edition} role={role} settings={settings} notify={notify} />}
-        {page === 'settings' && <Settings key={nav.key} initial={nav.opts.tab} settings={settings} edition={edition} role={role} notify={notify} onSaved={loadSettings} onChanged={refresh} />}
+        {page === 'settings' && !limited && <Settings key={nav.key} initial={nav.opts.tab} settings={settings} edition={edition} role={role} notify={notify} onSaved={loadSettings} onChanged={refresh} />}
+        </>}
       </main>
       <Footer onHelp={() => go('help')} />
       {help && <HelpDialog title={help.title} message={help.message} tone={help.tone} onClose={() => setHelp(null)} />}

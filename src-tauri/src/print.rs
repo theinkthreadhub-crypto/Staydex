@@ -586,6 +586,15 @@ pub struct BillDetail {
     pub channel: String,
 }
 
+/// Shop settings for a bill, plus `plan_note` = 1 in billing-only mode (the plan or trial ended).
+fn shop_for_print(conn: &Connection) -> Res<HashMap<String, String>> {
+    let mut s: HashMap<String, String> = db::get_settings(conn)?.into_iter().collect();
+    if crate::licence::limited(conn) {
+        s.insert("plan_note".into(), "1".into());
+    }
+    Ok(s)
+}
+
 pub fn bill_detail(conn: &Connection, no: &str) -> Res<BillDetail> {
     let (id, created_at, customer, phone, user, subtotal, discount, gst, round_off, total, mode, split): (i64, String, String, String, String, i64, i64, i64, i64, i64, String, i64) = conn
         .query_row(
@@ -653,7 +662,7 @@ pub fn bill_detail(conn: &Connection, no: &str) -> Res<BillDetail> {
         total,
         gst_rows,
         payments,
-        shop: db::get_settings(conn)?.into_iter().filter(|(k, _)| !k.starts_with("wa_") && k != "bill_seq" && k != "kot_seq").collect(),
+        shop: shop_for_print(conn)?.into_iter().filter(|(k, _)| !k.starts_with("wa_") && k != "bill_seq" && k != "kot_seq").collect(),
         mode: mode.clone(),
         source,
         cancelled,
@@ -708,7 +717,7 @@ pub fn order_detail(conn: &Connection, order_id: i64, discount: i64) -> Res<Bill
         total: t.total,
         gst_rows,
         payments: vec![],
-        shop: db::get_settings(conn)?,
+        shop: shop_for_print(conn)?,
         mode: String::new(),
         source: "table".into(),
         cancelled: false,
@@ -859,6 +868,9 @@ pub fn bill_doc(d: &BillDetail) -> Doc {
     let footer = s.get("print_footer").cloned().unwrap_or_else(|| "Thank you! Please visit again.".into());
     for f in footer.lines().filter(|x| !x.trim().is_empty()) {
         l.push(c(f.trim(), false, false));
+    }
+    if s.get("plan_note").map(String::as_str) == Some("1") {
+        l.push(c("Plan expired - HoReCa One", false, false));
     }
     let cash = d.payments.iter().any(|(m, _)| m == "Cash");
     Doc { width, lines: l, cut: on(s, "print_cut", true), drawer: cash && on(s, "print_drawer", false) }

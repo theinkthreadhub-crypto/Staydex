@@ -258,6 +258,15 @@ pub fn default_perms(role: &str) -> Vec<&'static str> {
 
 /// Permissions of a role: saved list (settings key perm_<role>) or the defaults.
 pub fn perms_of(conn: &Connection, role: &str) -> Res<Vec<String>> {
+    let all = perms_saved(conn, role)?;
+    // billing-only mode (plan or trial ended): every role, the owner too, keeps only billing
+    if crate::licence::limited(conn) {
+        return Ok(all.into_iter().filter(|p| crate::licence::LIMITED_PERMS.contains(&p.as_str())).collect());
+    }
+    Ok(all)
+}
+
+fn perms_saved(conn: &Connection, role: &str) -> Res<Vec<String>> {
     if role == "owner" {
         return Ok(PERMS.iter().map(|p| p.0.to_string()).collect());
     }

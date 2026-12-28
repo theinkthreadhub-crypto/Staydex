@@ -1,6 +1,6 @@
 [package]
 name = "setu"
-version = "0.9.18"
+version = "0.9.19"
 description = "Setu — offline-first business software"
 authors = ["Aghanya Devanya Enterprises"]
 edition = "2021"
