@@ -90,7 +90,7 @@ export function Billing({ items, nextNo, online, focusSignal, horeca, settings, 
       if (!quiet && !editing) {
         const o = await v3.openCounterOrder(customer, phone, lines.map((l) => lineIn(l)), lines.map((l) => lineIn(l)), no)
         setLines([]); setSent({}); setDiscount(noDiscount); setCustomer(''); setPhone(''); kotNoRef.current = null
-        setOpen({ order: o, title: `Counter · ${o.customer}` })
+        setOpen({ order: o, title: /^Counter\b/.test(o.customer) ? o.customer : `Counter · ${o.customer}` })
         runningChanged()
         notify(`KOT #${no} sent · ${o.customer} is running until billed`)
         return true

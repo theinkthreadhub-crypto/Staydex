@@ -21,7 +21,8 @@ export function Tables({ items, settings, notify, onChanged, onQrCount }: Props)
 
   const refresh = useCallback(async () => {
     try {
-      const [t, q] = await Promise.all([v2.listTables(), v2.listQrRequests()])
+      // QR orders are closed in billing-only mode (plan ended): the tables still load
+      const [t, q] = await Promise.all([v2.listTables(), v2.listQrRequests().catch(() => [] as QrRequest[])])
       setTables(t)
       setQr(q)
       onQrCount(q.length)

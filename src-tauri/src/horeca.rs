@@ -146,6 +146,10 @@ pub fn list_tables(conn: &Connection) -> Res<Vec<TableView>> {
     let next: Vec<(i64, String, String, i64)> = st.query_map(params![from, to], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).map_err(e)?.collect::<Result<Vec<_>, _>>().map_err(e)?;
     let mut rows = rows;
     for t in rows.iter_mut() {
+        // the tile shows what the bill will be (GST and round-off included)
+        if let Some(o) = t.order_id {
+            t.amount = order_total(conn, o)?;
+        }
         if let Some((_, at, guest, party)) = next.iter().find(|n| n.0 == t.id) {
             let time = chrono::NaiveDateTime::parse_from_str(at, "%Y-%m-%dT%H:%M").map(|d| d.format("%-I:%M %p").to_string()).unwrap_or_default();
             let first = guest.split_whitespace().next().unwrap_or("").to_string();
@@ -640,9 +644,20 @@ pub fn list_running(conn: &Connection) -> Res<Vec<RunningView>> {
             Ok(RunningView { order_id: r.get(0)?, kind: r.get(1)?, table_id: r.get(2)?, name: r.get(3)?, amount: r.get(4)?, unsent: r.get(5)?, opened_at: r.get(6)?, pending_qr: r.get(7)? })
         })
         .map_err(e)?
-        .collect::<Result<Vec<_>, _>>()
+        .collect::<Result<Vec<RunningView>, _>>()
         .map_err(e)?;
+    // show what the bill will be (GST and round-off included), not the price before tax
+    let mut rows = rows;
+    for r in rows.iter_mut() {
+        r.amount = order_total(conn, r.order_id)?;
+    }
     Ok(rows)
+}
+
+/// What an open order's bill will be now: GST and round-off included, before any discount.
+pub fn order_total(conn: &Connection, order_id: i64) -> Res<i64> {
+    let ls: Vec<(i64, i64, i64)> = order_lines(conn, order_id)?.into_iter().map(|l| (l.price, l.qty, l.gst)).collect();
+    Ok(db::compute_totals(&ls, 0).total)
 }
 
 #[derive(Serialize, Debug)]

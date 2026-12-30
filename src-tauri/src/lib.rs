@@ -27,6 +27,7 @@ pub mod precheck;
 pub mod owner;
 pub mod auto;
 pub mod search;
+mod qa_flow;
 mod loadtest;
 
 use rusqlite::{Connection, OptionalExtension};

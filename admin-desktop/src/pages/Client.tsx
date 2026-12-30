@@ -184,7 +184,7 @@ function PlanKey({ code }: { code: string }) {
             ))}
           </div>
         </Field>
-        <Field label="How long does the plan run?" hint={until ? `The shop PC bills till ${d8(until)}. 7 days before, it shows a renew warning; after that billing stops until a new key is entered (works offline too).` : 'Lifetime: the key never ends.'}>
+        <Field label="How long does the plan run?" hint={until ? `The shop PC bills till ${d8(until)}. 7 days before, it shows a renew warning; after that only billing works until a new key is entered (offline too).` : 'Lifetime: the key never ends.'}>
           <div className="grid grid-cols-3 gap-2 xl:grid-cols-7">
             {[[30, 'Trial / 1 Month', '30 days'], [90, '3 Months', '90 days'], [180, '6 Months', '180 days'], [365, '1 Year', '365 days'], [730, '2 Years', '730 days'], [0, 'Lifetime', 'No end date']].map(([n, l, s]) => <Choice key={n} on={!custom && days === n} onClick={() => { setDays(+n); setCustom(false) }} title={String(l)} sub={String(s)} />)}
             <Choice on={custom} onClick={() => { setCustom(true); setDays(15) }} title="Custom" sub="Any days" />
@@ -215,7 +215,7 @@ function PlanKey({ code }: { code: string }) {
               <div className="flex flex-wrap items-center gap-3 rounded-xl bg-muted p-3">
                 <div className="min-w-0 flex-1">
                   <div className="text-xs font-semibold text-muted-foreground">Plan code (read it out on the phone)</div>
-                  <div className="font-mono text-2xl font-extrabold tracking-[0.12em] tabular-nums select-all">{p.short}</div>
+                  <div className="font-mono text-xl font-extrabold tracking-[0.08em] whitespace-nowrap tabular-nums select-all md:text-2xl">{p.short}</div>
                 </div>
                 <Button variant="secondary" size="sm" onClick={() => copy(p.short!).then(() => notify('Plan code copied'))}><Copy className="size-4" /> Copy code</Button>
               </div>

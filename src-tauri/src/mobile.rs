@@ -189,13 +189,8 @@ async fn home(State(db): State<Db>, h: HeaderMap) -> Response {
     let w = signed_in!(c, h);
     let today = db::today();
     let book = if w.has("reports") { reports::day_book(&c, &today, &today).ok() } else { None };
-    let open: (i64, i64) = c
-        .query_row(
-            "SELECT COUNT(*), COALESCE(SUM((SELECT SUM(l.qty*l.price) FROM hrc_order_lines l WHERE l.order_id=o.id AND l.void=0)),0) FROM hrc_orders o WHERE o.status='open'",
-            [],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .unwrap_or((0, 0));
+    // open orders and what their bills will be (GST included)
+    let open: (i64, i64) = horeca::list_running(&c).map(|r| (r.len() as i64, r.iter().map(|x| x.amount).sum())).unwrap_or((0, 0));
     let att: Option<String> = c
         .query_row(
             "SELECT p.kind || ' ' || substr(p.at,12,5) FROM att_punches p JOIN employees e ON e.id=p.employee_id

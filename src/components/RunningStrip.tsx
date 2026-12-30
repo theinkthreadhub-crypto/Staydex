@@ -11,7 +11,8 @@ const since = (iso: string | null) => {
 }
 
 /** Title used on the order screen for a running order. */
-export const runningTitle = (r: RunningView) => (r.kind === 'table' ? `Table ${r.name}` : r.kind === 'counter' ? `Counter · ${r.name}` : r.name)
+// an unnamed counter customer is already called "Counter 3": no "Counter · Counter 3"
+export const runningTitle = (r: RunningView) => (r.kind === 'table' ? `Table ${r.name}` : r.kind === 'counter' ? (/^Counter\b/.test(r.name) ? r.name : `Counter · ${r.name}`) : r.name)
 
 /** Tell every Running list to read again now (after a KOT, a bill or a closed order) instead of within 5 seconds. */
 export const runningChanged = () => window.dispatchEvent(new Event('setu:running'))
