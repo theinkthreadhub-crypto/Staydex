@@ -211,10 +211,20 @@ function PlanKey({ code }: { code: string }) {
           <>
             <Facts rows={[['Made', dt(p.at)], ['Valid till', p.until ? `${d8(p.until)}${p.until < Date.now() ? ' · ended' : ` · ${Math.ceil((p.until - Date.now()) / DAY)} days left`}` : 'Lifetime', p.until && p.until < Date.now() ? 'danger' : undefined], ['Business type', p.edition === 'retail' ? 'Shop' : p.edition], ['Features', p.features.length ? p.features.map((f) => info.features.find((x) => x[0] === f)?.[1] || f).join(', ') : 'Basic only'], ['Business ID', p.business]]} />
             {status && <Strip tone={status[0] as 'success'}>{status[1]}</Strip>}
+            {p.short && (
+              <div className="flex flex-wrap items-center gap-3 rounded-xl bg-muted p-3">
+                <div className="min-w-0 flex-1">
+                  <div className="text-xs font-semibold text-muted-foreground">Plan code (read it out on the phone)</div>
+                  <div className="font-mono text-2xl font-extrabold tracking-[0.12em] tabular-nums select-all">{p.short}</div>
+                </div>
+                <Button variant="secondary" size="sm" onClick={() => copy(p.short!).then(() => notify('Plan code copied'))}><Copy className="size-4" /> Copy code</Button>
+              </div>
+            )}
+            <div className="text-xs font-semibold text-muted-foreground">Long key (safest: send on WhatsApp)</div>
             <code className="max-h-28 overflow-auto rounded-xl bg-muted p-3 font-mono text-[11px] break-all select-all">{p.key}</code>
             <div className="flex flex-wrap gap-2">
               <Button variant="secondary" onClick={() => copy(p.key).then(() => notify('Key copied'))}><Copy className="size-4" /> Copy key</Button>
-              {h.phone && <Button variant="secondary" onClick={() => openUrl(waHref(h.phone, `HoReCa One feature key for ${h.name}:\n\n${p.key}\n\nOn the counter PC: Settings → Plan & features → paste the key → Apply key.`))}><MessageCircle className="size-4" /> Send on WhatsApp</Button>}
+              {h.phone && <Button variant="secondary" onClick={() => openUrl(waHref(h.phone, `HoReCa One plan for ${h.name}${p.short ? `\n\nPlan code: ${p.short}` : ''}\n\nKey:\n${p.key}\n\nOn the counter PC: Settings → Plan & features → type the plan code or paste the key → Apply key.`))}><MessageCircle className="size-4" /> Send on WhatsApp</Button>}
               <Button variant="secondary" onClick={load}>Check status</Button>
             </div>
           </>

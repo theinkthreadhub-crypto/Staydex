@@ -31,6 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
@@ -52,6 +53,7 @@ fun PlanKeyScreen(app: AppState, code: String) {
     var business by remember { mutableStateOf(c?.phone ?: "") }
     val on = remember { mutableStateListOf<String>() }
     var key by remember { mutableStateOf("") }
+    var short by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     // how long the plan runs (0 = lifetime); a renewal adds the days after the current end
     var days by remember { mutableStateOf("30") }
@@ -66,6 +68,7 @@ fun PlanKeyScreen(app: AppState, code: String) {
                 business = p.str("business").ifEmpty { business }
                 on.clear(); on.addAll(p.optJSONArray("features").strings())
                 key = p.str("key")
+                short = p.str("short")
                 until = p.optLong("until", 0)
                 pulled = p.optLong("pulled", 0)
                 report = p.optJSONObject("report")
@@ -104,7 +107,7 @@ fun PlanKeyScreen(app: AppState, code: String) {
                     Text(
                         if (d == 0L) "Lifetime: the key never ends."
                         else "The shop PC bills till ${start.plusDays(d - 1).format(java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy", java.util.Locale.ENGLISH))}" +
-                            (if (start != today) " (added after the current end)." else ".") + " 7 days before, it warns; after that billing stops until a new key is entered (offline too).",
+                            (if (start != today) " (added after the current end)." else ".") + " 7 days before, it warns; after that only billing works until a new key is entered (offline too).",
                         style = MaterialTheme.typography.bodySmall, color = T.sub, modifier = Modifier.padding(top = 6.dp),
                     )
                 }
@@ -142,6 +145,7 @@ fun PlanKeyScreen(app: AppState, code: String) {
                             }
                             val r = app.api.call("planKey", body)
                             key = r.str("key")
+                            short = r.str("short")
                             until = if (d == 0L) 0L else body.optLong("until")
                             pulled = 0L; report = null
                             app.ok("Key sent. The shop PC picks it up within 2 minutes (Cloud sync on).")
@@ -168,7 +172,14 @@ fun PlanKeyScreen(app: AppState, code: String) {
                         color = when { r != null && r.optBoolean("ok") -> T.success; r != null -> T.danger; else -> T.warning },
                         modifier = Modifier.padding(vertical = 6.dp),
                     )
-                    KeyBox(app, key, c?.phone ?: business, "Your HoReCa One plan key for ${c?.name ?: code}:\n$key\nIt reaches the counter PC by itself when it is online. Otherwise enter it on the PC in Settings.")
+                    if (short.isNotEmpty()) {
+                        Text("Plan code (read it out on the phone)", style = MaterialTheme.typography.labelMedium, color = T.sub)
+                        Text(short, style = MaterialTheme.typography.headlineSmall, fontWeight = androidx.compose.ui.text.font.FontWeight.ExtraBold, letterSpacing = 2.sp, color = T.text, modifier = Modifier.padding(top = 2.dp, bottom = 6.dp))
+                        PillButton("Copy plan code", Modifier.fillMaxWidth(), Btn.Secondary, height = 42.dp) { app.copy("Plan code", short) }
+                        Spacer(Modifier.height(10.dp))
+                        Text("Long key (safest: send on WhatsApp)", style = MaterialTheme.typography.labelMedium, color = T.sub)
+                    }
+                    KeyBox(app, key, c?.phone ?: business, "Your HoReCa One plan for ${c?.name ?: code}:\n" + (if (short.isNotEmpty()) "Plan code: $short\n" else "") + "Key: $key\nIt reaches the counter PC by itself when it is online. Otherwise enter it on the PC in Settings.")
                 }
             }
         }

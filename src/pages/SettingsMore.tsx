@@ -517,8 +517,8 @@ export function PlanFeatures({ role, notify }: { role: string; notify: (m: strin
         <p className="text-xs text-muted-foreground">HoReCa One support makes the key for this Business ID; with Cloud sync on it arrives by itself within 2 minutes. It works on any PC of this business. On a new PC, restore your backup: the features come back with it, or enter the same key again.</p>
         <Button variant="secondary" disabled={role !== 'owner' || checking} onClick={checkNow}>{checking ? 'Checking…' : 'Check for a new key'}</Button>
         {check && <p className={check.ok ? 'text-sm font-semibold text-success' : 'text-sm font-semibold text-danger'}>{check.text}</p>}
-        <Field label="Feature key"><Input value={key} onChange={(e) => setKey(e.target.value)} placeholder="SETU-…" /></Field>
-        {key.trim() !== '' && !/^SETU-/i.test(key.trim()) && <p className="text-xs font-semibold text-danger">This is not a feature key. A feature key starts with SETU- and is long (about 150 letters). Copy it from HoReCa One support.</p>}
+        <Field label="Plan code or feature key"><Input value={key} onChange={(e) => setKey(e.target.value)} placeholder="7K4M-Q2XP-9WRT or SETU-…" /></Field>
+        {key.trim() !== '' && !/^SETU-/i.test(key.trim()) && key.replace(/[^a-z0-9]/gi, '').length !== 12 && <p className="text-xs font-semibold text-danger">Enter the 12-letter plan code (like 7K4M-Q2XP-9WRT) or paste the long key that starts with SETU-. Both come from HoReCa One support.</p>}
         <Button disabled={role !== 'owner' || key.trim().length < 20} onClick={apply}>Apply key</Button>
         {role !== 'owner' && <p className="text-xs text-muted-foreground">Only the owner can apply a key.</p>}
       </Card>

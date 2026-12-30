@@ -8,6 +8,10 @@
 //!   kind 10: payload = [1, 10, mask(2), sha256(business id)[0..4], edition(1), valid till day(2), issued day(2)]
 //!            (a subscription: billing stops after the last day until a new key is entered)
 //!   edition: 1 retail, 2 restaurant, 3 hotel, 0 = keep the current one. Days are counted from 1 Jan 2026 (IST).
+//! Short code (owner request, 30 Dec 2026): the same plan as 12 letters/digits to read out on the phone, e.g.
+//! 7K4M-Q2XP-9WRT = Crockford Base32 of 60 bits: features(15) business type(2) last day(12, 0 = lifetime) and a
+//! 31-bit check over those + the owner's mobile with a secret shared by the cloud and HoReCa One. Weaker than the
+//! signed key (the secret is inside the software), so 5 wrong codes lock the box for 15 minutes.
 //! Kind 8 and 9 keys have no end date (lifetime). Without any key a new install runs a 30-day trial of the basic
 //! software; installs that were set up before subscriptions keep the basic software (owner rule, Dec 2026).
 //! Without a key only the basic software runs: billing, tables and KOT, menu, customers, reports, printing, backups.
@@ -371,11 +375,86 @@ fn verify_with(key: &str, business_id: &str, public_keys: &[&str]) -> Res<Plan> 
     Ok(Plan { mask: u16::from_be_bytes([payload[2], payload[3]]), edition, until })
 }
 
-/// Applies a vendor feature key (owner only, checked by the caller).
+// short code check secret: also in hotel-erp cloud/src/worker.js (SHORT_PEPPER); never change, issued codes depend on it
+const SHORT_PEPPER: &str = "a2737c77a73e32e8f7b06eebce476d1f";
+const SHORT_ABC: &[u8] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+const SHORT_TRIES: i64 = 5;
+
+/// The 12 letters/digits of a short code (O → 0, I / L → 1, U → V), or None when the text is not one.
+pub fn short_norm(s: &str) -> Option<String> {
+    let t: String = s.trim().to_uppercase().chars().filter(|c| c.is_ascii_alphanumeric())
+        .map(|c| match c { 'O' => '0', 'I' | 'L' => '1', 'U' => 'V', x => x }).collect();
+    (t.len() == 12).then_some(t)
+}
+
+fn short_mac(id: &str, p: u32) -> u32 {
+    let mut h = Sha256::new();
+    h.update(Sha256::digest(format!("SETU-SHORT-1|{SHORT_PEPPER}").as_bytes()));
+    h.update(format!("|{id}|").as_bytes());
+    h.update(p.to_be_bytes());
+    let d = h.finalize();
+    u32::from_be_bytes([d[0], d[1], d[2], d[3]]) >> 1
+}
+
+/// Checks a 12-character short code against this business (owner mobile).
+pub fn verify_short(code: &str, business_id: &str) -> Res<Plan> {
+    let t = short_norm(code).ok_or("This is not a plan code. It has 12 letters and digits, like 7K4M-Q2XP-9WRT.")?;
+    let clean: String = business_id.chars().filter(|c| c.is_ascii_digit()).collect();
+    if clean.len() != 10 {
+        return Err("Set the owner mobile (Business ID) first.".into());
+    }
+    let mut n: u64 = 0;
+    for c in t.bytes() {
+        n = (n << 5) | SHORT_ABC.iter().position(|x| *x == c).ok_or("This plan code has a wrong letter.")? as u64;
+    }
+    let p = (n >> 31) as u32;
+    if (n & 0x7fff_ffff) as u32 != short_mac(&clean, p) {
+        return Err("This plan code is not right for this business (owner mobile). Check each letter and try again.".into());
+    }
+    let edition = *EDITIONS.get(((p >> 12) & 3) as usize).unwrap_or(&"");
+    let until = p & 0xfff;
+    Ok(Plan { mask: ((p >> 14) & 0x7fff) as u16, edition, until: (until != 0).then_some(until as u16) })
+}
+
+/// Makes a short code (tests; the cloud makes the real ones the same way).
+#[cfg(test)]
+pub fn make_short(business_id: &str, mask: u16, edition: u8, until: u16) -> String {
+    let p = ((mask as u32 & 0x7fff) << 14) | ((edition as u32 & 3) << 12) | (until as u32 & 0xfff);
+    let n = ((p as u64) << 31) | short_mac(business_id, p) as u64;
+    let s: String = (0..12).rev().map(|i| SHORT_ABC[((n >> (i * 5)) & 31) as usize] as char).collect();
+    format!("{}-{}-{}", &s[..4], &s[4..8], &s[8..])
+}
+
+/// Applies a vendor feature key or 12-character plan code (owner only, checked by the caller).
 /// Also called by the cloud sync when the vendor sends a key from Super Admin. Sets the business type when the key has one.
 pub fn apply(conn: &mut Connection, key: &str) -> Res<LicenceInfo> {
     let id = business_id(conn)?;
-    let plan = verify(key, &id)?;
+    let short = short_norm(key).is_some();
+    let plan = if short {
+        // short codes are guessable in theory: 5 wrong ones lock this box for 15 minutes
+        let now = chrono::Utc::now().timestamp();
+        let lock: i64 = setting(conn, "short_lock")?.and_then(|v| v.parse().ok()).unwrap_or(0);
+        if lock > now {
+            return Err(format!("Too many wrong plan codes. Try again in {} minutes, or paste the long SETU- key.", (lock - now + 59) / 60));
+        }
+        match verify_short(key, &id) {
+            Ok(p) => {
+                conn.execute("DELETE FROM settings WHERE key IN ('short_fail', 'short_lock')", []).map_err(e)?;
+                p
+            }
+            Err(err) => {
+                let fails: i64 = setting(conn, "short_fail")?.and_then(|v| v.parse().ok()).unwrap_or(0) + 1;
+                let (f, l) = if fails >= SHORT_TRIES { (0, now + 15 * 60) } else { (fails, 0) };
+                for (k, v) in [("short_fail", f.to_string()), ("short_lock", l.to_string())] {
+                    conn.execute("INSERT INTO settings(key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value", params![k, v]).map_err(e)?;
+                }
+                db::audit(conn, "plan_code_wrong", &format!("try {fails}"))?;
+                return Err(err);
+            }
+        }
+    } else {
+        verify(key, &id)?
+    };
     if let Some(u) = plan.until {
         if u < today() {
             return Err(format!("This key ended on {}. Ask HoReCa One support for a new key.", day_text(u)));
@@ -388,7 +467,8 @@ pub fn apply(conn: &mut Connection, key: &str) -> Res<LicenceInfo> {
         }
     }
     let until = plan.until.map(|u| u.to_string()).unwrap_or_default();
-    for (k, v) in [("feature_key", key.trim().to_string()), ("feature_mask", plan.mask.to_string()), ("feature_edition", plan.edition.to_string()), ("feature_until", until)] {
+    let stored = if short { short_norm(key).map(|t| format!("{}-{}-{}", &t[..4], &t[4..8], &t[8..])).unwrap_or_default() } else { key.trim().to_string() };
+    for (k, v) in [("feature_key", stored), ("feature_mask", plan.mask.to_string()), ("feature_edition", plan.edition.to_string()), ("feature_until", until)] {
         conn.execute("INSERT INTO settings(key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value", params![k, v]).map_err(e)?;
     }
     db::audit(conn, "feature_key_applied", &format!("mask {} {}", plan.mask, plan.edition))?;
@@ -603,5 +683,28 @@ mod tests {
         c.execute("INSERT INTO users(uid, phone, name, role, pin_hash, created_at, updated_at) VALUES ('u1','9876543210','Ravi','owner','x','2026-01-01','2026-01-01')", []).unwrap();
         db::migrate_for_tests(&c);
         assert_eq!(setting(&c, "basic_free").unwrap().as_deref(), Some("1"));
+    }
+
+    #[test]
+    fn short_code_round_trip_binding_and_lock() {
+        let id = "9876543210";
+        let code = make_short(id, 0b101, 2, 400);
+        assert_eq!(code.len(), 14);
+        assert_eq!(verify_short(&code, id).unwrap(), Plan { mask: 0b101, edition: "restaurant", until: Some(400) });
+        // spoken / typed loosely: lower case, spaces, O for 0
+        assert!(verify_short(&code.to_lowercase().replace('-', " ").replace('0', "o"), id).is_ok());
+        assert!(verify_short(&make_short(id, 3, 3, 0), id).unwrap().until.is_none()); // lifetime
+        assert!(verify_short(&code, "9000000001").is_err()); // another shop
+        let mut bad: Vec<char> = code.chars().collect();
+        bad[13] = if bad[13] == 'A' { 'B' } else { 'A' };
+        assert!(verify_short(&bad.iter().collect::<String>(), id).is_err());
+        // on a PC: applied, and 5 wrong codes lock it
+        let mut c = rusqlite::Connection::open_in_memory().unwrap();
+        db::migrate_for_tests(&c);
+        c.execute("INSERT OR REPLACE INTO settings(key, value) VALUES ('business_id', ?1)", params![id]).unwrap();
+        let good = make_short(id, 1, 0, today() + 30);
+        assert_eq!(apply(&mut c, &good).unwrap().valid_until.is_empty(), false);
+        for _ in 0..5 { assert!(apply(&mut c, "AAAA-AAAA-AAAA").is_err()); }
+        assert!(apply(&mut c, &good).err().unwrap().contains("Too many wrong"));
     }
 }
